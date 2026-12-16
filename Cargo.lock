@@ -33,6 +33,7 @@ dependencies = [
  "mochi-blob",
  "mochi-core",
  "mochi-glaze",
+ "mochi-puff",
  "mochi-services",
  "mochi-ui",
  "mochi-windows",
@@ -81,6 +82,16 @@ dependencies = [
 [[package]]
 name = "mochi-glaze"
 version = "0.0.1"
+
+[[package]]
+name = "mochi-puff"
+version = "0.0.1"
+dependencies = [
+ "mochi-core",
+ "mochi-glaze",
+ "mochi-ui",
+ "mochi-windows",
+]
 
 [[package]]
 name = "mochi-services"

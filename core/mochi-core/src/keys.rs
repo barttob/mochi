@@ -1,4 +1,5 @@
-//! Turns raw key presses into the Win-tap and Alt+Tab shortcuts Mochi catches, and decides what Windows still sees.
+//! Turns raw key presses into the shortcuts Mochi catches (Win tap, Alt+Tab, the volume keys, Caps Lock), and decides
+//! what Windows still sees.
 //!
 //! Windows opens Start when Win is pressed and released alone, and activates a menu bar when Alt is. To take a
 //! shortcut over without breaking every other one (Win+E, Alt+F4), keys are passed on as they arrive, and only the
@@ -9,6 +10,7 @@ pub mod vk {
     pub const TAB: u16 = 0x09;
     pub const SHIFT: u16 = 0x10;
     pub const MENU: u16 = 0x12;
+    pub const CAPITAL: u16 = 0x14;
     pub const ESCAPE: u16 = 0x1B;
     pub const LWIN: u16 = 0x5B;
     pub const RWIN: u16 = 0x5C;
@@ -17,6 +19,9 @@ pub mod vk {
     pub const RSHIFT: u16 = 0xA1;
     pub const LMENU: u16 = 0xA4;
     pub const RMENU: u16 = 0xA5;
+    pub const VOLUME_MUTE: u16 = 0xAD;
+    pub const VOLUME_DOWN: u16 = 0xAE;
+    pub const VOLUME_UP: u16 = 0xAF;
     /// Unassigned key sent between a modifier press and its release so Windows does not see a lone tap.
     pub const MASK: u16 = 0xE8;
 }
@@ -44,11 +49,20 @@ pub enum Shortcut {
     /// Win pressed and released with no other key in between.
     WinTap,
     /// Tab pressed while Alt is held; `reverse` when Shift is held too.
-    AltTab { reverse: bool },
+    AltTab {
+        reverse: bool,
+    },
     /// Alt released after one or more `AltTab`: switch to the chosen window.
     AltTabCommit,
     /// Escape pressed during Alt+Tab: close the switcher without switching.
     AltTabCancel,
+    /// A volume key, kept from Windows so its own volume pop-up stays hidden; Mochi changes the volume instead.
+    /// Up and down repeat while held.
+    VolumeUp,
+    VolumeDown,
+    VolumeMute,
+    /// Caps Lock was pressed (it still reaches Windows, which toggles it).
+    CapsLock,
 }
 
 /// What the hook does with the key it was given.
@@ -60,15 +74,21 @@ pub enum Verdict {
     MaskedRelease,
 }
 
-/// Which shortcuts are taken over; everything else always passes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Which shortcuts are taken over or watched; everything else always passes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KeyPolicy {
     pub catch_win: bool,
     pub catch_alt_tab: bool,
+    /// Keep the volume keys from Windows and report them.
+    pub take_volume: bool,
+    /// Report Caps Lock presses, letting them through.
+    pub watch_caps_lock: bool,
 }
 
 impl KeyPolicy {
-    pub const ALL: Self = Self { catch_win: true, catch_alt_tab: true };
+    /// Win taps and Alt+Tab, for the switcher experiments.
+    pub const SWITCHING: Self =
+        Self { catch_win: true, catch_alt_tab: true, take_volume: false, watch_caps_lock: false };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +106,9 @@ pub struct KeyMachine {
     win_used: bool,
     alt_down: bool,
     shift_down: bool,
+    /// Caps Lock and Mute are down: their key repeats are not new presses.
+    caps_down: bool,
+    mute_down: bool,
     switcher: Switcher,
     /// Keys whose press was swallowed, so their release is swallowed as well.
     swallowed: [bool; 256],
@@ -99,6 +122,8 @@ impl KeyMachine {
             win_used: false,
             alt_down: false,
             shift_down: false,
+            caps_down: false,
+            mute_down: false,
             switcher: Switcher::Idle,
             swallowed: [false; 256],
         }
@@ -107,6 +132,9 @@ impl KeyMachine {
     pub fn feed(&mut self, key: KeyInput) -> (Verdict, Option<Shortcut>) {
         let KeyInput { vk: code, down } = key;
         let slot = usize::from(code & 0xFF);
+        if !down && code == vk::VOLUME_MUTE {
+            self.mute_down = false;
+        }
         if !down && self.swallowed[slot] {
             self.swallowed[slot] = false;
             return (Verdict::Swallow, None);
@@ -129,6 +157,18 @@ impl KeyMachine {
             vk::ESCAPE if down && self.switcher == Switcher::Active => {
                 self.switcher = Switcher::Cancelled;
                 (Verdict::Swallow, Some(Shortcut::AltTabCancel))
+            }
+            vk::VOLUME_UP if down && self.policy.take_volume => (Verdict::Swallow, Some(Shortcut::VolumeUp)),
+            vk::VOLUME_DOWN if down && self.policy.take_volume => (Verdict::Swallow, Some(Shortcut::VolumeDown)),
+            vk::VOLUME_MUTE if down && self.policy.take_volume => {
+                let pressed = !self.mute_down;
+                self.mute_down = true;
+                (Verdict::Swallow, pressed.then_some(Shortcut::VolumeMute))
+            }
+            vk::CAPITAL if self.policy.watch_caps_lock => {
+                let pressed = down && !self.caps_down;
+                self.caps_down = down;
+                (Verdict::Pass, pressed.then_some(Shortcut::CapsLock))
             }
             _ => (Verdict::Pass, None),
         };
@@ -182,14 +222,14 @@ mod tests {
 
     #[test]
     fn win_tapped_alone_is_caught_and_masked() {
-        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let mut m = KeyMachine::new(KeyPolicy::SWITCHING);
         let out = run(&mut m, &[K::down(vk::LWIN), K::down(vk::LWIN), K::up(vk::LWIN)]);
         assert_eq!(out, [(Pass, None), (Pass, None), (MaskedRelease, Some(Shortcut::WinTap))]);
     }
 
     #[test]
     fn win_shortcuts_reach_windows_untouched() {
-        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let mut m = KeyMachine::new(KeyPolicy::SWITCHING);
         let e = 0x45;
         let out = run(&mut m, &[K::down(vk::RWIN), K::down(e), K::up(e), K::up(vk::RWIN)]);
         assert!(out.iter().all(|&o| o == (Pass, None)), "{out:?}");
@@ -199,7 +239,7 @@ mod tests {
 
     #[test]
     fn alt_tab_cycles_and_commits_on_alt_release() {
-        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let mut m = KeyMachine::new(KeyPolicy::SWITCHING);
         let out = run(
             &mut m,
             &[
@@ -232,7 +272,7 @@ mod tests {
 
     #[test]
     fn escape_cancels_alt_tab_and_alt_release_stays_masked() {
-        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let mut m = KeyMachine::new(KeyPolicy::SWITCHING);
         let out = run(
             &mut m,
             &[
@@ -251,14 +291,14 @@ mod tests {
 
     #[test]
     fn plain_alt_and_escape_pass() {
-        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let mut m = KeyMachine::new(KeyPolicy::SWITCHING);
         let out = run(&mut m, &[K::down(vk::LMENU), K::up(vk::LMENU), K::down(vk::ESCAPE), K::up(vk::ESCAPE)]);
         assert!(out.iter().all(|&o| o == (Pass, None)), "{out:?}");
     }
 
     #[test]
     fn tab_released_after_alt_is_still_swallowed() {
-        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let mut m = KeyMachine::new(KeyPolicy::SWITCHING);
         let out = run(&mut m, &[K::down(vk::LMENU), K::down(vk::TAB), K::up(vk::LMENU), K::up(vk::TAB)]);
         assert_eq!(out[2], (MaskedRelease, Some(Shortcut::AltTabCommit)));
         assert_eq!(out[3], (Swallow, None));
@@ -266,7 +306,7 @@ mod tests {
 
     #[test]
     fn switched_off_shortcuts_pass() {
-        let mut m = KeyMachine::new(KeyPolicy { catch_win: false, catch_alt_tab: false });
+        let mut m = KeyMachine::new(KeyPolicy::default());
         let out = run(
             &mut m,
             &[
@@ -282,8 +322,50 @@ mod tests {
     }
 
     #[test]
+    fn volume_keys_are_kept_from_windows_and_caps_lock_is_watched() {
+        let policy = KeyPolicy { take_volume: true, watch_caps_lock: true, ..KeyPolicy::default() };
+        let mut m = KeyMachine::new(policy);
+        let out = run(
+            &mut m,
+            &[
+                K::down(vk::VOLUME_UP),
+                K::down(vk::VOLUME_UP),
+                K::up(vk::VOLUME_UP),
+                K::down(vk::VOLUME_MUTE),
+                K::down(vk::VOLUME_MUTE),
+                K::up(vk::VOLUME_MUTE),
+                K::down(vk::VOLUME_MUTE),
+                K::up(vk::VOLUME_MUTE),
+                K::down(vk::CAPITAL),
+                K::down(vk::CAPITAL),
+                K::up(vk::CAPITAL),
+            ],
+        );
+        assert_eq!(
+            out,
+            [
+                (Swallow, Some(Shortcut::VolumeUp)),
+                (Swallow, Some(Shortcut::VolumeUp)),
+                (Swallow, None),
+                (Swallow, Some(Shortcut::VolumeMute)),
+                (Swallow, None),
+                (Swallow, None),
+                (Swallow, Some(Shortcut::VolumeMute)),
+                (Swallow, None),
+                (Pass, Some(Shortcut::CapsLock)),
+                (Pass, None),
+                (Pass, None),
+            ]
+        );
+        // Without the policy they are ordinary keys.
+        let mut plain = KeyMachine::new(KeyPolicy::SWITCHING);
+        let out = run(&mut plain, &[K::down(vk::VOLUME_DOWN), K::up(vk::VOLUME_DOWN), K::down(vk::CAPITAL)]);
+        assert!(out.iter().all(|&o| o == (Pass, None)), "{out:?}");
+    }
+
+    #[test]
     fn win_release_without_press_passes() {
-        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let mut m = KeyMachine::new(KeyPolicy::SWITCHING);
         assert_eq!(m.feed(K::up(vk::LWIN)), (Pass, None));
     }
 }

@@ -25,6 +25,7 @@ pub mod system;
 pub mod taskbar;
 pub mod thumbnails;
 pub mod toplevel;
+pub mod volume;
 pub mod window;
 
 pub use windows::core::{Error, Result};

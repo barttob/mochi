@@ -14,7 +14,7 @@ const TAPS: u64 = 5;
 
 pub fn run(options: KeysOptions) -> crate::Result {
     let (tx, rx) = mpsc::channel();
-    let hook = KeyboardHook::start(KeyPolicy::ALL, move |event| {
+    let hook = KeyboardHook::start(KeyPolicy::SWITCHING, move |event| {
         let _ = tx.send(event);
     })?;
     if options.self_test {

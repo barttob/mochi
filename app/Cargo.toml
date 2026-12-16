@@ -21,6 +21,7 @@ mochi-services.workspace = true
 mochi-bits.workspace = true
 mochi-bar.workspace = true
 mochi-blob.workspace = true
+mochi-puff.workspace = true
 
 [lints]
 workspace = true

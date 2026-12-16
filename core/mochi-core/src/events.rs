@@ -148,6 +148,57 @@ pub struct PocketState {
     pub moves: bool,
 }
 
+/// What a Puff pop-up is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PuffKind {
+    Volume,
+    Microphone,
+    Brightness,
+    CapsLock,
+    Battery,
+    /// Drives and audio devices connected or removed.
+    Devices,
+}
+
+impl PuffKind {
+    pub const ALL: [PuffKind; 6] = [
+        PuffKind::Volume,
+        PuffKind::Microphone,
+        PuffKind::Brightness,
+        PuffKind::CapsLock,
+        PuffKind::Battery,
+        PuffKind::Devices,
+    ];
+
+    /// Its name in mochi.toml's `[puff] show`.
+    pub fn name(self) -> &'static str {
+        match self {
+            PuffKind::Volume => "volume",
+            PuffKind::Microphone => "microphone",
+            PuffKind::Brightness => "brightness",
+            PuffKind::CapsLock => "caps_lock",
+            PuffKind::Battery => "battery",
+            PuffKind::Devices => "devices",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+}
+
+/// Something Puff shows for a moment: a volume, brightness or battery level, a switch, or a device.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PuffNews {
+    pub kind: PuffKind,
+    /// From 0 to 1, for news with a level (volume, brightness, battery).
+    pub level: Option<f32>,
+    /// Muted, switched off, unplugged or removed: shown crossed out or muted.
+    pub off: bool,
+    /// What happened, in words: the device's name, `Caps Lock on`, `Charging`, `USB drive (E:) connected`.
+    pub text: String,
+}
+
 /// Where a Custom Bit's text comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -183,6 +234,9 @@ pub enum Need {
     Reminders,
     /// `Event::Pocket` at start and whenever a pocket changes.
     Pocket,
+    /// `Event::Puff` whenever one of `kinds` changes (never for the state at start). `volume_keys` keeps the volume
+    /// keys from Windows, so its own pop-up stays hidden, and changes the volume instead.
+    Puff { kinds: Vec<PuffKind>, volume_keys: bool },
 }
 
 /// A request to a running service.
@@ -256,6 +310,8 @@ pub enum Event {
     /// Every reminder, soonest first.
     Reminders(Vec<Reminder>),
     Pocket(PocketState),
+    /// Something Puff shows; news, not state.
+    Puff(PuffNews),
     /// mochi.toml was created, changed or removed.
     Config(ConfigFile),
     /// A command from a hotkey, `mochi run`, or another thread.
@@ -277,7 +333,7 @@ impl Event {
             Event::Clipboard(_) => "clipboard".into(),
             Event::Reminders(_) => "reminders".into(),
             Event::Pocket(_) => "pocket".into(),
-            Event::Config(_) | Event::Command(_) => return None,
+            Event::Puff(_) | Event::Config(_) | Event::Command(_) => return None,
         })
     }
 }

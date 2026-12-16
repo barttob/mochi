@@ -20,11 +20,12 @@ use mochi_blob::Blob;
 use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{Config, TEMPLATE};
 use mochi_core::drag::{Carried, Effect};
-use mochi_core::events::{ConfigFile, Event, Need, ServiceCommand};
+use mochi_core::events::{ConfigFile, Event, Need, PuffNews, ServiceCommand};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Rgba, Theme, dominant};
+use mochi_puff::Puff;
 use mochi_services::Services;
 use mochi_windows::composition::{self, Compositor};
 use mochi_windows::paint::Painter;
@@ -47,6 +48,7 @@ struct Controller {
     window: Window,
     host: Host,
     blob: Blob,
+    puff: Puff,
     /// Where the Blob was last put.
     slot: Option<Slot>,
     services: Services,
@@ -105,6 +107,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         window,
         host: Host::new(compositor.clone(), painter.clone(), window.waker()),
         blob: Blob::new(compositor.clone(), painter.clone(), window.waker()),
+        puff: Puff::new(compositor.clone(), painter.clone()),
         slot: None,
         services: Services::new(sink),
         events,
@@ -129,6 +132,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
 
     window::run_message_loop();
     if let Some(mut controller) = slot.borrow_mut().take() {
+        controller.puff.close();
         controller.blob.close();
         controller.host.close();
         controller.services.reconcile([]);
@@ -180,6 +184,7 @@ impl Controller {
                 match event {
                     Event::Config(file) => self.apply_config(file),
                     Event::Command(invocation) => self.command(invocation),
+                    Event::Puff(news) => self.show_puff(&news),
                     other => {
                         self.host.event(&other);
                         self.blob.event(&other);
@@ -206,7 +211,8 @@ impl Controller {
                 break;
             }
         }
-        let needs: HashSet<Need> = self.host.needs().into_iter().chain(self.blob.needs()).collect();
+        let needs: HashSet<Need> =
+            self.host.needs().into_iter().chain(self.blob.needs()).chain(self.puff.needs()).collect();
         if needs != self.needs {
             self.services.reconcile(needs.iter().cloned());
             self.needs = needs;
@@ -263,9 +269,18 @@ impl Controller {
         self.theme = theme(&config.glaze, &self.system, system::animations_enabled());
         self.register_hotkeys(&config);
         self.blob.apply(&config, &specs, self.theme.clone(), self.locale.clone());
+        self.puff.apply(&config, self.theme.clone());
         self.host.apply(config.clone(), specs, self.theme.clone(), self.locale.clone());
         self.config = Some(config);
         self.place_blob(true);
+    }
+
+    /// Shows Puff's news in the Blob when it goes there and the Blob can take it, else in Puff's own bubble.
+    fn show_puff(&self, news: &PuffNews) {
+        let in_blob = self.puff.in_blob() && self.blob.puff(mochi_puff::view::look(news), self.puff.stay_ms());
+        if !in_blob {
+            self.puff.show(news);
+        }
     }
 
     /// Puts the Blob in the gap a Bar keeps for it; `always` also when the gap has not moved (new Bars cover it).
@@ -314,7 +329,8 @@ impl Controller {
         if theme != self.theme {
             self.theme = theme.clone();
             self.host.set_theme(theme.clone());
-            self.blob.set_theme(theme);
+            self.blob.set_theme(theme.clone());
+            self.puff.set_theme(theme);
             self.place_blob(true);
         }
     }

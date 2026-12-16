@@ -101,7 +101,7 @@ impl Drop for AudioWatcher {
     }
 }
 
-fn id(device: &IMMDevice) -> crate::Result<String> {
+pub(crate) fn id(device: &IMMDevice) -> crate::Result<String> {
     let raw = unsafe { device.GetId()? };
     // SAFETY: GetId returns a NUL-terminated string that the caller owns and frees with CoTaskMemFree.
     let text = unsafe { raw.to_string() };
@@ -109,7 +109,7 @@ fn id(device: &IMMDevice) -> crate::Result<String> {
     text.map_err(|_| E_INVALIDARG.into())
 }
 
-fn friendly_name(device: &IMMDevice) -> crate::Result<String> {
+pub(crate) fn friendly_name(device: &IMMDevice) -> crate::Result<String> {
     let store = unsafe { device.OpenPropertyStore(STGM_READ)? };
     let mut value = unsafe { store.GetValue(&PKEY_Device_FriendlyName)? };
     let name = unsafe { PropVariantToBSTR(&value) }.map(|text| text.to_string());

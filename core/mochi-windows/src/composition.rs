@@ -299,6 +299,22 @@ impl Layer {
         slide.SetPeriod(TimeSpan { Duration: (spring.period_ms * 10_000.0) as i64 })?;
         self.root.StartAnimation(h!("Offset.Y"), &slide)
     }
+
+    /// Fades the whole layer out over `ms` and slides it `to_dy` pixels away, from wherever it is now, as a pop-up
+    /// leaving; Windows runs it, and the layer stays faded until the next `reveal`.
+    pub fn conceal(&self, to_dy: f32, ms: u32) -> crate::Result<()> {
+        let c = &self.compositor;
+        let duration = TimeSpan { Duration: i64::from(ms) * 10_000 };
+        // Without a key frame at 0, both start from the current value.
+        let fade = c.CreateScalarKeyFrameAnimation()?;
+        fade.InsertKeyFrame(1.0, 0.0)?;
+        fade.SetDuration(duration)?;
+        self.root.StartAnimation(h!("Opacity"), &fade)?;
+        let slide = c.CreateScalarKeyFrameAnimation()?;
+        slide.InsertKeyFrame(1.0, to_dy)?;
+        slide.SetDuration(duration)?;
+        self.root.StartAnimation(h!("Offset.Y"), &slide)
+    }
 }
 
 /// A rounded rectangle in a `Layer`.

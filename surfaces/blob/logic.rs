@@ -65,8 +65,23 @@ pub struct Peeks {
 }
 
 impl Peeks {
-    /// Shows `peek` for `stay` ms from `now`, at once if it matters more than the one on show, else after it.
+    /// Shows `peek` for `stay` ms from `now`, at once if it matters more than the one on show, else after it. A
+    /// newer peek from the same source replaces its older one where that stands (a volume that keeps changing
+    /// shows once, up to date).
     pub fn push(&mut self, peek: Sourced, now: u64, stay: u64) {
+        if peek.id.is_some() {
+            if let Some((current, until)) = &mut self.showing
+                && current.id == peek.id
+            {
+                *current = peek;
+                *until = now + stay;
+                return;
+            }
+            if let Some(waiting) = self.waiting.iter_mut().find(|p| p.id == peek.id) {
+                *waiting = peek;
+                return;
+            }
+        }
         match &self.showing {
             None => self.showing = Some((peek, now + stay)),
             Some((current, _)) if peek.activity.level > current.activity.level => {
@@ -166,6 +181,27 @@ mod tests {
         assert!(peeks.tick(1000, 1000));
         assert_eq!((peeks.current().unwrap().id.as_deref(), peeks.deadline()), (Some("b"), Some(2000)));
         assert!(peeks.tick(2000, 1000));
+        assert_eq!(peeks.current(), None);
+    }
+
+    #[test]
+    fn a_newer_peek_from_the_same_source_replaces_the_older() {
+        let mut peeks = Peeks::default();
+        peeks.push(sourced("puff", Level::Running), 0, 2000);
+        peeks.push(sourced("timer", Level::Running), 10, 1000);
+        let mut louder = sourced("puff", Level::Running);
+        louder.activity.look = Node::text("louder").into();
+        peeks.push(louder.clone(), 500, 2000);
+        assert_eq!((peeks.current(), peeks.deadline()), (Some(&louder), Some(2500)), "on show: replaced, time renewed");
+        peeks.push(sourced("song", Level::Ambient), 600, 1000);
+        let mut newer = sourced("song", Level::Ambient);
+        newer.activity.look = Node::text("next song").into();
+        peeks.push(newer.clone(), 700, 1000);
+        assert!(peeks.tick(2500, 1000));
+        assert_eq!(peeks.current().unwrap().id.as_deref(), Some("timer"));
+        assert!(peeks.tick(3500, 1000));
+        assert_eq!(peeks.current(), Some(&newer), "waiting: replaced in its place, not queued twice");
+        assert!(peeks.tick(4500, 1000));
         assert_eq!(peeks.current(), None);
     }
 

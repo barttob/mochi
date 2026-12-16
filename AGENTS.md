@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Mochi Shell is a lightweight native Rust desktop shell for Windows 11. It will replace the taskbar, Start, Alt+Tab, tray and quick settings, and add a launcher and a central island (the Blob). Phase 0 (proof of concept) is done; Phase 1 built the Bar and the first Bits (Clock, Window, Media, System, Power, Custom), configured by `mochi.toml`; Phase 2 has the Blob (styles, four states, activities, peeks, tabs) and its Bits (Media with output devices and lyrics, Calendar with reminders and ICS links, Timers, Clipboard, Pocket with drag and drop in and out). See `ROADMAP.md` for what is next and `docs/decisions/` for why things are the way they are.
+Mochi Shell is a lightweight native Rust desktop shell for Windows 11. It will replace the taskbar, Start, Alt+Tab, tray and quick settings, and add a launcher and a central island (the Blob). Phase 0 (proof of concept) is done; Phase 1 built the Bar and the first Bits (Clock, Window, Media, System, Power, Custom), configured by `mochi.toml`; Phase 2 has the Blob (styles, four states, activities, peeks, tabs) and its Bits (Media with output devices and lyrics, Calendar with reminders and ICS links, Timers, Clipboard, Pocket with drag and drop in and out) and Puff (volume, microphone, brightness, Caps Lock, battery and device pop-ups). See `ROADMAP.md` for what is next and `docs/decisions/` for why things are the way they are.
 
 ## Architecture & Data Flow
 
@@ -10,13 +10,14 @@ Mochi Shell is a lightweight native Rust desktop shell for Windows 11. It will r
 services (threads) ─Event─▶ channel ─wake─▶ controller window (app/src/roles/shell.rs)
 config watch, command pipe ───────────────▶        │ events, commands, Slot       ▲ Outgoing (actions, drops, Rearranged)
                                                    ▼                              │
-                         Host (surfaces/bar) + Blob (surfaces/blob) ──▶ Bits (pure) ┘
+                         Host (surfaces/bar) + Blob (surfaces/blob) + Puff ──▶ Bits (pure) ┘
 ```
 
 - **One interface thread that never waits.** It owns the controller window, `mochi_bar::Host`, `mochi_blob::Blob`, every Bar, popover and Blob window, and every Bit. Blocking work runs on service threads that send `mochi_core::events::Event`s through a `mochi_services::Sink` (channel plus `Waker`). The controller drains them on `WindowEvent::Wake`.
 - **Bits are pure** (`bits/`): `update(&Event) -> bool`, `closed()`/`open()` return `mochi_ui::Node` trees, and clicks return `Response`/`Action`. For the Blob they also give a `title()` (tab name), `live()` (an `Activity` while something runs) and `take_peek()` (a one-off `Activity`), each with a `Level`. They declare `Need`s. After each wake, the controller reconciles the needs of visible Bars and the placed Blob with `Services::reconcile`, so a service runs only while a visible Bit needs it.
 - **Surfaces never call the app or each other.** Clicks and keys become `mochi_core::command::Outgoing` items collected by `take_outgoing()`. Window events that arrive while a surface is borrowed are queued and handled afterwards; keep this pattern and never call back into the app from a window handler.
 - **Drag and drop (`mochi_windows::dragdrop`, OLE through the shell).** The Blob's window is a drop target while a tab's Bit says `takes_drops()`; a drop becomes `Outgoing::Dropped(Vec<Carried>)`, which the controller sends to the Pocket service. Buttons wrapped in `Node::draggable(Drag)` can be dragged out: the Blob records the drag in its window handler and runs `dragdrop::drag_out` (a modal loop) only once its state is released, then runs `Drag::after` with the drop's `Effect`. Drop targets offer copy, never move.
+- **Puff** (`surfaces/puff/`, `services/puff/`): the Puff service sends `Event::Puff(PuffNews)` (news, not state); the controller gives it to `Blob::puff` as a peek that replaces Puff's previous one, or to `Puff::show` (a click-through overlay bubble). With `hide_windows`, `KeyPolicy::take_volume` makes the keyboard hook swallow the volume keys and the service steps the volume itself, so Windows' own pop-up never appears.
 - **The Blob sits in a Bar's gap.** A Bar zone listing `"blob"` keeps a gap; `Host::blob_slot()` reports it as a `mochi_core::geometry::Slot`, and the controller calls `Blob::place` when it changes (`Outgoing::Rearranged`). No slot means no Blob window. State choice and activity ranking are pure (`surfaces/blob/logic.rs`); the shape is a `composition::Morph` that Windows springs, inside a fixed 560×560 DIP window whose input region follows the shape.
 - **Drawing:** `Node` → `mochi_ui::layout` (pure, DIPs) → `DrawOp`s and `Hit`s → `mochi_windows::paint::Painter` (Direct2D/DirectWrite onto composition surfaces) or `render_png` (WIC, no GPU). Panels (glass or solid rounded rects) come from `composition::Layer`.
 - **Commands:** every action has a name (`mochi_core::command::BUILT_IN`, plus `bit.<id>.<name>`). Clicks, `[keys]` hotkeys and `mochi run` (named pipe) all go through `Controller::command`. `blob.*` goes to the Blob; `bit.<id>.open` goes to the Bars first, then the Blob's tab; other Bit commands go to every copy of the Bit. `Action::parse` reads a command, a URI (`ms-settings:`, `https:`) or a command line.
@@ -29,12 +30,13 @@ config watch, command pipe ───────────────▶     
 | --- | --- |
 | `app/` | `mochi.exe`: argument parsing (`src/args.rs`), roles (`src/roles/*.rs`), theme building (`src/theme.rs`), taskbar guard |
 | `core/mochi-core/` | Platform-free: events/needs, commands/actions, config schema, hotkey parsing, time/locale types, key state machine |
-| `core/mochi-windows/` | Every Windows call and all `unsafe`: windows, composition, paint, appbar, monitors, hotkeys, media, sysinfo, power, pipe, filewatch, http, clipboard, audio, dragdrop |
+| `core/mochi-windows/` | Every Windows call and all `unsafe`: windows, composition, paint, appbar, monitors, hotkeys, media, sysinfo, power, pipe, filewatch, http, clipboard, audio, volume, dragdrop |
 | `core/mochi-glaze/` | `Theme`, `Palette` (dark, light, tinted, wallpaper `dominant`), text sizes, springs |
 |`core/mochi-ui/`|`Node`, `layout`, `DrawOp`/`Hit`/`Laid`, `Measure` trait, `glyph` constants, `controls` (focus, hover, slider and keep-open rules shared by popovers and the Blob)|
-|`services/`|One folder per service (`clock/`, `foreground/`, `media/`, `system/`, `power/`, `output/`, `config/`, `commands/`, `audio/`, `clipboard/`, `reminders/`, `pocket/`); `store.rs` for files in `%LOCALAPPDATA%\MochiShell`|
+|`services/`|One folder per service (`clock/`, `foreground/`, `media/`, `system/`, `power/`, `output/`, `config/`, `commands/`, `audio/`, `clipboard/`, `reminders/`, `pocket/`, `puff/`); `store.rs` for files in `%LOCALAPPDATA%\MochiShell`|
 | `bits/` | One folder per Bit with `mod.rs`, `config.rs`, `logic.rs`, `view.rs`; `KINDS` in `lib.rs`; `resolve.rs`, `options.rs` |
 |`surfaces/bar/`|`Host`, `Bar` (window, app bar, pills, focus, Blob gap), `Popover`, `Tooltip`, pure `geometry.rs`|
+|`surfaces/puff/`|`Puff` (click-through bubble window, placement in `geometry.rs`, `view::look` shared with the Blob's peek)|
 |`surfaces/blob/`|`Blob` (commands, events, tabs, peeks), `island.rs` (window, `Morph`, input region), pure `logic.rs`, `geometry.rs`, `view.rs`|
 |`bits/{media,calendar,timers,clipboard,pocket}/`|The Blob's Bits; `bits/json.rs` reads JSON for Custom and lyrics; `calendar/ics.rs` reads ICS feeds|
 | `scripts/`, `docs/` | `measure.ps1`, `uiaccess.ps1`; `config.md` (every option), `footprint.md`, `decisions/` |
@@ -51,6 +53,7 @@ cargo run -- run bit.clock.open             # send a command to the running shel
 cargo run -- commands                       # every command and Bit kind
 cargo run -- render [clock] [--open] --scale 150   # PNGs of Bits with sample data in target\render
 cargo run -- render blob --scale 150               # the Blob's rest, live, peek and open looks
+cargo run -- render puff                           # Puff's pop-ups, one per kind
 cargo run -- run blob.peek Build finished          # drive the Blob: blob.open [id], blob.tab next, blob.close
 scripts/measure.ps1 -MemoryBudgetMB 45 [-Record]
 ```
@@ -76,7 +79,7 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 
 - `ROADMAP.md`: phases, rules for every change, budgets; checkboxes show what is verified.
 - `docs/config.md`: every mochi.toml option; `core/mochi-core/src/config.rs` `TEMPLATE` mirrors it.
-- `docs/decisions/0009-bar-and-bits.md`, `0010-blob.md`, `0011-blob-bits.md`, `0012-pocket.md`: architecture, measurements and known limits of Phase 1, the Blob, its Bits and Pocket.
+- `docs/decisions/0009-bar-and-bits.md`, `0010-blob.md`, `0011-blob-bits.md`, `0012-pocket.md`, `0013-puff.md`: architecture, measurements and known limits of Phase 1, the Blob, its Bits, Pocket and Puff.
 - `app/src/roles/shell.rs` (controller), `surfaces/bar/lib.rs` (Host), `surfaces/blob/lib.rs` (Blob), `bits/bit.rs` (the `Bit` trait), `bits/lib.rs` (`KINDS`), `services/lib.rs` (`Services`).
 
 ## Runtime/Tooling Preferences

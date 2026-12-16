@@ -145,8 +145,8 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] Several named pockets
 
 ### Puff
-- [ ] Volume, brightness, microphone, Caps Lock, battery and device pop-ups
-- [ ] Choice of position, and Windows' own pop-ups hidden while Puff is on
+- [x] Volume, brightness, microphone, Caps Lock, battery and device pop-ups
+- [x] Choice of position, and Windows' own pop-ups hidden while Puff is on
 
 ### Tune and Fresh
 - [ ] Simple settings window in its own process: switch elements, pick a style, change shortcuts

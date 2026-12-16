@@ -21,7 +21,7 @@ use std::rc::{Rc, Weak};
 use std::time::Instant;
 
 use mochi_bits::resolve::Spec;
-use mochi_bits::{Bit, Click, Response};
+use mochi_bits::{Activity, Bit, Click, Level, Response};
 use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{BlobConfig, BlobStyle, Config};
 use mochi_core::drag::Drag;
@@ -40,6 +40,9 @@ use mochi_windows::window::{MouseButton, Waker, Window, WindowEvent};
 use geometry::Placement;
 use island::{Island, Look, REGION_TIMER};
 use logic::{Mode, Peeks, Sourced};
+
+/// The source id of Puff's peeks, so a newer one replaces the older.
+const PUFF: &str = "puff";
 
 const PEEK_TIMER: usize = 1;
 /// Hides a revealed hidden-style Blob a moment after the pointer leaves.
@@ -208,6 +211,22 @@ impl Blob {
     /// Handles `blob.*`, and `bit.<id>.*` for the Blob's Bits; returns false when it has nothing to do with them.
     pub fn command(&self, invocation: &Invocation) -> bool {
         self.with(|inner| inner.command(invocation))
+    }
+
+    /// Shows a Puff pop-up as a peek for `stay_ms`, replacing the one on show. False when the Blob cannot show it
+    /// (no window, or open), so the caller shows it elsewhere.
+    pub fn puff(&self, look: Node, stay_ms: u32) -> bool {
+        self.with(|inner| {
+            if inner.open || inner.island.is_none() || inner.config.is_none() {
+                return false;
+            }
+            let peek = Sourced { id: Some(PUFF.into()), activity: Activity { look, level: Level::Running } };
+            let now = inner.now();
+            inner.peeks.push(peek, now, u64::from(stay_ms));
+            inner.schedule_peek();
+            inner.refresh();
+            true
+        })
     }
 
     /// Every service the Blob's Bits need while it is on screen.

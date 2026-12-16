@@ -211,6 +211,82 @@ impl BarConfig {
     }
 }
 
+/// Where Puff's pop-ups appear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PuffPosition {
+    /// As a peek in the Blob; beside the Bar when the Blob is not on screen or is open.
+    #[default]
+    Blob,
+    /// At the end of the main Bar, on its edge.
+    Bar,
+    TopLeft,
+    Top,
+    TopRight,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl PuffPosition {
+    pub const NAMES: [&'static str; 8] =
+        ["blob", "bar", "top-left", "top", "top-right", "bottom-left", "bottom", "bottom-right"];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "blob" => Self::Blob,
+            "bar" => Self::Bar,
+            "top-left" => Self::TopLeft,
+            "top" => Self::Top,
+            "top-right" => Self::TopRight,
+            "bottom-left" => Self::BottomLeft,
+            "bottom" => Self::Bottom,
+            "bottom-right" => Self::BottomRight,
+            _ => return None,
+        })
+    }
+}
+
+/// Mochi Puff: short pop-ups for volume, brightness, microphone, Caps Lock, battery and devices.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PuffConfig {
+    /// What pops up, by `PuffKind` name; empty switches Puff off.
+    pub show: Vec<Spanned<String>>,
+    /// `blob`, `bar`, or a place on the main screen (`top-right` …).
+    pub position: Spanned<String>,
+    /// How long a pop-up stays, e.g. `"2s"`.
+    pub stay: Spanned<String>,
+    /// Keep the volume keys from Windows, so its own volume pop-up stays hidden, and change the volume here.
+    pub hide_windows: bool,
+}
+
+impl Default for PuffConfig {
+    fn default() -> Self {
+        Self {
+            show: crate::events::PuffKind::ALL.iter().map(|kind| spanned(kind.name().to_string())).collect(),
+            position: spanned("blob".into()),
+            stay: spanned("2s".into()),
+            hide_windows: true,
+        }
+    }
+}
+
+impl PuffConfig {
+    /// What pops up; `Config::parse` has checked the names.
+    pub fn kinds(&self) -> Vec<crate::events::PuffKind> {
+        self.show.iter().filter_map(|name| crate::events::PuffKind::parse(name.get_ref())).collect()
+    }
+
+    pub fn position(&self) -> PuffPosition {
+        PuffPosition::parse(self.position.get_ref()).unwrap_or_default()
+    }
+
+    /// How long a pop-up stays, in milliseconds.
+    pub fn stay_ms(&self) -> u32 {
+        crate::time::parse_duration(self.stay.get_ref()).map_or(2000, |d| d.as_millis() as u32)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct GlazeConfig {
@@ -251,6 +327,7 @@ pub struct Config {
     /// Options per Bit id; `type` picks the kind when the id is not a kind's own name.
     pub bit: BTreeMap<String, Spanned<toml::Table>>,
     pub blob: BlobConfig,
+    pub puff: PuffConfig,
     pub glaze: GlazeConfig,
     /// Command name to shortcut, e.g. `"bar.focus" = "Win+Alt+Z"`.
     pub keys: BTreeMap<String, Spanned<String>>,
@@ -266,6 +343,7 @@ impl Default for Config {
             bar: BTreeMap::from([("main".to_string(), BarConfig::default())]),
             bit: BTreeMap::new(),
             blob: BlobConfig::default(),
+            puff: PuffConfig::default(),
             glaze: GlazeConfig::default(),
             keys,
         }
@@ -305,6 +383,7 @@ impl Config {
             range(&bar.margin, "margin", 0.0, 48.0)?;
         }
         self.check_blob(text)?;
+        self.check_puff(text)?;
         let glaze = &self.glaze;
         range(&glaze.radius, "radius", 0.0, 48.0)?;
         range(&glaze.gap, "gap", 0.0, 32.0)?;
@@ -331,6 +410,38 @@ impl Config {
     /// Whether some Bar holds the Blob; without one the `[blob]` table is checked but unused.
     pub fn has_blob(&self) -> bool {
         self.bar.values().any(BarConfig::has_blob)
+    }
+
+    fn check_puff(&self, text: &str) -> Result<(), ConfigError> {
+        let at = |value: &Spanned<String>, message: String| ConfigError::at(text, value.span().start, message);
+        let puff = &self.puff;
+        for (i, name) in puff.show.iter().enumerate() {
+            if crate::events::PuffKind::parse(name.get_ref()).is_none() {
+                let names: Vec<&str> = crate::events::PuffKind::ALL.iter().map(|k| k.name()).collect();
+                return Err(at(name, format!("\"{}\" is not one of {}", name.get_ref(), names.join(", "))));
+            }
+            if puff.show[..i].iter().any(|other| other.get_ref() == name.get_ref()) {
+                return Err(at(name, format!("\"{}\" is listed twice", name.get_ref())));
+            }
+        }
+        if PuffPosition::parse(puff.position.get_ref()).is_none() {
+            return Err(at(
+                &puff.position,
+                format!(
+                    "position must be one of {}, not \"{}\"",
+                    PuffPosition::NAMES.join(", "),
+                    puff.position.get_ref()
+                ),
+            ));
+        }
+        let stay = crate::time::parse_duration(puff.stay.get_ref());
+        if !stay.is_some_and(|d| (500..=10_000).contains(&d.as_millis())) {
+            return Err(at(
+                &puff.stay,
+                format!("stay must be from \"500ms\" to \"10s\", not \"{}\"", puff.stay.get_ref()),
+            ));
+        }
+        Ok(())
     }
 
     fn check_blob(&self, text: &str) -> Result<(), ConfigError> {
@@ -421,6 +532,12 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # mute = []                     # Bit ids whose activities and peeks never show
 # peek = "4s"                   # how long a peek stays
 # open_on_hover = false
+
+# [puff]
+# show = ["volume", "microphone", "brightness", "caps_lock", "battery", "devices"]   # [] switches Puff off
+# position = "blob"             # blob | bar | top-left | top | top-right | bottom-left | bottom | bottom-right
+# stay = "2s"
+# hide_windows = true           # take the volume keys, so Windows' own volume pop-up stays hidden
 
 # [glaze]
 # colour = "system"             # system | dark | light | accent | wallpaper | "#rrggbb"
@@ -543,6 +660,39 @@ radius = 14
             ["media", "calendar", "timers", "clipboard", "pocket", "system"]
         );
         assert!(!Config::parse("[bar.main]\ncentre = []\n").unwrap().has_blob());
+    }
+
+    #[test]
+    fn puff_options() {
+        use crate::events::PuffKind;
+        let config = Config::default();
+        assert_eq!(config.puff.kinds(), PuffKind::ALL);
+        assert_eq!(
+            (config.puff.position(), config.puff.stay_ms(), config.puff.hide_windows),
+            (PuffPosition::Blob, 2000, true)
+        );
+        let config = Config::parse(
+            "[puff]\nshow = [\"caps_lock\", \"volume\"]\nposition = \"bottom-right\"\nstay = \"1500ms\"\nhide_windows = false\n",
+        )
+        .unwrap();
+        assert_eq!(config.puff.kinds(), [PuffKind::CapsLock, PuffKind::Volume]);
+        assert_eq!((config.puff.position(), config.puff.stay_ms()), (PuffPosition::BottomRight, 1500));
+        assert!(!config.puff.hide_windows);
+        assert!(Config::parse("[puff]\nshow = []\n").unwrap().puff.kinds().is_empty());
+        for (text, line, message) in [
+            ("[puff]\nshow = [\"volume\", \"fan\"]\n", 2, "\"fan\" is not one of"),
+            ("[puff]\nshow = [\"volume\", \"volume\"]\n", 2, "listed twice"),
+            ("\n[puff]\nposition = \"middle\"\n", 3, "position must be one of"),
+            ("[puff]\nstay = \"20s\"\n", 2, "stay must be from"),
+            ("[puff]\nloud = true\n", 2, "unknown field"),
+        ] {
+            let error = Config::parse(text).unwrap_err();
+            assert_eq!(error.line, line, "{text}");
+            assert!(error.message.contains(message), "{text}: {}", error.message);
+        }
+        for name in PuffPosition::NAMES {
+            assert!(PuffPosition::parse(name).is_some());
+        }
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! The render role: draws Bits and the Blob's looks with sample data into PNG files, for visual checks and tests.
+//! The render role: draws Bits, the Blob's looks and Puff's pop-ups with sample data into PNG files, for visual checks
+//! and tests.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -36,10 +37,16 @@ pub fn run(options: RenderOptions) -> crate::Result {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    if options.bit.as_deref() == Some("puff") {
+        for path in render_puff(&theme, &measure, scale, &out)? {
+            println!("{}", path.display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let kinds: Vec<&Kind> = match &options.bit {
         Some(name) => vec![
             mochi_bits::resolve::kind(name)
-                .ok_or_else(|| format!("there is no Bit kind '{name}' (or 'blob' for the Blob's looks)"))?,
+                .ok_or_else(|| format!("there is no Bit kind '{name}' (or 'blob' or 'puff' for their looks)"))?,
         ],
         None => KINDS.iter().collect(),
     };
@@ -120,6 +127,34 @@ fn render_blob(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         ops.extend(laid.ops.into_iter().map(|op| op.offset(boxed.offset.0, boxed.offset.1)));
         let path = out.join(format!("blob-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, boxed.width, boxed.height, scale, None, &path)?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+/// Puff's sample pop-ups, each laid out as its bubble shows it, named by kind (a second of a kind gets `-2`).
+pub fn puff_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(String, Laid)> {
+    let mut looks: Vec<(String, Laid)> = Vec::new();
+    for news in mochi_puff::view::samples() {
+        let mut name = news.kind.name().replace('_', "-");
+        if looks.iter().any(|(n, _)| n == &name) {
+            name.push_str("-2");
+        }
+        looks.push((name, layout(&mochi_puff::view::look(&news), MAX_WIDTH, theme, measure)));
+    }
+    looks
+}
+
+fn render_puff(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for (name, laid) in puff_looks(theme, measure) {
+        let (w, h) = (laid.width + 2.0 * POPOVER_PAD, laid.height + 2.0 * PILL_PAD);
+        let bounds = RectF::new(0.0, 0.0, w, h);
+        let mut ops =
+            vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: theme.palette.surface.with_alpha(255) }];
+        ops.extend(laid.ops.into_iter().map(|op| op.offset(POPOVER_PAD, PILL_PAD)));
+        let path = out.join(format!("puff-{name}@{}.png", (scale * 100.0).round()));
+        render_png(&ops, w, h, scale, None, &path)?;
         paths.push(path);
     }
     Ok(paths)
@@ -206,6 +241,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn puff_looks_fit_the_bubble_and_the_blob() {
+        let measure = TextMeasurer::new().unwrap();
+        let theme = sample_theme(Scheme::Dark);
+        let looks = puff_looks(&theme, &measure);
+        assert!(looks.len() >= mochi_core::events::PuffKind::ALL.len(), "a sample for every kind");
+        for (name, laid) in &looks {
+            assert!(laid.width <= 320.5, "{name}: {} DIPs wide", laid.width);
+            assert!(laid.height <= 40.0, "{name}: {} DIPs tall", laid.height);
+        }
+        for news in mochi_puff::view::samples() {
+            let laid =
+                layout(&mochi_puff::view::look(&news), geometry::content_room(Mode::Peek, BLOB_ROOM), &theme, &measure);
+            let boxed = geometry::boxed(Mode::Peek, (laid.width, laid.height), BLOB_BASE, BLOB_REST_WIDTH, BLOB_ROOM);
+            assert!(boxed.offset.0 + laid.width <= boxed.width + 0.5, "{:?} does not fit a Blob peek", news.kind);
+        }
+        let dir = std::env::temp_dir().join(format!("mochi-render-puff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for scale in [1.0, 1.5, 2.0] {
+            for path in render_puff(&theme, &measure, scale, &dir).unwrap() {
+                let bytes = std::fs::read(&path).unwrap();
+                assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() > 200, "{}", path.display());
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

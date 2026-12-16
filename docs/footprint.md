@@ -18,3 +18,7 @@ appended by `scripts/measure.ps1 -Record`; add a note below the table when a num
 
 The start time of the last row was taken with a game running in a window beside it. Pocket itself adds one sleeping
 thread and the read of `pocket.txt` to start-up.
+| 2026-12-17 | 4d0994a-dirty | `shell` (defaults: Bar, Blob with five tabs, Puff with the volume keys) | 16.3 MB | 0.026 % | 1.34 MB | 583 ms |
+
+The last row has the keyboard hook running for Puff; its thread wakes every 5 s to check that Windows has not dropped
+the hook and reinstalls it every 30 s (0003), which is most of the processor time that row adds.

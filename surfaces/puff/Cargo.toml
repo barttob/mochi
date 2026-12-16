@@ -1,0 +1,20 @@
+[package]
+name = "mochi-puff"
+description = "Mochi Puff: short pop-ups for volume, brightness, microphone, Caps Lock, battery and devices"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+mochi-core.workspace = true
+mochi-glaze.workspace = true
+mochi-ui.workspace = true
+mochi-windows.workspace = true
+
+[lints]
+workspace = true

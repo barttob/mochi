@@ -6,12 +6,16 @@ use std::sync::Once;
 
 use mochi_core::geometry::Rect;
 use windows::Win32::Foundation::POINT;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::Graphics::Gdi::{
     COLOR_WINDOW, GetMonitorInfoW, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{
+    HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
+};
+use windows::Win32::System::SystemServices::GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -115,6 +119,15 @@ pub enum WindowEvent {
     PowerStatusChanged,
     /// The clock was set, or the PC woke from sleep.
     TimeChanged,
+    /// Drives (USB sticks, memory cards, mounted images) were added (`arrived`) or removed; `letters` has bit 0 for
+    /// A:, bit 1 for B: and so on. Sent to top-level windows.
+    Drives {
+        arrived: bool,
+        letters: u32,
+    },
+    /// The built-in screen's brightness changed, in percent, while `Window::watch_brightness` lives. Also sent once
+    /// right after it starts, with the brightness then.
+    Brightness(u8),
     /// A hotkey registered on this window, by its id.
     Hotkey(i32),
     /// An app bar notification (`ABN_*`) and its parameter.
@@ -256,6 +269,14 @@ impl Window {
         }
     }
 
+    /// Lets every click and the pointer fall through to the windows below, while what is drawn stays visible.
+    pub fn set_click_through(&self) {
+        let style = self.ex_style() | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        unsafe { SetWindowLongPtrW(self.0, GWL_EXSTYLE, style.0 as isize) };
+        // A layered window shows nothing until it has attributes; fully opaque keeps composition content as drawn.
+        let _ = unsafe { SetLayeredWindowAttributes(self.0, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA) };
+    }
+
     pub fn is_visible(&self) -> bool {
         unsafe { IsWindowVisible(self.0) }.as_bool()
     }
@@ -314,8 +335,31 @@ impl Window {
         let _ = unsafe { KillTimer(Some(self.0), id) };
     }
 
+    /// Makes the window receive `WindowEvent::Brightness` while the returned guard lives. Machines without a
+    /// built-in screen never send one.
+    pub fn watch_brightness(&self) -> crate::Result<BrightnessWatch> {
+        let handle = unsafe {
+            RegisterPowerSettingNotification(
+                HANDLE(self.0.0),
+                &GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS,
+                DEVICE_NOTIFY_WINDOW_HANDLE,
+            )?
+        };
+        Ok(BrightnessWatch(handle))
+    }
+
     fn ex_style(&self) -> WINDOW_EX_STYLE {
         WINDOW_EX_STYLE(unsafe { GetWindowLongW(self.0, GWL_EXSTYLE) } as u32)
+    }
+}
+
+/// Brightness notices for a window; dropping it stops them.
+pub struct BrightnessWatch(HPOWERNOTIFY);
+
+impl Drop for BrightnessWatch {
+    fn drop(&mut self) {
+        // Fails only for a handle that was never registered, which `watch_brightness` rules out.
+        let _ = unsafe { UnregisterPowerSettingNotification(self.0) };
     }
 }
 
@@ -422,6 +466,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_ACTIVATE | WM_SETTINGCHANGE | WM_POWERBROADCAST | WM_SYSKEYDOWN => unsafe {
             DefWindowProcW(hwnd, msg, wparam, lparam)
         },
+        // Device notices expect TRUE.
+        WM_DEVICECHANGE => LRESULT(1),
         _ => LRESULT(0),
     }
 }
@@ -503,12 +549,50 @@ fn input_event(raw: *const Slot, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => WindowEvent::SettingChanged,
         WM_POWERBROADCAST if wparam.0 == PBT_APMPOWERSTATUSCHANGE as usize => WindowEvent::PowerStatusChanged,
         WM_POWERBROADCAST if wparam.0 == PBT_APMRESUMEAUTOMATIC as usize => WindowEvent::TimeChanged,
+        WM_POWERBROADCAST if wparam.0 == PBT_POWERSETTINGCHANGE as usize => brightness(lparam)?,
+        WM_DEVICECHANGE => drives(wparam, lparam)?,
         WM_TIMECHANGE => WindowEvent::TimeChanged,
         WM_HOTKEY => WindowEvent::Hotkey(wparam.0 as i32),
         APPBAR_MESSAGE => WindowEvent::AppBar { notification: wparam.0 as u32, param: lparam.0 },
         _ => return None,
     };
     Some(event)
+}
+
+/// `WindowEvent::Brightness` from a power setting notice, None for other settings.
+fn brightness(lparam: LPARAM) -> Option<WindowEvent> {
+    let setting = lparam.0 as *const POWERBROADCAST_SETTING;
+    if setting.is_null() {
+        return None;
+    }
+    // SAFETY: lparam of PBT_POWERSETTINGCHANGE points to a POWERBROADCAST_SETTING followed by DataLength bytes.
+    let header = unsafe { &*setting };
+    if header.PowerSetting != GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS || header.DataLength < 4 {
+        return None;
+    }
+    // SAFETY: Data holds at least the four bytes checked above: the brightness as a DWORD, maybe unaligned.
+    let percent = unsafe { (&raw const (*setting).Data).cast::<u32>().read_unaligned() };
+    Some(WindowEvent::Brightness(percent.min(100) as u8))
+}
+
+/// `WindowEvent::Drives` from a device notice about drive letters, None for other devices and notices.
+fn drives(wparam: WPARAM, lparam: LPARAM) -> Option<WindowEvent> {
+    let arrived = match wparam.0 as u32 {
+        DBT_DEVICEARRIVAL => true,
+        DBT_DEVICEREMOVECOMPLETE => false,
+        _ => return None,
+    };
+    let header = lparam.0 as *const DEV_BROADCAST_HDR;
+    if header.is_null() {
+        return None;
+    }
+    // SAFETY: lparam of an arrival or removal notice points to a DEV_BROADCAST_HDR.
+    if unsafe { (*header).dbch_devicetype } != DBT_DEVTYP_VOLUME {
+        return None;
+    }
+    // SAFETY: a header of type DBT_DEVTYP_VOLUME begins a DEV_BROADCAST_VOLUME.
+    let letters = unsafe { (*(header as *const DEV_BROADCAST_VOLUME)).dbcv_unitmask };
+    Some(WindowEvent::Drives { arrived, letters })
 }
 
 fn dispatch(raw: *const Slot, hwnd: HWND, event: WindowEvent) {

@@ -50,7 +50,7 @@ pub fn run(options: ElevatedOptions) -> crate::Result {
     })?;
 
     // Counts keys while an elevated window is in front, to see whether keys injected into it reach the hook.
-    let probe_hook = if options.activate { Some(KeyboardHook::start(KeyPolicy::ALL, |_| {})?) } else { None };
+    let probe_hook = if options.activate { Some(KeyboardHook::start(KeyPolicy::SWITCHING, |_| {})?) } else { None };
     let mut above = 0;
     println!("\nwindows:");
     for w in toplevel::app_windows() {
@@ -85,7 +85,7 @@ pub fn run(options: ElevatedOptions) -> crate::Result {
     let Some(seconds) = options.watch_seconds else { return Ok(ExitCode::SUCCESS) };
     system::quit_on_console_close(window::current_thread_id());
     let waker = host.waker();
-    let hook = Rc::new(KeyboardHook::start(KeyPolicy::ALL, move |event| {
+    let hook = Rc::new(KeyboardHook::start(KeyPolicy::SWITCHING, move |event| {
         if tx.send(event).is_ok() {
             waker.wake();
         }

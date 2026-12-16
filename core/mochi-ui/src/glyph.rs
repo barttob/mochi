@@ -46,6 +46,16 @@ pub const LINK: char = '\u{E71B}';
 pub const TEXT: char = '\u{E8D2}';
 pub const PICTURE: char = '\u{EB9F}';
 pub const POCKET: char = '\u{E7B8}';
+pub const VOLUME: char = '\u{E767}';
+pub const VOLUME_MUTE: char = '\u{E74F}';
+pub const MICROPHONE: char = '\u{E720}';
+pub const MICROPHONE_OFF: char = '\u{EC54}';
+pub const BRIGHTNESS: char = '\u{E706}';
+pub const KEYBOARD: char = '\u{E765}';
+pub const BATTERY_CHARGING: char = '\u{E83E}';
+pub const HEADPHONES: char = '\u{E7F6}';
+pub const SPEAKERS: char = '\u{E7F5}';
+pub const USB: char = '\u{E88E}';
 
 /// Reads an icon written in mochi.toml: a hex code point (`E705`) or a single character.
 pub fn parse(text: &str) -> Option<char> {

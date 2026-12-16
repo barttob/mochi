@@ -61,6 +61,39 @@ priority = ["build"]
 
 `mochi run blob.peek Download finished` shows text in the Blob for a moment, from any script.
 
+## `[puff]`
+
+Puff pops up for a moment when the volume, the microphone's mute, the built-in screen's brightness, Caps Lock, the
+battery or a device changes: as a peek in the Blob, or as a bubble beside the Bar or at an edge of the main screen.
+It never pops up for how things are when Mochi starts.
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `show` | all six | any of `volume`, `microphone`, `brightness`, `caps_lock`, `battery`, `devices`; `[]` switches Puff off |
+| `position` | `"blob"` | `blob` (a peek in the Blob; the bubble at `bar` while the Blob is open or not on screen), `bar` (at the end of the main Bar), `top-left`, `top`, `top-right`, `bottom-left`, `bottom`, `bottom-right` |
+| `stay` | `"2s"` | how long a pop-up stays, `500ms` to `10s` |
+| `hide_windows` | `true` | with `volume` shown, the volume keys change the volume through Mochi, so Windows' own volume pop-up stays hidden |
+
+What each shows:
+
+- **volume**: the default output's level and name, muted crossed out; also when another output becomes the default.
+- **microphone**: `Microphone off` / `Microphone on` when the default input is muted or unmuted.
+- **brightness**: the built-in screen's brightness; external screens report none.
+- **caps_lock**: `Caps Lock on` / `Caps Lock off`.
+- **battery**: charger plugged in or out, battery saver on or off, and the level falling to 20, 10 and 5 %.
+- **devices**: drives (USB sticks, memory cards) and audio outputs connected or removed.
+
+With `hide_windows`, Mochi watches the keyboard with the same low-level hook as its other shortcuts and keeps only
+the three volume keys (and lets every other key, Caps Lock included, through). While an app running as
+administrator is in front, Windows keeps those keys from Mochi, so Windows' own pop-up shows there. Brightness keys
+and microphone keys that the PC's firmware handles still show Windows' own pop-ups.
+
+```toml
+[puff]
+show = ["volume", "caps_lock", "battery"]
+position = "bottom-right"
+```
+
 ## `[glaze]`
 
 | Option | Default | Values |
