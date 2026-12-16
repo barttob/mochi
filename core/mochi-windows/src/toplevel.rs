@@ -1,16 +1,27 @@
-//! Top-level application windows: listing them as Alt+Tab would, and following which one is in front.
+//! Top-level application windows: listing them as Alt+Tab would, following which one is in front, and the window
+//! actions of the Window Bit.
 
 use std::cell::RefCell;
+use std::path::Path;
 
-use windows::Win32::Foundation::{HWND, LPARAM};
+use mochi_core::events::{IconRef, WindowSummary};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindow,
-    GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
-    WINEVENT_OUTOFCONTEXT, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    CHILDID_SELF, EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND,
+    EVENT_SYSTEM_MINIMIZESTART, EnumWindows, FindWindowExW, GA_ROOTOWNER, GCLP_HICON, GCLP_HICONSM, GW_OWNER,
+    GWL_EXSTYLE, GetAncestor, GetClassLongPtrW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
+    ICON_SMALL2, IsWindow, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW,
+    SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE,
+    WM_GETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, Owned, PWSTR, w};
 
 /// Names a top-level window of any process. Plain data: safe to keep after the window closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -23,6 +34,15 @@ impl WindowId {
 
     pub(crate) fn hwnd(self) -> HWND {
         HWND(self.0 as _)
+    }
+
+    /// The window with this handle, as `WindowSummary::id` and the `window.*` commands write it.
+    pub fn from_raw(raw: isize) -> Self {
+        Self(raw)
+    }
+
+    pub fn raw(self) -> isize {
+        self.0
     }
 }
 
@@ -122,4 +142,287 @@ unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, hwnd: HWND, _:
     ON_FOREGROUND.with_borrow_mut(|slot| {
         slot.get_or_insert(callback);
     });
+}
+
+/// How long to wait for a window to hand over its icon before treating it as hung.
+const ICON_TIMEOUT_MS: u32 = 50;
+
+/// What the Window Bit shows about a window. Never waits more than about 150 ms, even for a hung window.
+pub fn summary(id: WindowId) -> WindowSummary {
+    let hwnd = id.hwnd();
+    WindowSummary {
+        id: id.0,
+        title: title(hwnd),
+        app: app_name(hwnd),
+        icon: icon(hwnd),
+        maximised: unsafe { IsZoomed(hwnd) }.as_bool(),
+        topmost: ex_style(hwnd) & WS_EX_TOPMOST.0 != 0,
+    }
+}
+
+pub fn minimise(id: WindowId) {
+    // ShowWindowAsync does not wait for the window's thread, so a hung window cannot stall the caller.
+    let _ = unsafe { ShowWindowAsync(id.hwnd(), SW_MINIMIZE) };
+}
+
+/// Maximises the window, or restores it when it is maximised.
+pub fn toggle_maximise(id: WindowId) {
+    let zoomed = unsafe { IsZoomed(id.hwnd()) }.as_bool();
+    let _ = unsafe { ShowWindowAsync(id.hwnd(), if zoomed { SW_RESTORE } else { SW_MAXIMIZE }) };
+}
+
+/// Keeps the window above others, or stops doing so. Windows refuses for windows of elevated programs.
+pub fn set_topmost(id: WindowId, topmost: bool) -> crate::Result<()> {
+    let after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe { SetWindowPos(id.hwnd(), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
+}
+
+/// Asks the window to close, as its close button would; the app may ask to save first.
+pub fn close(id: WindowId) {
+    let _ = unsafe { PostMessageW(Some(id.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
+
+fn ex_style(hwnd: HWND) -> u32 {
+    unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 }
+}
+
+fn title(hwnd: HWND) -> String {
+    let len = unsafe { GetWindowTextLengthW(hwnd) }.max(0) as usize;
+    let mut buffer = vec![0u16; len + 1];
+    let len = unsafe { GetWindowTextW(hwnd, &mut buffer) }.max(0) as usize;
+    String::from_utf16_lossy(&buffer[..len])
+}
+
+fn class(hwnd: HWND) -> String {
+    let mut buffer = [0u16; 256];
+    let len = unsafe { GetClassNameW(hwnd, &mut buffer) }.max(0) as usize;
+    String::from_utf16_lossy(&buffer[..len])
+}
+
+fn pid(hwnd: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid
+}
+
+/// The executable name without extension, e.g. `Code`; empty when Windows does not say.
+fn exe_stem(pid: u32) -> String {
+    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return String::new();
+    };
+    // SAFETY: OpenProcess succeeded, so the handle is open and owned here.
+    let process: Owned<HANDLE> = unsafe { Owned::new(process) };
+    let mut buffer = [0u16; 1024];
+    let mut len = buffer.len() as u32;
+    let read =
+        unsafe { QueryFullProcessImageNameW(*process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut len) };
+    if read.is_err() {
+        return String::new();
+    }
+    let path = String::from_utf16_lossy(&buffer[..len as usize]);
+    Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The app's executable name. Store apps live inside an ApplicationFrameHost window; their own process owns the
+/// CoreWindow within it.
+fn app_name(hwnd: HWND) -> String {
+    let stem = exe_stem(pid(hwnd));
+    if stem.eq_ignore_ascii_case("ApplicationFrameHost")
+        && let Ok(core) = unsafe { FindWindowExW(Some(hwnd), None, w!("Windows.UI.Core.CoreWindow"), None) }
+    {
+        let inner = exe_stem(pid(core));
+        if !inner.is_empty() {
+            return inner;
+        }
+    }
+    stem
+}
+
+fn icon(hwnd: HWND) -> Option<IconRef> {
+    for size in [ICON_SMALL2, ICON_SMALL, ICON_BIG] {
+        let mut icon = 0usize;
+        let answered = unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                WM_GETICON,
+                WPARAM(size as usize),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                ICON_TIMEOUT_MS,
+                Some(&mut icon),
+            )
+        };
+        if answered.0 == 0 {
+            // Hung or timed out: asking again for another size would only wait again.
+            break;
+        }
+        if icon != 0 {
+            return Some(IconRef(icon as isize));
+        }
+    }
+    [GCLP_HICONSM, GCLP_HICON]
+        .into_iter()
+        .map(|index| unsafe { GetClassLongPtrW(hwnd, index) })
+        .find(|&icon| icon != 0)
+        .map(|icon| IconRef(icon as isize))
+}
+
+/// Window classes of the desktop, taskbars and shell pop-ups, which never count as the app in front.
+const SHELL_CLASSES: &[&str] = &[
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "NotifyIconOverflowWindow",
+    "TopLevelWindowForOverflowXamlIsland",
+    "XamlExplorerHostIslandWindow",
+    "ForegroundStaging",
+    "MultitaskingViewFrame",
+    "TaskSwitcherWnd",
+];
+
+/// Shell programs whose windows (Start, Search, notification centre, lock screen) never count as the app in front.
+const SHELL_PROGRAMS: &[&str] =
+    &["StartMenuExperienceHost", "SearchHost", "SearchApp", "ShellExperienceHost", "LockApp", "ShellHost"];
+
+/// The app window a foreground window belongs to: its root owner, when that is an app window of another process.
+fn app_window_of(hwnd: HWND) -> Option<HWND> {
+    if hwnd.is_invalid() {
+        return None;
+    }
+    let root = unsafe { GetAncestor(hwnd, GA_ROOTOWNER) };
+    let root = if root.is_invalid() { hwnd } else { root };
+    if !unsafe { IsWindow(Some(root)) }.as_bool() || !unsafe { IsWindowVisible(root) }.as_bool() {
+        return None;
+    }
+    let style = ex_style(root);
+    if style & WS_EX_TOOLWINDOW.0 != 0 && style & WS_EX_APPWINDOW.0 == 0 {
+        return None;
+    }
+    let owner = pid(root);
+    if owner == unsafe { GetCurrentProcessId() } || SHELL_CLASSES.contains(&class(root).as_str()) {
+        return None;
+    }
+    let exe = exe_stem(owner);
+    if SHELL_PROGRAMS.iter().any(|p| p.eq_ignore_ascii_case(&exe)) {
+        return None;
+    }
+    Some(root)
+}
+
+type TrackerCallback = Box<dyn FnMut(Option<WindowId>)>;
+
+/// The app window being followed, with the hooks on its thread for its title, size and end.
+struct Tracked {
+    hwnd: HWND,
+    zoomed: bool,
+    hooks: Vec<HWINEVENTHOOK>,
+}
+
+impl Tracked {
+    fn follow(hwnd: HWND) -> Self {
+        let mut pid = 0;
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        let hooks =
+            [EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_MINIMIZESTART]
+                .into_iter()
+                .map(|event| unsafe {
+                    SetWinEventHook(event, event, None, Some(on_tracker_event), pid, thread, WINEVENT_OUTOFCONTEXT)
+                })
+                .filter(|hook| !hook.is_invalid())
+                .collect();
+        Self { hwnd, zoomed: unsafe { IsZoomed(hwnd) }.as_bool(), hooks }
+    }
+}
+
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        for hook in self.hooks.drain(..) {
+            let _ = unsafe { UnhookWinEvent(hook) };
+        }
+    }
+}
+
+thread_local! {
+    static TRACKER_CALLBACK: RefCell<Option<TrackerCallback>> = const { RefCell::new(None) };
+    static TRACKED: RefCell<Option<Tracked>> = const { RefCell::new(None) };
+}
+
+/// Follows the app window in front, for the Window Bit. Calls back on this thread with the window at start, when
+/// another app window comes to the front, and when its title or maximised state changes; with None when it closes
+/// or is minimised. Mochi's own windows, the desktop, taskbars, Start and other shell windows are passed over, so
+/// the last app window stays. Needs this thread's message loop; one per thread.
+pub struct ForegroundTracker(HWINEVENTHOOK);
+
+impl ForegroundTracker {
+    pub fn start(callback: impl FnMut(Option<WindowId>) + 'static) -> Self {
+        let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        let hook = unsafe {
+            SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_tracker_event), 0, 0, flags)
+        };
+        // With something other than an app in front (the desktop, the Bar), the frontmost app window counts.
+        let front = app_window_of(unsafe { GetForegroundWindow() })
+            .or_else(|| app_windows().into_iter().find_map(|w| app_window_of(w.id.hwnd())));
+        TRACKED.set(front.map(Tracked::follow));
+        TRACKER_CALLBACK.set(Some(Box::new(callback)));
+        report(front.map(WindowId::from_hwnd));
+        Self(hook)
+    }
+}
+
+impl Drop for ForegroundTracker {
+    fn drop(&mut self) {
+        let _ = unsafe { UnhookWinEvent(self.0) };
+        TRACKED.set(None);
+        TRACKER_CALLBACK.set(None);
+    }
+}
+
+fn report(window: Option<WindowId>) {
+    let Some(mut callback) = TRACKER_CALLBACK.take() else { return };
+    callback(window);
+    TRACKER_CALLBACK.with_borrow_mut(|slot| {
+        slot.get_or_insert(callback);
+    });
+}
+
+unsafe extern "system" fn on_tracker_event(
+    _: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    if event == EVENT_SYSTEM_FOREGROUND {
+        let Some(app) = app_window_of(hwnd) else { return };
+        if TRACKED.with_borrow(|t| t.as_ref().map(|t| t.hwnd)) != Some(app) {
+            // Replacing the old window's state removes its hooks.
+            TRACKED.set(Some(Tracked::follow(app)));
+        }
+        report(Some(WindowId::from_hwnd(app)));
+        return;
+    }
+    // The other events come from the tracked window's thread; only the window itself matters.
+    if object != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 {
+        return;
+    }
+    let tracked = TRACKED.with_borrow(|t| t.as_ref().map(|t| (t.hwnd, t.zoomed)));
+    let Some((tracked, zoomed)) = tracked.filter(|(tracked, _)| *tracked == hwnd) else { return };
+    match event {
+        EVENT_OBJECT_NAMECHANGE => report(Some(WindowId::from_hwnd(hwnd))),
+        EVENT_OBJECT_LOCATIONCHANGE => {
+            let now = unsafe { IsZoomed(tracked) }.as_bool();
+            if now != zoomed {
+                TRACKED.with_borrow_mut(|t| t.iter_mut().for_each(|t| t.zoomed = now));
+                report(Some(WindowId::from_hwnd(hwnd)));
+            }
+        }
+        EVENT_OBJECT_DESTROY | EVENT_SYSTEM_MINIMIZESTART => {
+            TRACKED.set(None);
+            report(None);
+        }
+        _ => {}
+    }
 }

@@ -1,0 +1,153 @@
+//! Named commands: every action has a name that a click, a shortcut or a script can use.
+//!
+//! An `Action` is what a click or key does: a Mochi command (`power.lock`, `bit.clock.open`), a link or settings
+//! page to open (`https://…`, `ms-settings:…`), or a command line to run.
+
+use std::fmt;
+
+/// A command name with an optional argument, written `name` or `name argument`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Invocation {
+    pub name: String,
+    pub arg: Option<String>,
+}
+
+impl Invocation {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into(), arg: None }
+    }
+
+    pub fn with_arg(name: impl Into<String>, arg: impl Into<String>) -> Self {
+        Self { name: name.into(), arg: Some(arg.into()) }
+    }
+
+    /// Splits `name argument` at the first space.
+    pub fn parse(text: &str) -> Self {
+        let text = text.trim();
+        match text.split_once(char::is_whitespace) {
+            Some((name, arg)) => Self::with_arg(name, arg.trim()),
+            None => Self::new(text),
+        }
+    }
+}
+
+impl fmt::Display for Invocation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.arg {
+            Some(arg) => write!(f, "{} {arg}", self.name),
+            None => f.write_str(&self.name),
+        }
+    }
+}
+
+/// Commands Mochi always has, with what they do. Bits add `bit.<id>.open` and `bit.<id>.refresh`.
+pub const BUILT_IN: &[(&str, &str)] = &[
+    ("mochi.quit", "Quit Mochi"),
+    ("config.open", "Open mochi.toml in the default editor, creating it first if needed"),
+    ("config.reload", "Read mochi.toml again"),
+    ("bar.focus", "Move keyboard focus to the Bar; arrows move, Enter clicks, Esc leaves"),
+    ("power.lock", "Lock the PC"),
+    ("power.sleep", "Sleep"),
+    ("power.hibernate", "Hibernate"),
+    ("power.restart", "Restart"),
+    ("power.shutdown", "Shut down"),
+    ("power.signout", "Sign out"),
+    ("media.play_pause", "Play or pause the current media"),
+    ("media.next", "Next track"),
+    ("media.previous", "Previous track"),
+    ("media.seek", "Jump to a position: argument from 0 to 1"),
+    ("window.minimise", "Minimise a window: argument is its id, default the one in front"),
+    ("window.maximise", "Maximise or restore a window"),
+    ("window.pin", "Keep a window on top, or stop keeping it on top"),
+    ("window.close", "Close a window"),
+];
+
+/// Suffixes every Bit gets as `bit.<id>.<suffix>`; Bits may handle more of their own (`bit.clock.next_month`).
+pub const BIT_COMMANDS: &[(&str, &str)] =
+    &[("open", "Open or close the Bit's open look"), ("refresh", "Fetch the Bit's data now")];
+
+/// True for built-in names and for `bit.<id>.<name>` where `name` is lowercase letters and underscores.
+pub fn is_command(name: &str) -> bool {
+    if BUILT_IN.iter().any(|(n, _)| *n == name) {
+        return true;
+    }
+    match name.strip_prefix("bit.").and_then(|rest| rest.rsplit_once('.')) {
+        Some((id, suffix)) => {
+            !id.is_empty() && !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+        }
+        None => false,
+    }
+}
+
+/// What a click, wheel step or key does.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Action {
+    Command(Invocation),
+    /// Opened with the shell: web links, `ms-settings:` pages, files and folders.
+    Open(String),
+    /// Run with `cmd /d /c`, without a window.
+    Run(String),
+}
+
+impl Action {
+    pub fn command(name: impl Into<String>) -> Self {
+        Self::Command(Invocation::new(name))
+    }
+
+    /// Reads an action as written in mochi.toml: a command name (with an optional argument), a URI with a scheme
+    /// (`https:`, `ms-settings:`, `mailto:` …), or else a command line.
+    pub fn parse(text: &str) -> Self {
+        let text = text.trim();
+        let invocation = Invocation::parse(text);
+        if is_command(&invocation.name) {
+            return Self::Command(invocation);
+        }
+        if has_uri_scheme(text) {
+            return Self::Open(text.to_string());
+        }
+        Self::Run(text.to_string())
+    }
+}
+
+/// A scheme is letters, digits, `+`, `-` or `.` before the first `:`; one letter is a drive (`C:`), not a scheme.
+fn has_uri_scheme(text: &str) -> bool {
+    let Some((scheme, rest)) = text.split_once(':') else { return false };
+    scheme.len() > 1
+        && !rest.is_empty()
+        && !text.contains(' ')
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_invocations() {
+        assert_eq!(Invocation::parse("power.lock"), Invocation::new("power.lock"));
+        assert_eq!(Invocation::parse(" media.seek  0.5 "), Invocation::with_arg("media.seek", "0.5"));
+        assert_eq!(Invocation::with_arg("window.close", "42").to_string(), "window.close 42");
+    }
+
+    #[test]
+    fn knows_bit_commands() {
+        assert!(is_command("bit.vpn.refresh"));
+        assert!(is_command("bit.my.clock.open"));
+        assert!(is_command("bit.clock.next_month"));
+        assert!(!is_command("bit..open"));
+        assert!(!is_command("bit.clock."));
+        assert!(!is_command("bit.clock.Open"));
+        assert!(!is_command("power.dance"));
+    }
+
+    #[test]
+    fn reads_actions_the_way_mochi_toml_writes_them() {
+        assert_eq!(Action::parse("bit.clock.open"), Action::command("bit.clock.open"));
+        assert_eq!(Action::parse("https://github.com"), Action::Open("https://github.com".into()));
+        assert_eq!(Action::parse("ms-settings:dateandtime"), Action::Open("ms-settings:dateandtime".into()));
+        assert_eq!(Action::parse("C:\\tools\\vpn.exe toggle"), Action::Run("C:\\tools\\vpn.exe toggle".into()));
+        assert_eq!(Action::parse("pwsh -File vpn.ps1"), Action::Run("pwsh -File vpn.ps1".into()));
+        assert_eq!(Action::parse("echo a:b"), Action::Run("echo a:b".into()));
+    }
+}

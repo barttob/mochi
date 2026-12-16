@@ -1,0 +1,18 @@
+//! Mochi Bits: small widgets that sit on the Bar. Adding one is one folder here and one line in `KINDS`.
+
+pub mod bit;
+pub mod format;
+pub mod options;
+pub mod resolve;
+
+pub mod clock;
+pub mod custom;
+pub mod media;
+pub mod power;
+pub mod system;
+pub mod window;
+
+pub use bit::{Bit, BitContext, Click, Kind, Response};
+
+/// Every kind of Bit. The name is what mochi.toml uses, as a Bit id or as `type = "<name>"`.
+pub const KINDS: &[Kind] = &[clock::KIND, window::KIND, media::KIND, system::KIND, power::KIND, custom::KIND];

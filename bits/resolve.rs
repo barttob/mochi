@@ -1,0 +1,164 @@
+//! Turns mochi.toml's Bars and `[bit.<id>]` tables into Bit specs, checking every Bit's options before any is used.
+
+use std::collections::BTreeMap;
+
+use mochi_core::command::{Action, Invocation};
+use mochi_core::config::{Config, ConfigError};
+use mochi_core::time::LocaleNames;
+
+use crate::KINDS;
+use crate::bit::{Bit, BitContext, Kind};
+use crate::options::{OptionError, Options};
+
+/// Click and wheel actions set in mochi.toml, which win over the Bit's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Overrides {
+    pub left: Option<Action>,
+    pub right: Option<Action>,
+    pub middle: Option<Action>,
+    pub wheel_up: Option<Action>,
+    pub wheel_down: Option<Action>,
+}
+
+const OVERRIDE_KEYS: [&str; 5] = ["on_click", "on_right_click", "on_middle_click", "on_wheel_up", "on_wheel_down"];
+
+/// Everything needed to create one Bit, any number of times (once per Bar showing it).
+#[derive(Clone)]
+pub struct Spec {
+    pub id: String,
+    pub kind: &'static Kind,
+    pub options: Options,
+    pub overrides: Overrides,
+}
+
+impl std::fmt::Debug for Spec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Spec").field("id", &self.id).field("kind", &self.kind.name).finish_non_exhaustive()
+    }
+}
+
+impl Spec {
+    /// Creates the Bit. Specs from `resolve` have been created once already, so this only fails if a Bit's
+    /// `create` is not repeatable.
+    pub fn create(&self, locale: &LocaleNames) -> Result<Box<dyn Bit>, OptionError> {
+        (self.kind.create)(&self.options, &BitContext { id: &self.id, locale })
+    }
+}
+
+pub fn kind(name: &str) -> Option<&'static Kind> {
+    KINDS.iter().find(|k| k.name == name)
+}
+
+fn kind_names() -> String {
+    KINDS.iter().map(|k| k.name).collect::<Vec<_>>().join(", ")
+}
+
+/// Specs for every Bit placed on a Bar or configured in a `[bit.<id>]` table, keyed by id.
+pub fn resolve(config: &Config, text: &str, locale: &LocaleNames) -> Result<BTreeMap<String, Spec>, ConfigError> {
+    let mut specs = BTreeMap::new();
+    for (id, table) in &config.bit {
+        let at = |message: String| ConfigError::at(text, table.span().start, format!("[bit.{id}] {message}"));
+        let mut options = table.get_ref().clone();
+        let kind_name = match options.remove("type") {
+            Some(toml::Value::String(name)) => name,
+            Some(_) => return Err(at("type: must be text in quotes".into())),
+            None => id.clone(),
+        };
+        let kind = kind(&kind_name)
+            .ok_or_else(|| at(format!("there is no Bit kind \"{kind_name}\"; set type to one of {}", kind_names())))?;
+        let mut overrides = Overrides::default();
+        for key in OVERRIDE_KEYS {
+            let action = match options.remove(key) {
+                None => continue,
+                Some(toml::Value::String(s)) => Action::parse(&s),
+                Some(_) => return Err(at(format!("{key}: must be text in quotes"))),
+            };
+            let slot = match key {
+                "on_click" => &mut overrides.left,
+                "on_right_click" => &mut overrides.right,
+                "on_middle_click" => &mut overrides.middle,
+                "on_wheel_up" => &mut overrides.wheel_up,
+                _ => &mut overrides.wheel_down,
+            };
+            *slot = Some(action);
+        }
+        let spec = Spec { id: id.clone(), kind, options, overrides };
+        spec.create(locale).map_err(|error| at(error.to_string()))?;
+        specs.insert(id.clone(), spec);
+    }
+
+    for bar in config.bar.values() {
+        for id in bar.bit_ids() {
+            let name = id.get_ref();
+            if specs.contains_key(name) {
+                continue;
+            }
+            let kind = kind(name).ok_or_else(|| {
+                ConfigError::at(
+                    text,
+                    id.span().start,
+                    format!("there is no Bit \"{name}\"; use one of {} or add a [bit.{name}] table", kind_names()),
+                )
+            })?;
+            let spec = Spec { id: name.clone(), kind, options: Options::new(), overrides: Overrides::default() };
+            spec.create(locale).map_err(|error| ConfigError::at(text, id.span().start, format!("{name}: {error}")))?;
+            specs.insert(name.clone(), spec);
+        }
+    }
+
+    for (command, shortcut) in &config.keys {
+        let invocation = Invocation::parse(command);
+        if let Some(id) = invocation.name.strip_prefix("bit.").and_then(|rest| rest.rsplit_once('.')).map(|(id, _)| id)
+            && !specs.contains_key(id)
+        {
+            return Err(ConfigError::at(text, shortcut.span().start, format!("'{command}' names no Bit in use")));
+        }
+    }
+    Ok(specs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(text: &str) -> Result<BTreeMap<String, Spec>, ConfigError> {
+        let config = Config::parse(text).unwrap();
+        resolve(&config, text, &LocaleNames::english())
+    }
+
+    #[test]
+    fn default_bar_resolves_to_its_five_bits() {
+        let specs = run("").unwrap();
+        assert_eq!(
+            specs.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["clock", "media", "power", "system", "window"]
+        );
+    }
+
+    #[test]
+    fn custom_bits_and_overrides() {
+        let text = "[bar.main]\nright = [\"vpn\", \"clock\"]\n[bit.vpn]\ntype = \"custom\"\nsource = \"echo up\"\non_click = \"bit.vpn.refresh\"\n[bit.clock]\non_right_click = \"ms-settings:dateandtime\"\n";
+        let specs = run(text).unwrap();
+        assert_eq!(specs["vpn"].kind.name, "custom");
+        assert_eq!(specs["vpn"].overrides.left, Some(Action::command("bit.vpn.refresh")));
+        assert!(!specs["vpn"].options.contains_key("on_click"));
+        assert_eq!(specs["clock"].overrides.right, Some(Action::Open("ms-settings:dateandtime".into())));
+    }
+
+    #[test]
+    fn errors_point_at_the_mistake() {
+        let error = run("[bar.main]\nleft = [\"window\",\n  \"launcher\"]\n").unwrap_err();
+        assert_eq!(error.line, 3, "{error}");
+        assert!(error.message.contains("no Bit \"launcher\""), "{error}");
+
+        let error = run("[bar.main]\nright = [\"vpn\"]\n\n[bit.vpn]\ntype = \"vpn\"\n").unwrap_err();
+        assert_eq!(error.line, 4, "{error}");
+        assert!(error.message.contains("no Bit kind \"vpn\""), "{error}");
+
+        let error = run("[bit.clock]\non_click = 5\n").unwrap_err();
+        assert!(error.message.contains("on_click: must be text"), "{error}");
+
+        let error = run("[keys]\n\"bit.vpn.refresh\" = \"Win+Alt+V\"\n").unwrap_err();
+        assert_eq!(error.line, 2, "{error}");
+    }
+}

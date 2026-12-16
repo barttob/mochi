@@ -1,0 +1,364 @@
+//! Layout: turns a `Node` tree into a draw list and hit regions, in DIPs, given a theme and a text measurer.
+//!
+//! Every element takes its natural size, never wider than the width it is offered. Rows centre their children
+//! vertically; text that does not fit is cut with an ellipsis by the painter.
+
+use mochi_glaze::{Rgba, TextSize, Theme};
+
+use crate::draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, RectF};
+use crate::node::{Align, ListItem, Node, Text, Tone};
+
+/// Padding inside buttons and list items, DIPs.
+pub const BUTTON_PAD: f32 = 8.0;
+pub const SLIDER_HEIGHT: f32 = 20.0;
+pub const PROGRESS_HEIGHT: f32 = 4.0;
+
+struct Ctx<'a> {
+    theme: &'a Theme,
+    measure: &'a dyn Measure,
+    /// Text colour override inside accent-filled buttons.
+    on_fill: Option<Rgba>,
+}
+
+/// Lays `node` out at its natural size, never wider than `max_width`.
+pub fn layout(node: &Node, max_width: f32, theme: &Theme, measure: &dyn Measure) -> Laid {
+    lay(node, max_width.max(0.0), &Ctx { theme, measure, on_fill: None })
+}
+
+impl Ctx<'_> {
+    fn colour(&self, tone: Tone) -> Rgba {
+        if let Some(colour) = self.on_fill {
+            return colour;
+        }
+        let p = &self.theme.palette;
+        match tone {
+            Tone::Normal => p.text,
+            Tone::Muted => p.text_muted,
+            Tone::Accent => p.accent,
+            Tone::Warning => p.warning,
+        }
+    }
+
+    fn text_font(&self, size: TextSize, bold: bool) -> Font {
+        Font { family: self.theme.font.clone(), size: self.theme.text_size(size), bold }
+    }
+
+    fn icon_font(&self, size: TextSize) -> Font {
+        // Icon glyphs sit a little larger than the text beside them.
+        Font { family: self.theme.icon_font.clone(), size: (self.theme.text_size(size) * 1.15).round(), bold: false }
+    }
+}
+
+fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
+    match node {
+        Node::Text(text) => lay_text(text, max_width, ctx),
+        Node::Icon { glyph, size, tone } => {
+            let font = ctx.icon_font(*size);
+            let side = (font.size * 1.25).round().min(max_width);
+            let rect = RectF::new(0.0, 0.0, side, side);
+            let op = DrawOp::Text { rect, text: glyph.to_string(), font, colour: ctx.colour(*tone), centre: true };
+            Laid { width: side, height: side, ops: vec![op], hits: Vec::new() }
+        }
+        Node::AppIcon { icon, size } => {
+            let side = size.min(max_width);
+            let rect = RectF::new(0.0, 0.0, side, side);
+            Laid { width: side, height: side, ops: vec![DrawOp::AppIcon { rect, icon: *icon }], hits: Vec::new() }
+        }
+        Node::Row { children, gap } => lay_row(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
+        Node::Column { children, gap, align } => {
+            lay_column(children, gap.unwrap_or(ctx.theme.gap), *align, max_width, ctx)
+        }
+        Node::Button { content, action, label, filled } => {
+            let theme = ctx.theme;
+            let inner_ctx = Ctx { on_fill: filled.then_some(theme.palette.on_accent).or(ctx.on_fill), ..*ctx };
+            let inner = lay(content, (max_width - 2.0 * BUTTON_PAD).max(0.0), &inner_ctx);
+            let width = (inner.width + 2.0 * BUTTON_PAD).min(max_width);
+            let height = inner.height + BUTTON_PAD;
+            let rect = RectF::new(0.0, 0.0, width, height);
+            let mut ops = Vec::new();
+            if *filled {
+                ops.push(DrawOp::Fill { rect, radius: button_radius(theme), colour: theme.palette.accent });
+            }
+            let dx = (width - inner.width) / 2.0;
+            let dy = (height - inner.height) / 2.0;
+            ops.extend(inner.ops.into_iter().map(|op| op.offset(dx, dy)));
+            let mut hits = vec![Hit { rect, target: HitTarget::Action(action.clone()), label: label.clone() }];
+            hits.extend(inner.hits.into_iter().map(|h| offset_hit(h, dx, dy)));
+            Laid { width, height, ops, hits }
+        }
+        Node::Slider { value, command, label, width } => {
+            let p = &ctx.theme.palette;
+            let width = width.min(max_width);
+            let value = value.clamp(0.0, 1.0);
+            let thumb = 7.0;
+            let track = RectF::new(thumb, SLIDER_HEIGHT / 2.0 - 2.0, (width - 2.0 * thumb).max(0.0), 4.0);
+            let filled = RectF { w: track.w * value, ..track };
+            let centre_x = track.x + filled.w;
+            let ops = vec![
+                DrawOp::Fill { rect: track, radius: 2.0, colour: p.text_muted.with_alpha(90) },
+                DrawOp::Fill { rect: filled, radius: 2.0, colour: p.accent },
+                DrawOp::Fill {
+                    rect: RectF::new(centre_x - thumb, SLIDER_HEIGHT / 2.0 - thumb, 2.0 * thumb, 2.0 * thumb),
+                    radius: thumb,
+                    colour: p.accent,
+                },
+            ];
+            let rect = RectF::new(0.0, 0.0, width, SLIDER_HEIGHT);
+            let target = HitTarget::Slider { track, command: command.clone(), value };
+            Laid { width, height: SLIDER_HEIGHT, ops, hits: vec![Hit { rect, target, label: label.clone() }] }
+        }
+        Node::List(items) => lay_list(items, max_width, ctx),
+        Node::Grid { columns, cells } => lay_grid(usize::from((*columns).max(1)), cells, max_width, ctx),
+        Node::Progress { value, width } => {
+            let p = &ctx.theme.palette;
+            let width = width.min(max_width);
+            let track = RectF::new(0.0, 0.0, width, PROGRESS_HEIGHT);
+            let ops = vec![
+                DrawOp::Fill { rect: track, radius: 2.0, colour: p.text_muted.with_alpha(70) },
+                DrawOp::Fill {
+                    rect: RectF { w: width * value.clamp(0.0, 1.0), ..track },
+                    radius: 2.0,
+                    colour: p.accent,
+                },
+            ];
+            Laid { width, height: PROGRESS_HEIGHT, ops, hits: Vec::new() }
+        }
+        Node::Spacer(size) => Laid { width: size.min(max_width), height: *size, ..Laid::default() },
+    }
+}
+
+fn button_radius(theme: &Theme) -> f32 {
+    (theme.radius * 0.6).round()
+}
+
+fn lay_text(text: &Text, max_width: f32, ctx: &Ctx) -> Laid {
+    let font = ctx.text_font(text.size, text.bold);
+    let (natural, height) = ctx.measure.text(&text.text, &font);
+    let width = natural.ceil().min(max_width).min(text.max_width.unwrap_or(f32::INFINITY));
+    let height = height.ceil();
+    let rect = RectF::new(0.0, 0.0, width, height);
+    let op = DrawOp::Text { rect, text: text.text.clone(), font, colour: ctx.colour(text.tone), centre: false };
+    Laid { width, height, ops: vec![op], hits: Vec::new() }
+}
+
+fn offset_hit(hit: Hit, dx: f32, dy: f32) -> Hit {
+    let target = match hit.target {
+        HitTarget::Slider { track, command, value } => {
+            HitTarget::Slider { track: track.offset(dx, dy), command, value }
+        }
+        other => other,
+    };
+    Hit { rect: hit.rect.offset(dx, dy), target, label: hit.label }
+}
+
+fn place(out: &mut Laid, child: Laid, dx: f32, dy: f32) {
+    out.ops.extend(child.ops.into_iter().map(|op| op.offset(dx, dy)));
+    out.hits.extend(child.hits.into_iter().map(|h| offset_hit(h, dx, dy)));
+}
+
+fn lay_row(children: &[Node], gap: f32, max_width: f32, ctx: &Ctx) -> Laid {
+    let mut laid = Vec::with_capacity(children.len());
+    let mut used = 0.0f32;
+    for child in children {
+        let room = (max_width - used).max(0.0);
+        let child = lay(child, room, ctx);
+        used += child.width + gap;
+        laid.push(child);
+    }
+    let width = (used - gap).max(0.0).min(max_width);
+    let height = laid.iter().map(|c| c.height).fold(0.0, f32::max);
+    let mut out = Laid { width, height, ..Laid::default() };
+    let mut x = 0.0;
+    for child in laid {
+        let (w, h) = (child.width, child.height);
+        place(&mut out, child, x, ((height - h) / 2.0).round());
+        x += w + gap;
+    }
+    out
+}
+
+fn lay_column(children: &[Node], gap: f32, align: Align, max_width: f32, ctx: &Ctx) -> Laid {
+    let laid: Vec<Laid> = children.iter().map(|c| lay(c, max_width, ctx)).collect();
+    let width = laid.iter().map(|c| c.width).fold(0.0, f32::max);
+    let height = laid.iter().map(|c| c.height).sum::<f32>() + gap * (laid.len().saturating_sub(1)) as f32;
+    let mut out = Laid { width, height, ..Laid::default() };
+    let mut y = 0.0;
+    for child in laid {
+        let x = match align {
+            Align::Start => 0.0,
+            Align::Centre => ((width - child.width) / 2.0).round(),
+            Align::End => width - child.width,
+        };
+        let h = child.height;
+        place(&mut out, child, x, y);
+        y += h + gap;
+    }
+    out
+}
+
+fn lay_list(items: &[ListItem], max_width: f32, ctx: &Ctx) -> Laid {
+    let inner_max = (max_width - 2.0 * BUTTON_PAD).max(0.0);
+    let laid: Vec<Laid> = items.iter().map(|i| lay(&i.content, inner_max, ctx)).collect();
+    let width = (laid.iter().map(|c| c.width).fold(0.0, f32::max) + 2.0 * BUTTON_PAD).min(max_width);
+    let mut out = Laid { width, ..Laid::default() };
+    let mut y = 0.0;
+    for (item, child) in items.iter().zip(laid) {
+        let height = child.height + BUTTON_PAD;
+        let rect = RectF::new(0.0, y, width, height);
+        if item.selected {
+            out.ops.push(DrawOp::Fill { rect, radius: button_radius(ctx.theme), colour: ctx.theme.palette.raised });
+        }
+        if let Some(action) = &item.action {
+            out.hits.push(Hit { rect, target: HitTarget::Action(action.clone()), label: item.label.clone() });
+        }
+        let dy = y + (height - child.height) / 2.0;
+        place(&mut out, child, BUTTON_PAD, dy.round());
+        y += height;
+    }
+    out.height = y;
+    out
+}
+
+fn lay_grid(columns: usize, cells: &[Node], max_width: f32, ctx: &Ctx) -> Laid {
+    let gap = (ctx.theme.gap / 2.0).round();
+    let cell_max = ((max_width - gap * (columns - 1) as f32) / columns as f32).max(0.0);
+    let laid: Vec<Laid> = cells.iter().map(|c| lay(c, cell_max, ctx)).collect();
+    let cell_w = laid.iter().map(|c| c.width).fold(0.0, f32::max);
+    let cell_h = laid.iter().map(|c| c.height).fold(0.0, f32::max);
+    let rows = laid.len().div_ceil(columns);
+    let width = if laid.is_empty() { 0.0 } else { cell_w * columns as f32 + gap * (columns - 1) as f32 };
+    let height = if rows == 0 { 0.0 } else { cell_h * rows as f32 + gap * (rows - 1) as f32 };
+    let mut out = Laid { width, height, ..Laid::default() };
+    for (i, child) in laid.into_iter().enumerate() {
+        let (row, col) = (i / columns, i % columns);
+        let x = col as f32 * (cell_w + gap) + ((cell_w - child.width) / 2.0).round();
+        let y = row as f32 * (cell_h + gap) + ((cell_h - child.height) / 2.0).round();
+        place(&mut out, child, x, y);
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use mochi_core::command::Action;
+
+    /// Every character is half the font size wide; lines are 1.3 times the size tall.
+    pub struct FixedMeasure;
+
+    impl Measure for FixedMeasure {
+        fn text(&self, text: &str, font: &Font) -> (f32, f32) {
+            (text.chars().count() as f32 * font.size * 0.5, font.size * 1.3)
+        }
+    }
+
+    fn run(node: &Node, max_width: f32) -> Laid {
+        layout(node, max_width, &Theme::default(), &FixedMeasure)
+    }
+
+    fn text_rects(laid: &Laid) -> Vec<RectF> {
+        laid.ops.iter().filter_map(|op| if let DrawOp::Text { rect, .. } = op { Some(*rect) } else { None }).collect()
+    }
+
+    #[test]
+    fn text_takes_its_natural_size_and_is_capped() {
+        let laid = run(&Node::text("abcd").into(), 500.0);
+        assert_eq!((laid.width, laid.height), (26.0, 17.0));
+        assert_eq!(run(&Node::text("abcd").into(), 10.0).width, 10.0);
+        assert_eq!(run(&Node::text("abcd").max_width(20.0).into(), 500.0).width, 20.0);
+    }
+
+    #[test]
+    fn rows_centre_children_vertically_and_respect_the_width() {
+        let row = Node::row([Node::icon('x'), Node::text("abcdefgh").into()]);
+        let laid = run(&row, 500.0);
+        let rects = text_rects(&laid);
+        let (icon, text) = (rects[0], rects[1]);
+        assert_eq!(icon.y + icon.h / 2.0, laid.height / 2.0);
+        assert_eq!(text.x, icon.w + Theme::default().gap);
+        assert!((text.y + text.h / 2.0 - laid.height / 2.0).abs() <= 0.5);
+
+        let narrow = run(&row, 40.0);
+        assert!(narrow.width <= 40.0);
+        assert!(text_rects(&narrow).iter().all(|r| r.right() <= 40.0));
+    }
+
+    #[test]
+    fn columns_stack_and_align() {
+        let column = Node::Column {
+            children: vec![Node::text("a").into(), Node::text("abcdef").into()],
+            gap: Some(4.0),
+            align: Align::End,
+        };
+        let laid = run(&column, 500.0);
+        let rects = text_rects(&laid);
+        assert_eq!(rects[1].y, rects[0].h + 4.0);
+        assert_eq!(rects[0].right(), laid.width);
+        assert_eq!(laid.height, rects[0].h + 4.0 + rects[1].h);
+    }
+
+    #[test]
+    fn buttons_and_list_items_are_hits_in_order() {
+        let node = Node::column([
+            Node::icon_button('p', "Play", Action::command("media.play_pause")),
+            Node::List(vec![
+                ListItem {
+                    content: Node::text("Lock").into(),
+                    action: Some(Action::command("power.lock")),
+                    label: "Lock".into(),
+                    selected: false,
+                },
+                ListItem { content: Node::text("Header").into(), action: None, label: String::new(), selected: true },
+                ListItem {
+                    content: Node::text("Sleep").into(),
+                    action: Some(Action::command("power.sleep")),
+                    label: "Sleep".into(),
+                    selected: false,
+                },
+            ]),
+        ]);
+        let laid = run(&node, 300.0);
+        let labels: Vec<&str> = laid.hits.iter().map(|h| h.label.as_str()).collect();
+        assert_eq!(labels, ["Play", "Lock", "Sleep"]);
+        assert!(laid.hits[1].rect.bottom() <= laid.hits[2].rect.y);
+        let (i, hit) = laid.hit_at(laid.hits[2].rect.x + 1.0, laid.hits[2].rect.y + 1.0).unwrap();
+        assert_eq!((i, hit.label.as_str()), (2, "Sleep"));
+        // The selected item gets a highlight; the others do not.
+        assert_eq!(laid.ops.iter().filter(|op| matches!(op, DrawOp::Fill { .. })).count(), 1);
+    }
+
+    #[test]
+    fn filled_buttons_use_the_accent_and_its_text_colour() {
+        let theme = Theme::default();
+        let node = Node::Button {
+            content: Box::new(Node::text("Go").into()),
+            action: Action::command("mochi.quit"),
+            label: "Go".into(),
+            filled: true,
+        };
+        let laid = run(&node, 300.0);
+        assert!(matches!(laid.ops[0], DrawOp::Fill { colour, .. } if colour == theme.palette.accent));
+        assert!(matches!(&laid.ops[1], DrawOp::Text { colour, .. } if *colour == theme.palette.on_accent));
+    }
+
+    #[test]
+    fn grid_cells_share_one_width() {
+        let cells: Vec<Node> = (1..=10).map(|d| Node::text(d.to_string()).into()).collect();
+        let laid = run(&Node::Grid { columns: 7, cells }, 400.0);
+        let rects = text_rects(&laid);
+        assert_eq!(rects.len(), 10);
+        assert_eq!(rects[7].y, rects[0].h + 3.0, "second row below the first, half a gap apart");
+        let pitch = rects[1].x - rects[0].x;
+        assert!((rects[2].x - rects[1].x - pitch).abs() <= 1.0, "cells keep a steady pitch for the narrow digits");
+    }
+
+    #[test]
+    fn slider_hit_carries_its_track() {
+        let node = Node::Slider { value: 0.25, command: "media.seek".into(), label: "Position".into(), width: 200.0 };
+        let laid = run(&node, 500.0);
+        let HitTarget::Slider { track, command, value } = &laid.hits[0].target else { panic!("slider hit") };
+        assert_eq!((command.as_str(), *value), ("media.seek", 0.25));
+        assert_eq!(track.w, 200.0 - 14.0);
+        assert_eq!(laid.height, SLIDER_HEIGHT);
+    }
+}

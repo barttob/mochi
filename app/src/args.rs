@@ -6,12 +6,21 @@ pub const USAGE: &str = "\
 usage: mochi [ROLE] [OPTIONS]
 
 roles:
-  shell (default)    Blob at the top of the main screen; Win tapped alone opens and closes it
-      --no-keys          leave the keyboard alone (the Blob opens by click only)
+  shell (default)    the Bar and its Bits, as set in mochi.toml
+      --config PATH      use this mochi.toml instead of %APPDATA%\\MochiShell\\mochi.toml
       --hide-taskbar     hide the Windows taskbar while running, with Bounce watching
+      --exit-after-ms N  quit after N ms
+  run COMMAND [ARG]  send a command to the running shell, e.g. `mochi run power.lock`
+  commands           list every command and every kind of Bit
+  render [BIT]       draw Bits with sample data into PNG files (all of them by default)
+      --open             draw the open look instead of the pill
+      --out DIR          where to write (default target\\render)
+      --scale PERCENT    100, 150, 200 ... (default 100)
+      --light            light colours instead of dark
+  blob               the phase 0 Blob experiment at the top of the main screen
+      --keys             open and close it by tapping Win
       --cycle-ms N       open or close the Blob every N ms
       --exit-after-ms N  quit after N ms
-  blob               shell without the keyboard hook (same options)
   keys               print the shortcuts the keyboard hook catches
       --self-test        inject keys, stall the hook, and check that it recovers
       --stall-ms N       how long the self-test stalls the hook (default 2500)
@@ -33,12 +42,27 @@ roles:
   dummy --index N    internal: a plain window for preview experiments
   help               show this text";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShellOptions {
-    pub keys: bool,
+    pub config: Option<String>,
     pub hide_taskbar: bool,
+    pub exit_after_ms: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlobOptions {
+    pub keys: bool,
     pub cycle_ms: Option<u32>,
     pub exit_after_ms: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderOptions {
+    pub bit: Option<String>,
+    pub open: bool,
+    pub out: String,
+    pub scale_percent: u32,
+    pub light: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,9 +92,13 @@ pub struct ElevatedOptions {
     pub activate: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
     Shell(ShellOptions),
+    Blob(BlobOptions),
+    Run(String),
+    Commands,
+    Render(RenderOptions),
     Keys(KeysOptions),
     Taskbar(TaskbarCommand),
     CrashTest { runs: u32 },
@@ -120,6 +148,10 @@ impl<I: Iterator<Item = String>> Options<I> {
         value.parse().map_err(|_| ArgError::BadNumber { option: option.into(), value })
     }
 
+    fn text(&mut self, option: &str) -> Result<String, ArgError> {
+        self.args.next().ok_or_else(|| ArgError::MissingValue(option.into()))
+    }
+
     fn unknown(&self, option: String) -> ArgError {
         ArgError::UnknownOption { role: self.role, option }
     }
@@ -135,6 +167,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             match first.as_str() {
                 "shell" => "shell",
                 "blob" => "blob",
+                "run" => "run",
+                "commands" => "commands",
+                "render" => "render",
                 "keys" => "keys",
                 "taskbar" => "taskbar",
                 "crash-test" => "crash-test",
@@ -149,18 +184,60 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
     };
     let mut o = Options { role, args };
     match role {
-        "shell" | "blob" => {
-            let mut opts = ShellOptions { keys: role == "shell", ..Default::default() };
+        "shell" => {
+            let mut opts = ShellOptions::default();
             while let Some(option) = o.next() {
                 match option.as_str() {
-                    "--no-keys" => opts.keys = false,
+                    "--config" => opts.config = Some(o.text(&option)?),
                     "--hide-taskbar" => opts.hide_taskbar = true,
-                    "--cycle-ms" => opts.cycle_ms = Some(o.number(&option)?),
                     "--exit-after-ms" => opts.exit_after_ms = Some(o.number(&option)?),
                     _ => return Err(o.unknown(option)),
                 }
             }
             Ok(Role::Shell(opts))
+        }
+        "blob" => {
+            let mut opts = BlobOptions::default();
+            while let Some(option) = o.next() {
+                match option.as_str() {
+                    "--keys" => opts.keys = true,
+                    "--cycle-ms" => opts.cycle_ms = Some(o.number(&option)?),
+                    "--exit-after-ms" => opts.exit_after_ms = Some(o.number(&option)?),
+                    _ => return Err(o.unknown(option)),
+                }
+            }
+            Ok(Role::Blob(opts))
+        }
+        "run" => {
+            let words: Vec<String> = o.args.collect();
+            if words.is_empty() {
+                return Err(ArgError::Missing("a command, e.g. `mochi run power.lock`"));
+            }
+            Ok(Role::Run(words.join(" ")))
+        }
+        "commands" => match o.next() {
+            Some(option) => Err(o.unknown(option)),
+            None => Ok(Role::Commands),
+        },
+        "render" => {
+            let mut opts = RenderOptions {
+                bit: None,
+                open: false,
+                out: "target\\render".into(),
+                scale_percent: 100,
+                light: false,
+            };
+            while let Some(option) = o.next() {
+                match option.as_str() {
+                    "--open" => opts.open = true,
+                    "--light" => opts.light = true,
+                    "--out" => opts.out = o.text(&option)?,
+                    "--scale" => opts.scale_percent = o.number(&option)?,
+                    bit if !bit.starts_with("--") && opts.bit.is_none() => opts.bit = Some(option),
+                    _ => return Err(o.unknown(option)),
+                }
+            }
+            Ok(Role::Render(opts))
         }
         "keys" => {
             // Longer than the 1000 ms ceiling Windows puts on LowLevelHooksTimeout.
@@ -263,24 +340,49 @@ mod tests {
     }
 
     #[test]
-    fn no_arguments_runs_the_shell_with_keys() {
-        assert_eq!(parse_str(""), Ok(Role::Shell(ShellOptions { keys: true, ..Default::default() })));
+    fn no_arguments_runs_the_shell() {
+        assert_eq!(parse_str(""), Ok(Role::Shell(ShellOptions::default())));
     }
 
     #[test]
     fn options_without_a_role_belong_to_the_shell() {
         assert_eq!(
-            parse_str("--hide-taskbar --exit-after-ms 500"),
-            Ok(Role::Shell(ShellOptions { keys: true, hide_taskbar: true, cycle_ms: None, exit_after_ms: Some(500) }))
+            parse_str("--config my.toml --exit-after-ms 500"),
+            Ok(Role::Shell(ShellOptions {
+                config: Some("my.toml".into()),
+                hide_taskbar: false,
+                exit_after_ms: Some(500)
+            }))
         );
     }
 
     #[test]
-    fn blob_is_the_shell_without_keys() {
+    fn blob_keeps_its_experiment_options() {
         assert_eq!(
-            parse_str("blob --cycle-ms 800"),
-            Ok(Role::Shell(ShellOptions { keys: false, cycle_ms: Some(800), ..Default::default() }))
+            parse_str("blob --keys --cycle-ms 800"),
+            Ok(Role::Blob(BlobOptions { keys: true, cycle_ms: Some(800), exit_after_ms: None }))
         );
+    }
+
+    #[test]
+    fn run_takes_the_rest_of_the_line() {
+        assert_eq!(parse_str("run media.seek 0.5"), Ok(Role::Run("media.seek 0.5".into())));
+        assert!(matches!(parse_str("run"), Err(ArgError::Missing(_))));
+    }
+
+    #[test]
+    fn render_options() {
+        assert_eq!(
+            parse_str("render clock --open --scale 150 --out shots"),
+            Ok(Role::Render(RenderOptions {
+                bit: Some("clock".into()),
+                open: true,
+                out: "shots".into(),
+                scale_percent: 150,
+                light: false
+            }))
+        );
+        assert!(matches!(parse_str("render clock media"), Err(ArgError::UnknownOption { .. })));
     }
 
     #[test]

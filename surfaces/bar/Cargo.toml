@@ -1,0 +1,21 @@
+[package]
+name = "mochi-bar"
+description = "Mochi Bar: rails along screen edges that host Bits, with their popovers and tooltips"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+mochi-core.workspace = true
+mochi-glaze.workspace = true
+mochi-ui.workspace = true
+mochi-windows.workspace = true
+mochi-bits.workspace = true
+
+[lints]
+workspace = true

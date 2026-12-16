@@ -1,0 +1,57 @@
+//! Icon glyphs in Segoe Fluent Icons (Windows 11), by meaning.
+
+pub const POWER: char = '\u{E7E8}';
+pub const LOCK: char = '\u{E72E}';
+pub const SLEEP: char = '\u{E708}';
+pub const RESTART: char = '\u{E777}';
+pub const SIGN_OUT: char = '\u{F3B1}';
+pub const HIBERNATE: char = '\u{E823}';
+pub const PLAY: char = '\u{E768}';
+pub const PAUSE: char = '\u{E769}';
+pub const NEXT: char = '\u{E893}';
+pub const PREVIOUS: char = '\u{E892}';
+pub const MUSIC: char = '\u{EC4F}';
+pub const PROCESSOR: char = '\u{E950}';
+pub const MEMORY: char = '\u{EEA0}';
+pub const DOWNLOAD: char = '\u{E896}';
+pub const UPLOAD: char = '\u{E898}';
+pub const NETWORK: char = '\u{E968}';
+pub const BATTERY: char = '\u{E83F}';
+pub const CALENDAR: char = '\u{E787}';
+pub const CLOCK: char = '\u{E823}';
+pub const APP: char = '\u{E737}';
+pub const CLOSE: char = '\u{E8BB}';
+pub const MINIMISE: char = '\u{E921}';
+pub const MAXIMISE: char = '\u{E922}';
+pub const RESTORE: char = '\u{E923}';
+pub const PIN: char = '\u{E718}';
+pub const UNPIN: char = '\u{E77A}';
+pub const REFRESH: char = '\u{E72C}';
+pub const SETTINGS: char = '\u{E713}';
+pub const WARNING: char = '\u{E7BA}';
+pub const CHEVRON_LEFT: char = '\u{E76B}';
+pub const CHEVRON_RIGHT: char = '\u{E76C}';
+pub const MORE: char = '\u{E712}';
+pub const GLOBE: char = '\u{E774}';
+pub const TERMINAL: char = '\u{E756}';
+
+/// Reads an icon written in mochi.toml: a hex code point (`E705`) or a single character.
+pub fn parse(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        return Some(c);
+    }
+    let hex = text.trim_start_matches("U+").trim_start_matches("0x");
+    u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn parses_code_points_and_characters() {
+        assert_eq!(super::parse("E705"), Some('\u{E705}'));
+        assert_eq!(super::parse("U+E705"), Some('\u{E705}'));
+        assert_eq!(super::parse("★"), Some('★'));
+        assert_eq!(super::parse("nope"), None);
+    }
+}

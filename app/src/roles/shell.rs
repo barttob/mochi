@@ -1,148 +1,434 @@
-//! The shell role: the Blob at the top of the main screen, opened by click or by tapping Win.
+//! The shell role: the Bar and its Bits, kept in step with mochi.toml, the services Bits need, and Windows' colours.
 //!
-//! One interface thread that never waits: the keyboard hook runs on its own thread and hands shortcuts over
-//! through a channel plus a wake-up message, and Windows runs every animation.
+//! One interface thread runs everything here and never waits: services, the config watcher and the command pipe
+//! report through one channel and wake a hidden controller window, which hands events to the Bar host, runs the
+//! actions the host asks for, and starts or stops services as the Bits on screen need them.
 
 use std::cell::RefCell;
-use std::process::ExitCode;
+use std::collections::HashSet;
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Receiver, Sender};
 
+use mochi_bar::{Host, Outgoing};
+use mochi_bits::resolve::resolve;
+use mochi_core::command::{Action, Invocation};
+use mochi_core::config::{Config, TEMPLATE};
+use mochi_core::events::{ConfigFile, Event, Need, ServiceCommand};
 use mochi_core::geometry::Rect;
-use mochi_core::keys::{KeyPolicy, Shortcut};
-use mochi_glaze::Glaze;
-use mochi_ui::blob::{self, BlobState};
-use mochi_windows::composition::{self, Compositor, Glass, Shape};
-use mochi_windows::keyboard::{HookEvent, KeyboardHook};
-use mochi_windows::window::{self, Window, WindowEvent, WindowKind, WindowSpec};
-use mochi_windows::{process, system};
+use mochi_core::hotkey::Hotkey;
+use mochi_core::time::LocaleNames;
+use mochi_glaze::{Rgba, Theme, dominant};
+use mochi_services::Services;
+use mochi_windows::composition::{self, Compositor};
+use mochi_windows::paint::Painter;
+use mochi_windows::toplevel::{self, WindowId};
+use mochi_windows::window::{self, Waker, Window, WindowEvent, WindowKind, WindowSpec};
+use mochi_windows::{colours, hotkey, locale, power, process, shell, system};
 
 use crate::args::ShellOptions;
+use crate::paths;
 use crate::taskbar_guard::TaskbarGuard;
+use crate::theme::{SystemColours, theme};
 
-const CYCLE_TIMER: usize = 1;
-const EXIT_TIMER: usize = 2;
-const ESCAPE: u16 = 0x1B;
+const EXIT_TIMER: usize = 1;
+/// Screens settle for a moment after a change; place the Bars once they have.
+const SCREENS_TIMER: usize = 2;
+const RETHEME_TIMER: usize = 3;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-struct Blob {
+struct Controller {
     window: Window,
-    glass: Glass,
-    glaze: Glaze,
-    state: BlobState,
-    scale: f32,
-    animate: bool,
-}
-
-impl Blob {
-    /// Sizes the window for the screen it is on and puts the Blob in place without animating.
-    fn layout(&mut self) -> mochi_windows::Result<()> {
-        self.scale = self.window.dpi() as f32 / 96.0;
-        let host = blob::host_rect(self.window.monitor_rect(), &self.glaze.blob, self.scale);
-        self.window.set_rect(host)?;
-        let (x, y) = blob::anchor(host, &self.glaze.blob, self.scale);
-        self.glass.set_anchor(x, y)?;
-        self.glass.set(self.shape())
-    }
-
-    fn toggle(&mut self) -> mochi_windows::Result<()> {
-        self.state = self.state.toggled();
-        if !self.animate {
-            return self.glass.set(self.shape());
-        }
-        let spring = match self.state {
-            BlobState::Open => self.glaze.motion.open,
-            BlobState::Rest => self.glaze.motion.close,
-        };
-        self.glass.spring_to(self.shape(), spring)
-    }
-
-    fn shape(&self) -> Shape {
-        let f = blob::frame(self.state, &self.glaze.blob, self.scale);
-        Shape { width: f.width, height: f.height, radius: f.radius }
-    }
+    host: Host,
+    services: Services,
+    events: Receiver<Event>,
+    wallpaper_tx: Sender<Rgba>,
+    wallpaper_rx: Receiver<Rgba>,
+    config_path: PathBuf,
+    config: Option<Config>,
+    /// The mochi.toml text last applied, to skip saves that change nothing.
+    applied_text: Option<String>,
+    locale: LocaleNames,
+    system: SystemColours,
+    theme: Theme,
+    hotkeys: Vec<(i32, Invocation)>,
+    needs: HashSet<Need>,
+    config_problem: Option<String>,
+    shortcut_problem: Option<String>,
+    ready: bool,
 }
 
 pub fn run(options: ShellOptions) -> crate::Result {
     system::quit_on_console_close(window::current_thread_id());
+    let config_path = match options.config {
+        Some(path) => PathBuf::from(path),
+        None => paths::config()?,
+    };
     let taskbar = options.hide_taskbar.then(TaskbarGuard::hide).transpose()?;
 
-    let compositor = Compositor::for_current_thread()?;
-    let (keys_tx, keys_rx) = mpsc::channel::<HookEvent>();
-    let blob: Rc<RefCell<Option<Blob>>> = Rc::default();
-    let handler_blob = blob.clone();
-    let monitor = system::primary_monitor();
-    let spec =
-        WindowSpec { title: "Mochi Blob", kind: WindowKind::Overlay, rect: Rect::new(monitor.x, monitor.y, 1, 1) };
+    let compositor = Rc::new(Compositor::for_current_thread()?);
+    let painter = Rc::new(Painter::new(&compositor)?);
+    let slot: Rc<RefCell<Option<Controller>>> = Rc::default();
+    let handler_slot = slot.clone();
+    let spec = WindowSpec { title: "Mochi Shell", kind: WindowKind::Hidden, rect: Rect::default() };
     let window = Window::create(&spec, move |window, event| {
-        let mut slot = handler_blob.borrow_mut();
-        let Some(blob) = slot.as_mut() else { return };
-        let result = match event {
-            WindowEvent::LeftClick | WindowEvent::Timer(CYCLE_TIMER) => blob.toggle(),
-            WindowEvent::Key(ESCAPE) if blob.state == BlobState::Open => blob.toggle(),
-            WindowEvent::DpiChanged { .. } | WindowEvent::DisplayChanged => blob.layout(),
-            WindowEvent::Wake => {
-                let mut result = Ok(());
-                for event in keys_rx.try_iter() {
-                    println!("keys: {event:?}");
-                    if event == HookEvent::Shortcut(Shortcut::WinTap) {
-                        result = result.and(blob.toggle());
-                    }
-                }
-                result
+        let Ok(mut slot) = handler_slot.try_borrow_mut() else {
+            // Busy further up this thread's stack: try again from the queue.
+            match event {
+                WindowEvent::Wake | WindowEvent::Hotkey(_) => window.waker().wake(),
+                WindowEvent::SettingChanged => window.set_timer(RETHEME_TIMER, 100),
+                _ => {}
             }
-            WindowEvent::RightClick | WindowEvent::CloseRequested | WindowEvent::Timer(EXIT_TIMER) => {
-                // Destroying from inside the handler does not deliver `Destroyed` to it, so quit here.
-                window.destroy();
-                window::quit();
-                Ok(())
-            }
-            WindowEvent::Destroyed => {
-                window::quit();
-                Ok(())
-            }
-            _ => Ok(()),
+            return;
         };
-        if let Err(error) = result {
-            eprintln!("mochi: blob: {error}");
-        }
+        let Some(controller) = slot.as_mut() else { return };
+        controller.window_event(window, event);
     })?;
 
-    let glaze = Glaze::MOCHI;
-    let glass = Glass::new(&compositor, &window, glaze.tint)?;
-    let animate = system::animations_enabled();
-    let mut state = Blob { window, glass, glaze, state: BlobState::Rest, scale: 1.0, animate };
-    state.layout()?;
-    *blob.borrow_mut() = Some(state);
-    window.show();
-
-    let hook = if options.keys {
-        let waker = window.waker();
-        Some(KeyboardHook::start(KeyPolicy { catch_win: true, catch_alt_tab: false }, move |event| {
-            if keys_tx.send(event).is_ok() {
-                waker.wake();
-            }
-        })?)
-    } else {
-        None
+    let (tx, events) = mpsc::channel();
+    let sink = mochi_services::Sink::new(tx, window.waker());
+    let commands = mochi_services::serve_commands(sink.clone())
+        .map_err(|error| format!("cannot start the command pipe; is Mochi already running? ({error})"))?;
+    let watch = mochi_services::watch_config(config_path.clone(), sink.clone())?;
+    let (wallpaper_tx, wallpaper_rx) = mpsc::channel();
+    let system = SystemColours { dark: colours::dark_mode(), accent: colours::accent(), wallpaper: None };
+    let controller = Controller {
+        window,
+        host: Host::new(compositor.clone(), painter.clone(), window.waker()),
+        services: Services::new(sink),
+        events,
+        wallpaper_tx,
+        wallpaper_rx,
+        config_path,
+        config: None,
+        applied_text: None,
+        locale: locale::names(),
+        system,
+        theme: Theme::default(),
+        hotkeys: Vec::new(),
+        needs: HashSet::new(),
+        config_problem: None,
+        shortcut_problem: None,
+        ready: false,
     };
-    if let Some(ms) = options.cycle_ms {
-        window.set_timer(CYCLE_TIMER, ms);
-    }
+    *slot.borrow_mut() = Some(controller);
     if let Some(ms) = options.exit_after_ms {
         window.set_timer(EXIT_TIMER, ms);
     }
-    composition::wait_for_frame()?;
-    println!(
-        "ready startup_ms={} animations={} keys={} taskbar_hidden={}",
-        process::uptime_ms(),
-        animate,
-        hook.is_some(),
-        taskbar.is_some()
-    );
 
     window::run_message_loop();
-    drop(hook);
-    drop(blob.borrow_mut().take());
+    if let Some(mut controller) = slot.borrow_mut().take() {
+        controller.host.close();
+        controller.services.reconcile([]);
+    }
+    drop(watch);
+    drop(commands);
     drop(taskbar);
     Ok(ExitCode::SUCCESS)
+}
+
+impl Controller {
+    fn window_event(&mut self, window: Window, event: WindowEvent) {
+        match event {
+            WindowEvent::Wake => self.wake(),
+            WindowEvent::Hotkey(id) => {
+                if let Some((_, invocation)) = self.hotkeys.iter().find(|(i, _)| *i == id) {
+                    self.command(invocation.clone());
+                }
+                self.wake();
+            }
+            WindowEvent::SettingChanged | WindowEvent::Timer(RETHEME_TIMER) => {
+                window.kill_timer(RETHEME_TIMER);
+                self.retheme(true);
+            }
+            WindowEvent::DisplayChanged => window.set_timer(SCREENS_TIMER, 500),
+            WindowEvent::TimeChanged => {
+                // After sleep or a clock change the clock service's wait is stale.
+                for seconds in [false, true] {
+                    self.services.command(&Need::Clock { seconds }, ServiceCommand::Refresh);
+                }
+            }
+            WindowEvent::Timer(SCREENS_TIMER) => {
+                window.kill_timer(SCREENS_TIMER);
+                self.host.screens_changed();
+                self.wake();
+            }
+            WindowEvent::Timer(EXIT_TIMER) => window::quit(),
+            _ => {}
+        }
+    }
+
+    /// Handles everything that has come in, then starts or stops services to match what is on screen.
+    fn wake(&mut self) {
+        loop {
+            let mut busy = false;
+            while let Ok(event) = self.events.try_recv() {
+                busy = true;
+                match event {
+                    Event::Config(file) => self.apply_config(file),
+                    Event::Command(invocation) => self.command(invocation),
+                    other => self.host.event(&other),
+                }
+            }
+            while let Ok(colour) = self.wallpaper_rx.try_recv() {
+                self.system.wallpaper = Some(colour);
+                self.retheme(false);
+            }
+            for item in self.host.take_outgoing() {
+                busy = true;
+                if let Outgoing::Action(action) = item {
+                    self.act(action);
+                }
+            }
+            if !busy {
+                break;
+            }
+        }
+        let needs: HashSet<Need> = self.host.needs().into_iter().collect();
+        if needs != self.needs {
+            self.services.reconcile(needs.iter().cloned());
+            self.needs = needs;
+        }
+    }
+
+    fn apply_config(&mut self, file: ConfigFile) {
+        let text = match file {
+            ConfigFile::Missing => String::new(),
+            ConfigFile::Text(text) => text,
+            ConfigFile::Unreadable(error) => {
+                self.config_problem = Some(format!("mochi.toml could not be read: {error}"));
+                self.update_notice();
+                return;
+            }
+        };
+        if self.applied_text.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        let checked = Config::parse(&text).and_then(|config| {
+            let specs = resolve(&config, &text, &self.locale)?;
+            Ok((config, specs))
+        });
+        match checked {
+            Ok((config, specs)) => {
+                self.applied_text = Some(text);
+                self.config_problem = None;
+                self.show(config, specs);
+            }
+            Err(error) => {
+                eprintln!("mochi: {error}; keeping the last working settings");
+                self.config_problem = Some(error.to_string());
+                if self.config.is_none() {
+                    // Nothing has worked yet: show the defaults rather than nothing.
+                    let config = Config::default();
+                    if let Ok(specs) = resolve(&config, "", &self.locale) {
+                        self.show(config, specs);
+                    }
+                }
+            }
+        }
+        self.update_notice();
+        if !self.ready {
+            self.ready = true;
+            let _ = composition::wait_for_frame();
+            println!("ready startup_ms={}", process::uptime_ms());
+        }
+    }
+
+    fn show(&mut self, config: Config, specs: std::collections::BTreeMap<String, mochi_bits::resolve::Spec>) {
+        if config.glaze.colour.get_ref() == "wallpaper" && self.system.wallpaper.is_none() {
+            self.read_wallpaper();
+        }
+        self.theme = theme(&config.glaze, &self.system, system::animations_enabled());
+        self.register_hotkeys(&config);
+        self.host.apply(config.clone(), specs, self.theme.clone(), self.locale.clone());
+        self.config = Some(config);
+    }
+
+    fn update_notice(&self) {
+        self.host.set_notice(self.config_problem.clone().or_else(|| self.shortcut_problem.clone()));
+    }
+
+    fn register_hotkeys(&mut self, config: &Config) {
+        for (id, _) in self.hotkeys.drain(..) {
+            hotkey::unregister(&self.window, id);
+        }
+        self.shortcut_problem = None;
+        for (index, (command, shortcut)) in config.keys.iter().enumerate() {
+            let Ok(key) = Hotkey::parse(shortcut.get_ref()) else { continue };
+            let id = index as i32 + 1;
+            match hotkey::register(&self.window, id, key) {
+                Ok(()) => self.hotkeys.push((id, Invocation::parse(command))),
+                Err(_) => {
+                    let problem = format!("{key} for {command} is already used by another program");
+                    eprintln!("mochi: {problem}");
+                    self.shortcut_problem = Some(problem);
+                }
+            }
+        }
+    }
+
+    /// Reads Windows' colours again and repaints if the theme changed; the wallpaper is read off this thread.
+    fn retheme(&mut self, reread: bool) {
+        let Some(config) = &self.config else { return };
+        if reread {
+            self.system.dark = colours::dark_mode();
+            self.system.accent = colours::accent();
+            if config.glaze.colour.get_ref() == "wallpaper" {
+                self.read_wallpaper();
+            }
+        }
+        let theme = theme(&config.glaze, &self.system, system::animations_enabled());
+        if theme != self.theme {
+            self.theme = theme.clone();
+            self.host.set_theme(theme);
+        }
+    }
+
+    fn read_wallpaper(&self) {
+        let tx = self.wallpaper_tx.clone();
+        let waker: Waker = self.window.waker();
+        std::thread::spawn(move || {
+            if let Some(colour) = colours::wallpaper_pixels().and_then(|pixels| dominant(&pixels))
+                && tx.send(colour).is_ok()
+            {
+                waker.wake();
+            }
+        });
+    }
+
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::Command(invocation) => self.command(invocation),
+            Action::Open(target) => {
+                if let Err(error) = shell::open(&target) {
+                    eprintln!("mochi: cannot open {target}: {error}");
+                }
+            }
+            Action::Run(line) => {
+                let spawned =
+                    Command::new("cmd").raw_arg(format!("/d /c {line}")).creation_flags(CREATE_NO_WINDOW).spawn();
+                if let Err(error) = spawned {
+                    eprintln!("mochi: cannot run {line}: {error}");
+                }
+            }
+        }
+    }
+
+    fn command(&mut self, invocation: Invocation) {
+        let arg = invocation.arg.as_deref();
+        let window_target = || match arg.and_then(|a| a.parse::<isize>().ok()) {
+            Some(raw) => Some(WindowId::from_raw(raw)),
+            None => toplevel::foreground(),
+        };
+        let media = |command| {
+            if !self.services.command(&Need::Media, command) {
+                eprintln!("mochi: no media Bit is running");
+            }
+        };
+        let result: mochi_windows::Result<()> = match invocation.name.as_str() {
+            "mochi.quit" => {
+                window::quit();
+                Ok(())
+            }
+            "config.open" => {
+                self.open_config();
+                Ok(())
+            }
+            "config.reload" => {
+                self.applied_text = None;
+                let file = match std::fs::read_to_string(&self.config_path) {
+                    Ok(text) => ConfigFile::Text(text),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => ConfigFile::Missing,
+                    Err(error) => ConfigFile::Unreadable(error.to_string()),
+                };
+                self.apply_config(file);
+                Ok(())
+            }
+            "power.lock" => power::lock(),
+            "power.sleep" => power::sleep(),
+            "power.hibernate" => power::hibernate(),
+            "power.restart" => power::restart(),
+            "power.shutdown" => power::shutdown(),
+            "power.signout" => power::sign_out(),
+            "media.play_pause" => {
+                media(ServiceCommand::MediaPlayPause);
+                Ok(())
+            }
+            "media.next" => {
+                media(ServiceCommand::MediaNext);
+                Ok(())
+            }
+            "media.previous" => {
+                media(ServiceCommand::MediaPrevious);
+                Ok(())
+            }
+            "media.seek" => {
+                match arg.and_then(|a| a.parse::<f32>().ok()) {
+                    Some(fraction) => media(ServiceCommand::MediaSeek(fraction.clamp(0.0, 1.0))),
+                    None => eprintln!("mochi: media.seek needs a position from 0 to 1"),
+                }
+                Ok(())
+            }
+            "window.minimise" | "window.maximise" | "window.pin" | "window.close" => {
+                let Some(id) = window_target() else { return };
+                match invocation.name.as_str() {
+                    "window.minimise" => {
+                        toplevel::minimise(id);
+                        Ok(())
+                    }
+                    "window.maximise" => {
+                        toplevel::toggle_maximise(id);
+                        Ok(())
+                    }
+                    "window.pin" => {
+                        let pinned = toplevel::set_topmost(id, !toplevel::summary(id).topmost);
+                        // Topmost changes raise no window event; ask for the Window Bit's state again.
+                        self.services.command(&Need::Foreground, ServiceCommand::Refresh);
+                        pinned
+                    }
+                    _ => {
+                        toplevel::close(id);
+                        Ok(())
+                    }
+                }
+            }
+            name if name.starts_with("bit.") && name.ends_with(".refresh") => {
+                let id = &name["bit.".len()..name.len() - ".refresh".len()];
+                for need in self.host.needs_of(id) {
+                    self.services.command(&need, ServiceCommand::Refresh);
+                }
+                Ok(())
+            }
+            _ => {
+                if !self.host.command(&invocation) {
+                    eprintln!("mochi: unknown command {invocation}");
+                }
+                Ok(())
+            }
+        };
+        if let Err(error) = result {
+            eprintln!("mochi: {invocation}: {error}");
+        }
+    }
+
+    fn open_config(&self) {
+        let path = &self.config_path;
+        if !path.exists() {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if let Err(error) = std::fs::write(path, TEMPLATE) {
+                eprintln!("mochi: cannot create {}: {error}", path.display());
+                return;
+            }
+        }
+        // .toml often has no program associated with it; Notepad always opens it.
+        if shell::open(&path.to_string_lossy()).is_err()
+            && let Err(error) = Command::new("notepad.exe").arg(path).spawn()
+        {
+            eprintln!("mochi: cannot open {}: {error}", path.display());
+        }
+    }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "mochi-ui"
-description = "Mochi drawing kit: layout and geometry for on-screen elements"
+description = "Mochi drawing kit: element trees, layout and draw lists, with no platform code"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

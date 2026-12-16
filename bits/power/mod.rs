@@ -1,0 +1,86 @@
+//! The power Bit: battery level when there is one, and a menu to lock, sleep, restart or shut down.
+
+mod config;
+mod logic;
+mod view;
+
+use mochi_core::command::Action;
+use mochi_core::events::{Event, Need, PowerState};
+use mochi_ui::Node;
+
+use crate::bit::{Bit, BitContext, Click, Kind, Response};
+use crate::options::{OptionError, Options};
+
+pub const KIND: Kind = Kind {
+    name: "power",
+    summary: "Battery level, and a menu to lock, sleep, hibernate, restart, shut down or sign out",
+    create,
+    sample: || {
+        vec![Event::Power(PowerState { on_battery: true, battery_percent: Some(76), charging: false, saver: false })]
+    },
+};
+
+fn create(options: &Options, _ctx: &BitContext) -> Result<Box<dyn Bit>, OptionError> {
+    config::read(options)?;
+    Ok(Box::new(Power { state: PowerState::default() }))
+}
+
+struct Power {
+    state: PowerState,
+}
+
+impl Bit for Power {
+    fn needs(&self) -> Vec<Need> {
+        vec![Need::Power]
+    }
+
+    fn update(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Power(state) if *state != self.state => {
+                self.state = *state;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn closed(&self) -> Node {
+        view::closed(&self.state)
+    }
+
+    fn open(&self) -> Option<Node> {
+        Some(view::open())
+    }
+
+    fn tooltip(&self) -> Option<String> {
+        Some(logic::tooltip(&self.state))
+    }
+
+    fn click(&self, click: Click) -> Response {
+        match click {
+            Click::Left => Response::ToggleOpen,
+            Click::Right => Response::Do(Action::Open("ms-settings:powersleep".into())),
+            Click::Middle => Response::Nothing,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn battery_and_menu() {
+        let locale = mochi_core::time::LocaleNames::english();
+        let mut bit = create(&Options::new(), &BitContext { id: "power", locale: &locale }).unwrap();
+        assert!(bit.closed().texts().is_empty());
+        let sample = (KIND.sample)();
+        assert!(bit.update(&sample[0]));
+        assert!(!bit.update(&sample[0]));
+        assert_eq!(bit.closed().texts(), ["76%"]);
+        let actions = bit.open().unwrap().actions();
+        assert_eq!(actions.len(), 6);
+        assert_eq!(actions[0], Action::command("power.lock"));
+        assert_eq!(actions[4], Action::command("power.shutdown"));
+    }
+}

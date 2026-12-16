@@ -1,4 +1,15 @@
-//! Mochi drawing kit: platform-free layout and geometry that surfaces hand to `mochi-windows` to draw.
+//! Mochi drawing kit: element trees (`Node`), pure layout into draw lists, and the geometry surfaces use.
+//!
+//! Bits and surfaces describe what to show as a `Node`; `layout` turns it into `DrawOp`s and hit regions in DIPs;
+//! `mochi-windows` paints the ops with Direct2D, on screen or into an image.
 
 pub mod blob;
+pub mod draw;
+pub mod glyph;
 pub mod grid;
+pub mod layout;
+pub mod node;
+
+pub use draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, RectF};
+pub use layout::layout;
+pub use node::{Align, ListItem, Node, Text, Tone};

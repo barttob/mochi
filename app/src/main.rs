@@ -4,6 +4,7 @@ mod args;
 mod paths;
 mod roles;
 mod taskbar_guard;
+mod theme;
 
 use std::process::ExitCode;
 
@@ -21,6 +22,10 @@ fn main() -> ExitCode {
     };
     let result = match role {
         Role::Shell(options) => roles::shell::run(options),
+        Role::Blob(options) => roles::blob::run(options),
+        Role::Run(line) => roles::run::run(&line),
+        Role::Commands => roles::run::list(),
+        Role::Render(options) => roles::render::run(options),
         Role::Keys(options) => roles::keys::run(options),
         Role::Taskbar(command) => roles::taskbar::run(command),
         Role::CrashTest { runs } => roles::crash_test::run(runs),

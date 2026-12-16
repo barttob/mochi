@@ -1,21 +1,31 @@
-//! Plain Win32 windows: creating them, the message loop, and the few window events surfaces react to.
+//! Plain Win32 windows: creating them, the message loop, and the window events surfaces react to.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Once;
 
 use mochi_core::geometry::Rect;
+use windows::Win32::Foundation::POINT;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::Graphics::Gdi::{
     COLOR_WINDOW, GetMonitorInfoW, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, TME_HOVER, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_MENU, VK_SHIFT,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
 const WM_WAKE: u32 = WM_APP + 1;
+/// The callback message app bars register with (see `appbar`); arrives as `WindowEvent::AppBar`.
+pub const APPBAR_MESSAGE: u32 = WM_APP + 3;
+const WM_MOUSEHOVER: u32 = 0x02A1;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
 const CLASS_BARE: PCWSTR = w!("MochiWindow");
 const CLASS_PLAIN: PCWSTR = w!("MochiPlainWindow");
 
@@ -23,6 +33,8 @@ const CLASS_PLAIN: PCWSTR = w!("MochiPlainWindow");
 pub enum WindowKind {
     /// Borderless, always on top, never takes focus, and drawn only through composition.
     Overlay,
+    /// Like `Overlay`, but takes keyboard focus when activated: popovers and a focused Bar.
+    Popup,
     /// A normal captioned window with a plain background.
     Normal,
     /// Never shown; exists to receive timers and broadcasts such as TaskbarCreated.
@@ -37,10 +49,55 @@ pub struct WindowSpec<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+}
+
+/// What happened to a window. Positions are client coordinates in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowEvent {
-    LeftClick,
-    RightClick,
-    Key(u16),
+    /// A button released over the window after being pressed over it.
+    Click {
+        button: MouseButton,
+        x: i32,
+        y: i32,
+    },
+    MouseDown {
+        button: MouseButton,
+        x: i32,
+        y: i32,
+    },
+    MouseMove {
+        x: i32,
+        y: i32,
+    },
+    /// The pointer rested over the window for the system hover time.
+    Hover {
+        x: i32,
+        y: i32,
+    },
+    MouseLeave,
+    /// `delta` in wheel notches times 120; positive is away from the user.
+    Wheel {
+        delta: i32,
+        x: i32,
+        y: i32,
+    },
+    Key {
+        vk: u16,
+        modifiers: Modifiers,
+    },
+    /// The window became the active window (true) or stopped being it (false).
+    Activated(bool),
     /// A `Waker` was used: another thread has something for this one.
     Wake,
     Timer(usize),
@@ -48,7 +105,21 @@ pub enum WindowEvent {
         dpi: u32,
         suggested: Rect,
     },
+    /// Screens were added, removed, moved or resized.
     DisplayChanged,
+    /// A system setting changed: colours, dark mode, wallpaper, work area. Sent to top-level windows.
+    SettingChanged,
+    /// Battery or power source changed.
+    PowerStatusChanged,
+    /// The clock was set, or the PC woke from sleep.
+    TimeChanged,
+    /// A hotkey registered on this window, by its id.
+    Hotkey(i32),
+    /// An app bar notification (`ABN_*`) and its parameter.
+    AppBar {
+        notification: u32,
+        param: isize,
+    },
     CloseRequested,
     Destroyed,
     /// A registered (system-wide) window message, such as the one Explorer sends when the taskbar is created.
@@ -60,6 +131,10 @@ type Handler = Box<dyn FnMut(Window, WindowEvent)>;
 struct Slot {
     handler: RefCell<Option<Handler>>,
     adopted: Cell<bool>,
+    /// Whether TrackMouseEvent is armed for hover and leave.
+    tracking: Cell<bool>,
+    /// The button pressed over the window, so a release elsewhere is not a click.
+    pressed: Cell<Option<MouseButton>>,
 }
 
 /// A window owned by the thread that created it. Copyable; using it after the window is destroyed is harmless.
@@ -85,10 +160,16 @@ impl Window {
             WindowKind::Overlay => {
                 (CLASS_BARE, WS_POPUP, WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
             }
+            WindowKind::Popup => (CLASS_BARE, WS_POPUP, WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW),
             WindowKind::Normal => (CLASS_PLAIN, WS_OVERLAPPEDWINDOW, WINDOW_EX_STYLE(0)),
             WindowKind::Hidden => (CLASS_BARE, WS_POPUP, WS_EX_TOOLWINDOW),
         };
-        let slot = Rc::new(Slot { handler: RefCell::new(Some(Box::new(handler))), adopted: Cell::new(false) });
+        let slot = Rc::new(Slot {
+            handler: RefCell::new(Some(Box::new(handler))),
+            adopted: Cell::new(false),
+            tracking: Cell::new(false),
+            pressed: Cell::new(None),
+        });
         let raw = Rc::into_raw(slot.clone());
         let r = spec.rect;
         let created = unsafe {
@@ -131,6 +212,53 @@ impl Window {
         let _ = unsafe { ShowWindow(self.0, cmd) };
     }
 
+    /// Shows the window and gives it keyboard focus. Windows allows this only while Mochi has just had input.
+    pub fn activate(&self) -> bool {
+        unsafe {
+            let _ = ShowWindow(self.0, SW_SHOW);
+            SetForegroundWindow(self.0).as_bool()
+        }
+    }
+
+    pub fn hide(&self) {
+        let _ = unsafe { ShowWindow(self.0, SW_HIDE) };
+    }
+
+    /// Lets an `Overlay` window take keyboard focus (true) or never take it (false).
+    pub fn set_activatable(&self, activatable: bool) {
+        let style = self.ex_style();
+        let style = if activatable { style & !WS_EX_NOACTIVATE } else { style | WS_EX_NOACTIVATE };
+        unsafe { SetWindowLongPtrW(self.0, GWL_EXSTYLE, style.0 as isize) };
+    }
+
+    /// Limits where the window is drawn and takes clicks to these rectangles (client pixels); None for all of it.
+    /// Clicks elsewhere go to whatever is below.
+    pub fn set_region(&self, rects: Option<&[Rect]>) {
+        use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn};
+        let Some(rects) = rects else {
+            unsafe { SetWindowRgn(self.0, None, true) };
+            return;
+        };
+        unsafe {
+            let region = CreateRectRgn(0, 0, 0, 0);
+            for r in rects {
+                let part = CreateRectRgn(r.x, r.y, r.right(), r.bottom());
+                CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+                let _ = DeleteObject(part.into());
+            }
+            // The window owns the region from here on.
+            SetWindowRgn(self.0, Some(region), true);
+        }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        unsafe { IsWindowVisible(self.0) }.as_bool()
+    }
+
+    pub fn is_active(&self) -> bool {
+        unsafe { GetForegroundWindow() == self.0 }
+    }
+
     pub fn destroy(&self) {
         // Fails only if the window is already gone.
         let _ = unsafe { DestroyWindow(self.0) };
@@ -139,6 +267,18 @@ impl Window {
     pub fn set_rect(&self, rect: Rect) -> crate::Result<()> {
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         unsafe { SetWindowPos(self.0, None, rect.x, rect.y, rect.width, rect.height, flags) }
+    }
+
+    /// Puts an always-on-top window back above other always-on-top windows, without activating it.
+    pub fn raise(&self) {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        let _ = unsafe { SetWindowPos(self.0, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
+    }
+
+    pub fn rect(&self) -> Rect {
+        let mut rect = RECT::default();
+        let _ = unsafe { GetWindowRect(self.0, &mut rect) };
+        from_rect(rect)
     }
 
     /// Width and height of the area inside the frame, in physical pixels.
@@ -252,9 +392,6 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
     }
     let event = match msg {
-        WM_LBUTTONUP => WindowEvent::LeftClick,
-        WM_RBUTTONUP => WindowEvent::RightClick,
-        WM_KEYDOWN => WindowEvent::Key(wparam.0 as u16),
         WM_WAKE => WindowEvent::Wake,
         WM_TIMER => WindowEvent::Timer(wparam.0),
         WM_DPICHANGED => {
@@ -269,10 +406,95 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             dispatch(raw, hwnd, WindowEvent::Broadcast(msg));
             return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
         }
-        _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        _ => match input_event(raw, hwnd, msg, wparam, lparam) {
+            Some(event) => event,
+            None => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        },
     };
     dispatch(raw, hwnd, event);
-    LRESULT(0)
+    match msg {
+        // Let Windows finish activation, setting changes and power messages its own way too.
+        WM_ACTIVATE | WM_SETTINGCHANGE | WM_POWERBROADCAST | WM_SYSKEYDOWN => unsafe {
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        },
+        _ => LRESULT(0),
+    }
+}
+
+fn point(lparam: LPARAM) -> (i32, i32) {
+    (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32)
+}
+
+fn modifiers() -> Modifiers {
+    let down = |vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe { GetKeyState(vk.0 as i32) } < 0;
+    Modifiers { shift: down(VK_SHIFT), ctrl: down(VK_CONTROL), alt: down(VK_MENU) }
+}
+
+/// Mouse, keyboard and system notifications; None for messages Mochi leaves to Windows.
+fn input_event(raw: *const Slot, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<WindowEvent> {
+    // SAFETY: `raw` is the live slot of this window (checked by the caller).
+    let slot = unsafe { &*raw };
+    let button = match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONUP => Some(MouseButton::Left),
+        WM_RBUTTONDOWN | WM_RBUTTONUP => Some(MouseButton::Right),
+        WM_MBUTTONDOWN | WM_MBUTTONUP => Some(MouseButton::Middle),
+        _ => None,
+    };
+    let event = match msg {
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+            let (x, y) = point(lparam);
+            let button = button?;
+            slot.pressed.set(Some(button));
+            WindowEvent::MouseDown { button, x, y }
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
+            let (x, y) = point(lparam);
+            if slot.pressed.take() != button {
+                return Some(WindowEvent::MouseMove { x, y });
+            }
+            WindowEvent::Click { button: button?, x, y }
+        }
+        WM_MOUSEMOVE => {
+            if !slot.tracking.replace(true) {
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_HOVER | TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0xFFFF_FFFF, // HOVER_DEFAULT: the system hover time
+                };
+                let _ = unsafe { TrackMouseEvent(&mut track) };
+            }
+            let (x, y) = point(lparam);
+            WindowEvent::MouseMove { x, y }
+        }
+        WM_MOUSEHOVER => {
+            // Hover fires once per arming; arm again on the next move.
+            slot.tracking.set(false);
+            let (x, y) = point(lparam);
+            WindowEvent::Hover { x, y }
+        }
+        WM_MOUSELEAVE => {
+            slot.tracking.set(false);
+            slot.pressed.set(None);
+            WindowEvent::MouseLeave
+        }
+        WM_MOUSEWHEEL => {
+            let (sx, sy) = point(lparam);
+            let mut p = POINT { x: sx, y: sy };
+            let _ = unsafe { ScreenToClient(hwnd, &mut p) };
+            WindowEvent::Wheel { delta: (wparam.0 >> 16) as i16 as i32, x: p.x, y: p.y }
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN => WindowEvent::Key { vk: wparam.0 as u16, modifiers: modifiers() },
+        WM_ACTIVATE => WindowEvent::Activated(wparam.0 & 0xFFFF != WA_INACTIVE as usize),
+        WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => WindowEvent::SettingChanged,
+        WM_POWERBROADCAST if wparam.0 == PBT_APMPOWERSTATUSCHANGE as usize => WindowEvent::PowerStatusChanged,
+        WM_POWERBROADCAST if wparam.0 == PBT_APMRESUMEAUTOMATIC as usize => WindowEvent::TimeChanged,
+        WM_TIMECHANGE => WindowEvent::TimeChanged,
+        WM_HOTKEY => WindowEvent::Hotkey(wparam.0 as i32),
+        APPBAR_MESSAGE => WindowEvent::AppBar { notification: wparam.0 as u32, param: lparam.0 },
+        _ => return None,
+    };
+    Some(event)
 }
 
 fn dispatch(raw: *const Slot, hwnd: HWND, event: WindowEvent) {

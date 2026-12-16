@@ -6,6 +6,9 @@ members = [
     "core/mochi-windows",
     "core/mochi-glaze",
     "core/mochi-ui",
+    "services",
+    "bits",
+    "surfaces/bar",
 ]
 
 [workspace.package]
@@ -20,9 +23,15 @@ mochi-core = { path = "core/mochi-core" }
 mochi-windows = { path = "core/mochi-windows" }
 mochi-glaze = { path = "core/mochi-glaze" }
 mochi-ui = { path = "core/mochi-ui" }
-# Microsoft's own bindings; the only third-party code in the shell (docs/decisions/0001-workspace.md).
+mochi-services = { path = "services" }
+mochi-bits = { path = "bits" }
+mochi-bar = { path = "surfaces/bar" }
+# Microsoft's own bindings for every system call (docs/decisions/0001-workspace-and-dependencies.md).
 windows = "0.62"
 windows-numerics = "0.3"
+# mochi.toml: the standard TOML reader, with spans so errors can name the line (docs/decisions/0008-config.md).
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 
 # Every crate except mochi-windows forbids unsafe code.
 [workspace.lints.rust]

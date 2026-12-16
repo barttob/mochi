@@ -13,6 +13,15 @@ fn dir() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// mochi.toml in %APPDATA%\MochiShell (roaming, as settings are); the folder is created, the file is not.
+pub fn config() -> io::Result<PathBuf> {
+    let base =
+        std::env::var_os("APPDATA").ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "APPDATA is not set"))?;
+    let dir = PathBuf::from(base).join("MochiShell");
+    fs::create_dir_all(&dir)?;
+    Ok(dir.join("mochi.toml"))
+}
+
 /// The taskbar state saved before hiding it; present only while Mochi has the taskbar hidden.
 pub fn taskbar_state() -> io::Result<PathBuf> {
     Ok(dir()?.join("taskbar.state"))

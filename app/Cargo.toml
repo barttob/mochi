@@ -17,6 +17,9 @@ mochi-core.workspace = true
 mochi-windows.workspace = true
 mochi-glaze.workspace = true
 mochi-ui.workspace = true
+mochi-services.workspace = true
+mochi-bits.workspace = true
+mochi-bar.workspace = true
 
 [lints]
 workspace = true

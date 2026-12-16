@@ -1,0 +1,566 @@
+//! Painting draw lists with Direct2D and DirectWrite, onto composition surfaces or into PNG files.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::Path;
+
+use mochi_core::events::IconRef;
+use mochi_glaze::Rgba;
+use mochi_ui::{DrawOp, Font, Measure, RectF};
+use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
+use windows::UI::Composition::{CompositionGraphicsDevice, CompositionStretch, SpriteVisual};
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, E_POINTER, GENERIC_WRITE, HMODULE, POINT, SIZE};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_FACTORY_TYPE_MULTI_THREADED, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Bitmap, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
+    ID2D1Factory1, ID2D1RenderTarget,
+};
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, IDXGIDevice};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppPBGRA,
+    IWICBitmapSource, IWICFormatConverter, IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapDitherTypeNone,
+    WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom,
+};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+};
+use windows::Win32::System::WinRT::Composition::{
+    ICompositionDrawingSurfaceInterop, ICompositionGraphicsDeviceInterop, ICompositorInterop,
+};
+use windows::Win32::UI::WindowsAndMessaging::HICON;
+use windows::core::{GUID, HRESULT, HSTRING, Interface, w};
+use windows_numerics::{Matrix3x2, Vector2};
+
+/// Text formats kept by a measurer; the oldest is dropped beyond this.
+const FORMAT_CACHE: usize = 32;
+/// Icon bitmaps kept by a painter; the cache starts over beyond this.
+const ICON_CACHE: usize = 64;
+/// Layout width used to measure a line's natural width; far wider than any screen, so nothing is trimmed.
+const UNBOUNDED: f32 = 1.0e6;
+
+/// DirectWrite text measurement, usable without a window or compositor (tests, render-to-image).
+pub struct TextMeasurer {
+    factory: IDWriteFactory,
+    formats: RefCell<Vec<(Font, IDWriteTextFormat)>>,
+}
+
+impl TextMeasurer {
+    pub fn new() -> crate::Result<Self> {
+        let factory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        Ok(Self { factory, formats: RefCell::default() })
+    }
+
+    /// The single-line, ellipsis-trimmed, vertically centred format for `font`, created once per font.
+    fn format(&self, font: &Font) -> crate::Result<IDWriteTextFormat> {
+        if let Some((_, format)) = self.formats.borrow().iter().find(|(known, _)| known == font) {
+            return Ok(format.clone());
+        }
+        let weight = if font.bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
+        let format = unsafe {
+            self.factory.CreateTextFormat(
+                &HSTRING::from(font.family.as_str()),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                font.size,
+                w!(""),
+            )?
+        };
+        unsafe { format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)? };
+        unsafe { format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)? };
+        let ellipsis = unsafe { self.factory.CreateEllipsisTrimmingSign(&format)? };
+        let trimming = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
+        unsafe { format.SetTrimming(&trimming, &ellipsis)? };
+
+        let mut formats = self.formats.borrow_mut();
+        if formats.len() >= FORMAT_CACHE {
+            formats.remove(0);
+        }
+        formats.push((font.clone(), format.clone()));
+        Ok(format)
+    }
+
+    fn layout(&self, text: &str, font: &Font, width: f32, height: f32) -> crate::Result<IDWriteTextLayout> {
+        let format = self.format(font)?;
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe { self.factory.CreateTextLayout(&wide, &format, width, height) }
+    }
+
+    fn measure(&self, text: &str, font: &Font) -> crate::Result<(f32, f32)> {
+        let layout = self.layout(text, font, UNBOUNDED, 0.0)?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut metrics)? };
+        Ok((metrics.widthIncludingTrailingWhitespace.ceil(), metrics.height))
+    }
+}
+
+impl Measure for TextMeasurer {
+    /// The width is rounded up to a whole DIP, so a rect of exactly that width never shows an ellipsis. A font
+    /// DirectWrite rejects (a size of zero or less) measures as nothing.
+    fn text(&self, text: &str, font: &Font) -> (f32, f32) {
+        self.measure(text, font).unwrap_or((0.0, 0.0))
+    }
+}
+
+/// Draws draw lists onto composition surfaces. One per interface thread, after `Compositor::for_current_thread`.
+pub struct Painter {
+    compositor: windows::UI::Composition::Compositor,
+    factory: ID2D1Factory1,
+    graphics: CompositionGraphicsDevice,
+    measurer: TextMeasurer,
+    icons: RefCell<Icons>,
+}
+
+impl Painter {
+    pub fn new(compositor: &crate::composition::Compositor) -> crate::Result<Self> {
+        // Composition reaches the device from its own thread, so the factory must lock.
+        let factory: ID2D1Factory1 = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
+        let device = rendering_device(&factory)?;
+        let interop: ICompositorInterop = compositor.inner().cast()?;
+        let graphics = unsafe { interop.CreateGraphicsDevice(&device)? };
+        Ok(Self {
+            compositor: compositor.inner().clone(),
+            factory,
+            graphics,
+            measurer: TextMeasurer::new()?,
+            icons: RefCell::new(Icons::new()?),
+        })
+    }
+
+    pub fn measurer(&self) -> &TextMeasurer {
+        &self.measurer
+    }
+
+    /// A transparent surface of this many physical pixels, shown top-left aligned and unscaled by its visual.
+    pub fn surface(&self, width_px: u32, height_px: u32) -> crate::Result<Surface> {
+        let drawing = self.graphics.CreateDrawingSurface(
+            windows::Foundation::Size { Width: width_px as f32, Height: height_px as f32 },
+            DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            DirectXAlphaMode::Premultiplied,
+        )?;
+        let brush = self.compositor.CreateSurfaceBrushWithSurface(&drawing)?;
+        brush.SetStretch(CompositionStretch::None)?;
+        brush.SetHorizontalAlignmentRatio(0.0)?;
+        brush.SetVerticalAlignmentRatio(0.0)?;
+        let visual = self.compositor.CreateSpriteVisual()?;
+        visual.SetBrush(&brush)?;
+        visual.SetSize(Vector2 { X: width_px as f32, Y: height_px as f32 })?;
+        Ok(Surface { interop: drawing.cast()?, visual, size: Cell::new((width_px, height_px)) })
+    }
+
+    /// Clears `surface` to transparent and paints `ops` (DIPs) scaled by `scale` (physical px per DIP).
+    ///
+    /// If the graphics device was lost, it is replaced once and the drawing repeated.
+    pub fn draw(&self, surface: &Surface, ops: &[DrawOp], scale: f32) -> crate::Result<()> {
+        let (width, height) = surface.size();
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        match self.draw_once(surface, ops, scale) {
+            Err(error) if device_lost(error.code()) => {
+                self.replace_device()?;
+                self.draw_once(surface, ops, scale)
+            }
+            done => done,
+        }
+    }
+
+    fn draw_once(&self, surface: &Surface, ops: &[DrawOp], scale: f32) -> crate::Result<()> {
+        let (width, height) = surface.size();
+        let mut offset = POINT::default();
+        // The surface may live in a shared atlas: drawing goes at `offset` and must stay inside the surface.
+        let context: ID2D1DeviceContext = unsafe { surface.interop.BeginDraw(None, &mut offset)? };
+        unsafe { context.SetDpi(96.0 * scale, 96.0 * scale) };
+        let painted = paint(
+            &context,
+            Vector2 { X: offset.x as f32 / scale, Y: offset.y as f32 / scale },
+            Vector2 { X: width as f32 / scale, Y: height as f32 / scale },
+            None,
+            ops,
+            &self.measurer,
+            &mut self.icons.borrow_mut(),
+        );
+        let ended = unsafe { surface.interop.EndDraw() };
+        painted.and(ended)
+    }
+
+    /// Makes new Direct3D and Direct2D devices and hands them to composition; bitmaps of the old device are dropped.
+    fn replace_device(&self) -> crate::Result<()> {
+        self.icons.borrow_mut().bitmaps.clear();
+        let device = rendering_device(&self.factory)?;
+        let interop: ICompositionGraphicsDeviceInterop = self.graphics.cast()?;
+        unsafe { interop.SetRenderingDevice(&device) }
+    }
+}
+
+/// A composition drawing surface and the visual that shows it, both sized in physical pixels.
+pub struct Surface {
+    interop: ICompositionDrawingSurfaceInterop,
+    visual: SpriteVisual,
+    size: Cell<(u32, u32)>,
+}
+
+impl Surface {
+    /// Resizes the surface and its visual; the content is undefined until the next `Painter::draw`.
+    pub fn resize(&self, width_px: u32, height_px: u32) -> crate::Result<()> {
+        if self.size.get() == (width_px, height_px) {
+            return Ok(());
+        }
+        unsafe { self.interop.Resize(SIZE { cx: width_px as i32, cy: height_px as i32 })? };
+        self.visual.SetSize(Vector2 { X: width_px as f32, Y: height_px as f32 })?;
+        self.size.set((width_px, height_px));
+        Ok(())
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.size.get()
+    }
+
+    pub(crate) fn visual(&self) -> &SpriteVisual {
+        &self.visual
+    }
+}
+
+/// Paints `ops` into a PNG file at `scale`, on `background` (None = transparent). Needs no compositor/window/GPU (WIC
+/// bitmap render target), so it runs in `cargo test` on CI.
+pub fn render_png(
+    ops: &[DrawOp],
+    width_dips: f32,
+    height_dips: f32,
+    scale: f32,
+    background: Option<Rgba>,
+    path: &Path,
+) -> crate::Result<()> {
+    let _com = Com::init();
+    let width = (width_dips * scale).round().max(1.0) as u32;
+    let height = (height_dips * scale).round().max(1.0) as u32;
+    let mut icons = Icons::new()?;
+    let bitmap =
+        unsafe { icons.wic.CreateBitmap(width, height, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)? };
+    let factory: ID2D1Factory = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+    let properties = D2D1_RENDER_TARGET_PROPERTIES {
+        r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+        dpiX: 96.0 * scale,
+        dpiY: 96.0 * scale,
+        usage: D2D1_RENDER_TARGET_USAGE_NONE,
+        minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+    };
+    let target = unsafe { factory.CreateWicBitmapRenderTarget(&bitmap, &properties)? };
+    let measurer = TextMeasurer::new()?;
+    unsafe { target.BeginDraw() };
+    let painted = paint(
+        &target,
+        Vector2 { X: 0.0, Y: 0.0 },
+        Vector2 { X: width as f32 / scale, Y: height as f32 / scale },
+        background,
+        ops,
+        &measurer,
+        &mut icons,
+    );
+    let ended = unsafe { target.EndDraw(None, None) };
+    painted.and(ended)?;
+
+    let straight = convert(&icons.wic, &bitmap, &GUID_WICPixelFormat32bppBGRA)?;
+    let stream = unsafe { icons.wic.CreateStream()? };
+    unsafe { stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)? };
+    let encoder = unsafe { icons.wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())? };
+    unsafe { encoder.Initialize(&stream, WICBitmapEncoderNoCache)? };
+    let mut frame = None;
+    let mut options = None;
+    unsafe { encoder.CreateNewFrame(&mut frame, &mut options)? };
+    let frame = frame.ok_or(windows::core::Error::from(E_POINTER))?;
+    unsafe { frame.Initialize(options.as_ref())? };
+    unsafe { frame.SetSize(width, height)? };
+    let mut format = GUID_WICPixelFormat32bppBGRA;
+    unsafe { frame.SetPixelFormat(&mut format)? };
+    unsafe { frame.WriteSource(&straight, std::ptr::null())? };
+    unsafe { frame.Commit()? };
+    unsafe { encoder.Commit() }
+}
+
+/// The one drawing routine behind both `Painter::draw` and `render_png`. `origin` and `size` are in DIPs of the
+/// target; everything outside them is left untouched.
+fn paint(
+    target: &ID2D1RenderTarget,
+    origin: Vector2,
+    size: Vector2,
+    background: Option<Rgba>,
+    ops: &[DrawOp],
+    measurer: &TextMeasurer,
+    icons: &mut Icons,
+) -> crate::Result<()> {
+    let bounds = D2D_RECT_F { left: 0.0, top: 0.0, right: size.X, bottom: size.Y };
+    unsafe { target.SetTransform(&Matrix3x2::translation(origin.X, origin.Y)) };
+    // Surfaces are transparent, where ClearType would leave coloured fringes.
+    unsafe { target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
+    unsafe { target.PushAxisAlignedClip(&bounds, D2D1_ANTIALIAS_MODE_ALIASED) };
+    let clear = background.map_or(D2D1_COLOR_F::default(), colour);
+    unsafe { target.Clear(Some(&clear)) };
+    let drawn = draw_ops(target, ops, measurer, icons);
+    unsafe { target.PopAxisAlignedClip() };
+    drawn
+}
+
+fn draw_ops(
+    target: &ID2D1RenderTarget,
+    ops: &[DrawOp],
+    measurer: &TextMeasurer,
+    icons: &mut Icons,
+) -> crate::Result<()> {
+    let brush = unsafe { target.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)? };
+    for op in ops {
+        match op {
+            DrawOp::Fill { rect, radius, colour: fill } => {
+                unsafe { brush.SetColor(&colour(*fill)) };
+                unsafe { target.FillRoundedRectangle(&rounded(*rect, *radius), &brush) };
+            }
+            DrawOp::Stroke { rect, radius, colour: stroke, width } => {
+                unsafe { brush.SetColor(&colour(*stroke)) };
+                unsafe { target.DrawRoundedRectangle(&rounded(*rect, *radius), &brush, *width, None) };
+            }
+            DrawOp::Text { rect, text, font, colour: ink, centre } => {
+                if text.is_empty() {
+                    continue;
+                }
+                let layout = measurer.layout(text, font, rect.w.max(0.0), rect.h.max(0.0))?;
+                let alignment = if *centre { DWRITE_TEXT_ALIGNMENT_CENTER } else { DWRITE_TEXT_ALIGNMENT_LEADING };
+                unsafe { layout.SetTextAlignment(alignment)? };
+                unsafe { brush.SetColor(&colour(*ink)) };
+                unsafe {
+                    target.DrawTextLayout(
+                        Vector2 { X: rect.x, Y: rect.y },
+                        &layout,
+                        &brush,
+                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                    )
+                };
+            }
+            DrawOp::AppIcon { rect, icon } => {
+                if let Some(bitmap) = icons.bitmap(target, *icon)? {
+                    let dest = D2D_RECT_F { left: rect.x, top: rect.y, right: rect.right(), bottom: rect.bottom() };
+                    unsafe {
+                        target.DrawBitmap(&bitmap, Some(&dest), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None)
+                    };
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Application icons turned into Direct2D bitmaps, keyed by HICON value.
+struct Icons {
+    wic: IWICImagingFactory,
+    bitmaps: HashMap<isize, ID2D1Bitmap>,
+}
+
+impl Icons {
+    fn new() -> crate::Result<Self> {
+        let wic = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+        Ok(Self { wic, bitmaps: HashMap::new() })
+    }
+
+    /// The bitmap for `icon`, or `None` when the handle no longer names an icon (its window closed meanwhile).
+    fn bitmap(&mut self, target: &ID2D1RenderTarget, icon: IconRef) -> crate::Result<Option<ID2D1Bitmap>> {
+        if let Some(bitmap) = self.bitmaps.get(&icon.0) {
+            return Ok(Some(bitmap.clone()));
+        }
+        let Ok(source) = (unsafe { self.wic.CreateBitmapFromHICON(HICON(icon.0 as *mut _)) }) else {
+            return Ok(None);
+        };
+        let premultiplied = convert(&self.wic, &source, &GUID_WICPixelFormat32bppPBGRA)?;
+        let bitmap = unsafe { target.CreateBitmapFromWicBitmap(&premultiplied, None)? };
+        if self.bitmaps.len() >= ICON_CACHE {
+            self.bitmaps.clear();
+        }
+        self.bitmaps.insert(icon.0, bitmap.clone());
+        Ok(Some(bitmap))
+    }
+}
+
+/// A view of `source` in another 32-bit pixel format.
+fn convert(wic: &IWICImagingFactory, source: &IWICBitmapSource, format: &GUID) -> crate::Result<IWICFormatConverter> {
+    let converter = unsafe { wic.CreateFormatConverter()? };
+    unsafe { converter.Initialize(source, format, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)? };
+    Ok(converter)
+}
+
+/// Makes a Direct3D device (hardware, else WARP) that composition can use, and a Direct2D device on it.
+fn rendering_device(factory: &ID2D1Factory1) -> crate::Result<ID2D1Device> {
+    let d3d = d3d_device(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| d3d_device(D3D_DRIVER_TYPE_WARP))?;
+    let dxgi: IDXGIDevice = d3d.cast()?;
+    unsafe { factory.CreateDevice(&dxgi) }
+}
+
+fn d3d_device(driver: D3D_DRIVER_TYPE) -> crate::Result<ID3D11Device> {
+    let mut device = None;
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            driver,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?
+    };
+    device.ok_or(windows::core::Error::from(E_POINTER))
+}
+
+fn device_lost(code: HRESULT) -> bool {
+    code == DXGI_ERROR_DEVICE_REMOVED || code == DXGI_ERROR_DEVICE_RESET || code == D2DERR_RECREATE_TARGET
+}
+
+/// A straight-alpha colour as Direct2D takes it.
+fn colour(c: Rgba) -> D2D1_COLOR_F {
+    let unit = |v: u8| f32::from(v) / 255.0;
+    D2D1_COLOR_F { r: unit(c.r), g: unit(c.g), b: unit(c.b), a: unit(c.a) }
+}
+
+fn rounded(rect: RectF, radius: f32) -> D2D1_ROUNDED_RECT {
+    let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
+    D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F { left: rect.x, top: rect.y, right: rect.right(), bottom: rect.bottom() },
+        radiusX: radius,
+        radiusY: radius,
+    }
+}
+
+/// COM for the calling thread while it lives. A thread that already joined another apartment keeps it, which
+/// serves WIC just as well.
+struct Com(bool);
+
+impl Com {
+    fn init() -> Self {
+        // RPC_E_CHANGED_MODE (already in another apartment) is a failure that must not be balanced by an uninit.
+        let result = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        Self(result.is_ok())
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::GENERIC_READ;
+    use windows::Win32::Graphics::Imaging::WICDecodeMetadataCacheOnDemand;
+    use windows::Win32::UI::WindowsAndMessaging::{IDI_APPLICATION, LoadIconW};
+
+    fn font(family: &str, size: f32, bold: bool) -> Font {
+        Font { family: family.to_string(), size, bold }
+    }
+
+    #[test]
+    fn measures_text() {
+        let measurer = TextMeasurer::new().unwrap();
+        let regular = font("Segoe UI", 14.0, false);
+        let (width, height) = measurer.text("Hello", &regular);
+        assert!(width > 0.0 && height > 0.0, "{width} x {height}");
+        let (longer, _) = measurer.text("Hello, world", &regular);
+        assert!(longer > width, "{longer} <= {width}");
+        let (bold, _) = measurer.text("Hello", &font("Segoe UI", 14.0, true));
+        assert!(bold >= width, "{bold} < {width}");
+    }
+
+    /// Width, height and straight-alpha BGRA pixels of a PNG file.
+    fn decode(path: &Path) -> (u32, u32, Vec<u8>) {
+        let _com = Com::init();
+        let wic: IWICImagingFactory =
+            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap() };
+        let decoder = unsafe {
+            wic.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
+                .unwrap()
+        };
+        let frame = unsafe { decoder.GetFrame(0).unwrap() };
+        let pixels = convert(&wic, &frame.cast().unwrap(), &GUID_WICPixelFormat32bppBGRA).unwrap();
+        let (mut width, mut height) = (0, 0);
+        unsafe { pixels.GetSize(&mut width, &mut height).unwrap() };
+        let mut buffer = vec![0; (width * height * 4) as usize];
+        unsafe { pixels.CopyPixels(std::ptr::null(), width * 4, &mut buffer).unwrap() };
+        (width, height, buffer)
+    }
+
+    #[test]
+    fn renders_png() {
+        let fill = Rgba::rgb(0x4c, 0xc2, 0xff);
+        let white = Rgba::rgb(255, 255, 255);
+        let icon = unsafe { LoadIconW(None, IDI_APPLICATION).unwrap() };
+        let ops = [
+            DrawOp::Fill { rect: RectF::new(0.0, 0.0, 100.0, 32.0), radius: 16.0, colour: fill },
+            DrawOp::Stroke {
+                rect: RectF::new(0.5, 0.5, 99.0, 31.0),
+                radius: 15.5,
+                colour: white.with_alpha(80),
+                width: 1.0,
+            },
+            DrawOp::Text {
+                rect: RectF::new(0.0, 0.0, 32.0, 32.0),
+                text: "\u{E7E8}".into(),
+                font: font("Segoe Fluent Icons", 16.0, false),
+                colour: white,
+                centre: true,
+            },
+            DrawOp::Text {
+                rect: RectF::new(32.0, 0.0, 40.0, 32.0),
+                text: "Hello".into(),
+                font: font("Segoe UI", 12.0, true),
+                colour: white,
+                centre: false,
+            },
+            DrawOp::AppIcon { rect: RectF::new(104.0, 0.0, 32.0, 32.0), icon: IconRef(icon.0 as isize) },
+        ];
+        let scale = 1.5;
+        let path = std::env::temp_dir().join(format!(
+            "mochi-paint-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        render_png(&ops, 140.0, 32.0, scale, None, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let (width, height, pixels) = decode(&path);
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
+        assert_eq!((width, height), (210, 48));
+        let pixel = |x: u32, y: u32| {
+            let i = ((y * width + x) * 4) as usize;
+            [pixels[i + 2], pixels[i + 1], pixels[i], pixels[i + 3]]
+        };
+        // Inside the fill, clear of the text, the stroke and the rounded ends.
+        let [r, g, b, a] = pixel((75.0 * scale) as u32, (16.0 * scale) as u32);
+        for (got, want) in [(r, fill.r), (g, fill.g), (b, fill.b), (a, 255)] {
+            assert!(got.abs_diff(want) <= 2, "{:?} is not {fill:?}", [r, g, b, a]);
+        }
+        assert_eq!(pixel(0, 0)[3], 0, "the corner outside the rounding is transparent");
+        let icon_drawn = (156..204).any(|x| (0..48).any(|y| pixel(x, y)[3] > 0));
+        assert!(icon_drawn, "the application icon left no pixels");
+    }
+}

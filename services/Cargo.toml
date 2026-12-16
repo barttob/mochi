@@ -1,0 +1,18 @@
+[package]
+name = "mochi-services"
+description = "Mochi services: threads that watch Windows and report events, running only while something needs them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+mochi-core.workspace = true
+mochi-windows.workspace = true
+
+[lints]
+workspace = true

@@ -11,3 +11,4 @@ appended by `scripts/measure.ps1 -Record`; add a note below the table when a num
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-16 | 051ad42-dirty | `shell` | 1.2 MB | 0.000 % | 0.37 MB | 37 ms |
 | 2026-12-16 | 051ad42-dirty | `blob` | 1.2 MB | 0.000 % | 0.37 MB | 32 ms |
+| 2026-12-16 | edd4bd1-dirty | `shell` | 14.6 MB | 0.010 % | 0.94 MB | 353 ms |

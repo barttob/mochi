@@ -2,7 +2,7 @@
 
 Mochi is a native Rust desktop shell for Windows 11. This file says what to build, in which order, and how to tell that each phase is finished.
 
-**Current phase: 0, proof of concept**
+**Current phase: 1, Bar and the first Bits**
 
 ## Overview
 
@@ -92,33 +92,33 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 **Goal:** a bar good enough to use every day next to the Windows taskbar.
 
 ### Core
-- [ ] One interface thread that never waits, with slow work elsewhere answering through events
-- [ ] Services that start with their first user and stop with their last
-- [ ] `mochi.toml`: defaults, clear error messages, applied live on save
-- [ ] If a config file is broken, keep the last working one and say which line is wrong
-- [ ] Commands: every action has a name that a click, shortcut or script can use
+- [x] One interface thread that never waits, with slow work elsewhere answering through events
+- [x] Services that start with their first user and stop with their last
+- [x] `mochi.toml`: defaults, clear error messages, applied live on save
+- [x] If a config file is broken, keep the last working one and say which line is wrong
+- [x] Commands: every action has a name that a click, shortcut or script can use
 
 ### Glaze and the drawing kit
-- [ ] Named values for colour, shape, surface, text and motion
-- [ ] Light, dark, Windows accent and wallpaper colours
-- [ ] Text, icons, buttons, sliders, lists, popovers and tooltips
-- [ ] Render any element to an image, for visual tests
+- [x] Named values for colour, shape, surface, text and motion
+- [x] Light, dark, Windows accent and wallpaper colours
+- [x] Text, icons, buttons, sliders, lists, popovers and tooltips
+- [x] Render any element to an image, for visual tests
 
 ### Bar
-- [ ] Left, centre and right zones on any screen edge
-- [ ] Reserve space for maximised windows, or float over them
-- [ ] Hide behind fullscreen apps
-- [ ] Follow screens being added, removed or rescaled
+- [x] Left, centre and right zones on any screen edge
+- [x] Reserve space for maximised windows, or float over them
+- [x] Hide behind fullscreen apps
+- [ ] Follow screens being added, removed or rescaled (built: Bars are placed again after a display change; not yet tried on hardware, see `docs/decisions/0009-bar-and-bits.md`)
 
 ### Bits
-- [ ] The shared Bit interface: closed look, open look, click and wheel actions
-- [ ] Clock, Window, Media, System and Power
-- [ ] Custom: text template, icon, command, refresh time and click action
+- [x] The shared Bit interface: closed look, open look, click and wheel actions
+- [x] Clock, Window, Media, System and Power
+- [x] Custom: text template, icon, command, refresh time and click action
 
 ### Done when
 - [ ] You have used it every day for a week without restarting it
-- [ ] Adding a new Bit takes one folder and one line in a list
-- [ ] Budgets are met with five Bits running
+- [x] Adding a new Bit takes one folder and one line in a list (`bits/<name>/` and `KINDS` in `bits/lib.rs`)
+- [x] Budgets are met with five Bits running (`docs/footprint.md`)
 
 ---
 
