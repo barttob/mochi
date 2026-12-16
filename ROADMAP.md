@@ -1,0 +1,336 @@
+# Mochi development roadmap
+
+Mochi is a native Rust desktop shell for Windows 11. This file says what to build, in which order, and how to tell that each phase is finished.
+
+**Current phase: 0, proof of concept**
+
+## Overview
+
+| Phase | Builds | Release | Weeks | Running total |
+| --- | --- | --- | --- | --- |
+| [0](#phase-0-proof-of-concept) | Risky parts, tested in isolation | none | 2–3 | 2–3 |
+| [1](#phase-1-bar-and-the-first-bits) | Core, Glaze, Bar, first Bits | 0.1, private | 4–6 | 6–9 |
+| [2](#phase-2-blob-pocket-and-puff) | Blob, Pocket, Puff, simple Tune, Fresh | 0.2, public alpha | 6–8 | 12–17 |
+| [3](#phase-3-pop-and-poke) | Pop, Poke | 0.3 | 5–7 | 17–24 |
+| [4](#phase-4-replace-the-taskbar) | Tasks, Crumbs, Panel, Pings | 0.4, beta | 6–8 | 23–32 |
+| [5](#phase-5-flip-box-spread-and-snap) | Flip, Box, Spread, Snap | 0.5 | 6–8 | 29–40 |
+| [6](#phase-6-customisation-and-10) | Full Tune, Mods, Flavours, remaining Bits | 1.0 | 6–8 | 35–48 |
+
+The weeks are rough estimates for one experienced Rust developer working full time. In evenings and weekends, expect two to three times longer. Revise them after phase 0.
+
+**What depends on what**
+
+- Everything needs Core, Glaze and the drawing kit from phase 1.
+- Pocket, Puff and the larger Bits need the Blob.
+- Box needs Pop's app index. Spread needs the window list built for Tasks.
+- Hiding the Windows taskbar for users (phase 4) needs Bounce, which is proven in phase 0.
+- Mods and Flavours need a stable config format, so they come last.
+
+## Rules for every change
+
+A change is finished when all of these are true:
+
+- [ ] It does one thing, and its logic has tests.
+- [ ] Switched off, it creates no window, thread, timer or hook.
+- [ ] It works at 100%, 150% and 200% scale, and on two screens with different scales.
+- [ ] It works with the keyboard alone, and with animations switched off.
+- [ ] Unsafe code and system calls are only in `mochi-windows`.
+- [ ] `scripts/measure.ps1` shows no budget broken.
+- [ ] New settings have a default, a check for bad values and a line in the docs.
+
+**Budgets**
+
+| What | Limit |
+| --- | --- |
+| Memory, idle, default Flavour, one screen | 45 MB |
+| Memory, idle, everything on | 80 MB |
+| Processor, idle | 0.1% average |
+| Program size | 10 MB |
+| Pop, key press to visible | 50 ms |
+| Flip, key press to visible | 30 ms |
+
+---
+
+## Phase 0: proof of concept
+
+**Goal:** find out whether the hard parts work before building on them. This code may be thrown away.
+
+### Set up
+- [ ] Create the workspace: `app`, `mochi-core`, `mochi-windows`, `mochi-glaze`, `mochi-ui`
+- [ ] Run formatting, lints, tests and a release build on GitHub for every push
+- [ ] Write `scripts/measure.ps1` for memory, processor use, program size and start time
+- [ ] Start `docs/footprint.md` (measurements) and `docs/decisions/` (choices and reasons)
+
+### Experiments
+- [ ] **Drawing:** one always-on-top window with a blurred Blob that springs open and closed
+- [ ] **Keyboard:** catch Win and Alt+Tab with a hook on its own thread, and recover when Windows removes it
+- [ ] **Administrator windows:** list what fails while one is in front, and try a locally signed build with UIAccess
+- [ ] **Taskbar:** hide it, save its original state first, and restore it
+- [ ] **Bounce:** a second process that restores the taskbar when the main one dies
+- [ ] **Previews:** show live previews of ten windows and measure the cost
+
+### Done when
+- [ ] The taskbar returns after 20 forced crashes out of 20
+- [ ] Idle memory is under 25 MB
+- [ ] Every limit found is written down in `docs/decisions/`
+
+### Decide before going on
+
+| If this fails | Then |
+| --- | --- |
+| The taskbar does not always return | Mochi runs beside the Windows taskbar, and phase 4 shrinks |
+| The Win key cannot be caught reliably | Pop and Box use other shortcuts by default |
+| Alt+Tab cannot be caught reliably | Flip gets its own shortcut, and Alt+Tab stays with Windows |
+| Memory is already over 25 MB | Fix the drawing layer before adding anything |
+
+---
+
+## Phase 1: Bar and the first Bits
+
+**Goal:** a bar good enough to use every day next to the Windows taskbar.
+
+### Core
+- [ ] One interface thread that never waits, with slow work elsewhere answering through events
+- [ ] Services that start with their first user and stop with their last
+- [ ] `mochi.toml`: defaults, clear error messages, applied live on save
+- [ ] If a config file is broken, keep the last working one and say which line is wrong
+- [ ] Commands: every action has a name that a click, shortcut or script can use
+
+### Glaze and the drawing kit
+- [ ] Named values for colour, shape, surface, text and motion
+- [ ] Light, dark, Windows accent and wallpaper colours
+- [ ] Text, icons, buttons, sliders, lists, popovers and tooltips
+- [ ] Render any element to an image, for visual tests
+
+### Bar
+- [ ] Left, centre and right zones on any screen edge
+- [ ] Reserve space for maximised windows, or float over them
+- [ ] Hide behind fullscreen apps
+- [ ] Follow screens being added, removed or rescaled
+
+### Bits
+- [ ] The shared Bit interface: closed look, open look, click and wheel actions
+- [ ] Clock, Window, Media, System and Power
+- [ ] Custom: text template, icon, command, refresh time and click action
+
+### Done when
+- [ ] You have used it every day for a week without restarting it
+- [ ] Adding a new Bit takes one folder and one line in a list
+- [ ] Budgets are met with five Bits running
+
+---
+
+## Phase 2: Blob, Pocket and Puff
+
+**Goal:** the first version that other people can install.
+
+### Blob
+- [ ] Pill, notch and hidden styles
+- [ ] Four states: rest, live, peek and open
+- [ ] Priorities, so a reminder outranks a song
+- [ ] Two live activities side by side
+- [ ] Tabs that can be reordered and switched off
+
+### Bits for the Blob
+- [ ] Media: seek bar, output device and synced lyrics
+- [ ] Clipboard: history, search and pins; skip or encrypt password manager entries
+- [ ] Calendar: month view, reminders in plain words, calendar links
+- [ ] Timers: timer, stopwatch and focus sessions
+
+### Pocket
+- [ ] Drag files, text, links and images in and out
+- [ ] Choose between copy and move, and never delete or overwrite a file
+- [ ] Several named pockets
+
+### Puff
+- [ ] Volume, brightness, microphone, Caps Lock, battery and device pop-ups
+- [ ] Choice of position, and Windows' own pop-ups hidden while Puff is on
+
+### Tune and Fresh
+- [ ] Simple settings window in its own process: switch elements, pick a style, change shortcuts
+- [ ] Installer and uninstaller that need no administrator rights
+- [ ] Signed updates, installed only after a click
+- [ ] Crash reports saved locally, sent only if the user chooses to
+
+### Before the alpha
+- [ ] Check the name, domain and trademarks
+- [ ] README, screenshots, privacy page and issue templates
+
+### Done when
+- [ ] It installs, updates and uninstalls cleanly on five other PCs
+- [ ] Uninstalling leaves nothing behind except data the user chose to keep
+- [ ] Nothing goes online without being listed on the privacy page
+
+---
+
+## Phase 3: Pop and Poke
+
+**Goal:** a launcher fast enough to replace Windows Search.
+
+### Pop
+- [ ] App index for desktop and Store apps, updated when apps change
+- [ ] Fuzzy search that learns from what you pick
+- [ ] Files through Windows' search index, or Everything if installed
+- [ ] Browser bookmarks, history and profiles
+- [ ] Web shortcuts such as `gh mochi`
+- [ ] Calculator, units, dates, time zones and colours
+- [ ] Commands, settings pages, open windows and processes
+- [ ] Snippets and scripts with arguments
+- [ ] Prefixes, and an action list on Ctrl+K
+- [ ] Launcher Bit for the Bar
+
+### Optional, if time allows
+- [ ] Browser picker that routes links by rule
+- [ ] Browser extension for searching open tabs
+- [ ] Live currency rates
+
+### Poke
+- [ ] `mochi open`, `mochi run`, `mochi flavour` and `mochi profile`
+- [ ] Local access only, limited to the signed-in user
+- [ ] Output as plain text or JSON
+
+### Done when
+- [ ] Pop appears within 50 ms on an older laptop
+- [ ] Results update without visible delay with 500 apps and 100,000 files indexed
+- [ ] Every Mochi action can be run from Poke
+
+---
+
+## Phase 4: replace the taskbar
+
+**Goal:** switch the Windows taskbar off and not miss it. This is the riskiest phase.
+
+### Tasks
+- [ ] Accurate list of windows, grouped by app
+- [ ] Pins, badges, progress, attention flashes and drag to reorder
+- [ ] Live previews and jump lists
+- [ ] Win+1 to Win+9
+
+### Crumbs
+- [ ] Receive tray icons and their clicks, menus and tooltips
+- [ ] Promote, hide and reorder icons
+- [ ] Recover icons after Explorer restarts
+- [ ] One-click way back to the Windows tray
+
+### Panel
+- [ ] Wi-Fi, Bluetooth, VPN, hotspot and airplane mode
+- [ ] Output device, volume per app and microphone
+- [ ] Brightness, night light, dark mode and projection
+- [ ] Battery, power mode, keep awake and session buttons
+- [ ] Custom tiles
+- [ ] Open the Windows settings page when a switch does not work
+
+### Pings
+- [ ] Small signed identity package, needed to read notifications
+- [ ] Grouped list, history, search and rules per app
+- [ ] Do not disturb by schedule, fullscreen app or focus session
+- [ ] Copy button for login codes
+
+### Safety
+- [ ] Off switch for each unofficial feature
+- [ ] Status, Tray and Keyboard Bits for the Bar
+- [ ] Test sign-in, sleep, docking, remote desktop and Explorer restarts
+- [ ] Test on Windows Insider builds before each release
+
+### Done when
+- [ ] Ten testers keep the Windows taskbar hidden for two weeks
+- [ ] No tester has to restart or sign out to get the taskbar back
+
+---
+
+## Phase 5: Flip, Box, Spread and Snap
+
+**Goal:** replace the remaining parts of the Windows shell. Build them in this order.
+
+### 1. Flip
+- [ ] Windows in order of last use, across screens and desktops
+- [ ] Grid, strip, list and icon layouts
+- [ ] Quick tap that swaps windows without drawing anything
+- [ ] Type to filter, close, minimise and pin
+- [ ] Hand over to Windows' Alt+Tab when Mochi cannot act
+
+### 2. Box
+- [ ] Pinned groups and folders, and a list of all apps
+- [ ] Side area for recent files, account and power
+- [ ] Opens on the Win key without breaking shortcuts such as Win+E
+- [ ] Typing hands over to Pop
+
+### 3. Spread
+- [ ] All windows at once, with search
+- [ ] Virtual desktops along one edge, and the Desktops Bit
+- [ ] Experimental: drag windows between desktops
+
+### 4. Snap
+- [ ] Zones per screen, by mouse or keyboard
+- [ ] Save and reopen a set of windows
+
+### Done when
+- [ ] Alt+Tab never misses a key press in a week of use
+- [ ] Flip appears within 30 ms with 30 windows open
+- [ ] Fullscreen games run with the keyboard hook paused
+
+---
+
+## Phase 6: customisation and 1.0
+
+**Goal:** make everything adjustable without editing files, and finish.
+
+### Tune
+- [ ] Live preview with Bits dragged between zones
+- [ ] Search across all settings, undo, and reset per setting
+- [ ] Profiles by screen setup, time or app
+- [ ] Settings written back without losing comments in `mochi.toml`
+
+### Flavours
+- [ ] Five built-in looks
+- [ ] Export and import as one file
+- [ ] Show every command a Flavour would run, and ask before importing
+- [ ] Colour templates for Windows Terminal and VS Code
+
+### Mods
+- [ ] Separate process per plugin, with a documented message format
+- [ ] Permissions shown before a Mod is switched on
+- [ ] Stop a Mod that hangs or uses too much memory
+- [ ] Three example Mods, in different languages
+
+### Remaining Bits
+- [ ] Notes and tasks, Weather, Capture
+- [ ] If time allows: Wallpapers, Mirror, AI
+
+### Release
+- [ ] Screen reader support, high contrast and full keyboard use
+- [ ] Translations
+- [ ] Code signing or a Microsoft Store listing
+- [ ] User guide and config reference
+- [ ] Config format frozen, with automatic upgrades from older versions
+
+### Done when
+- [ ] Every budget is met
+- [ ] No known crash or data loss bug is open
+- [ ] A release candidate has run for two weeks without a serious new bug
+
+---
+
+## If time runs short
+
+Cut in this order. None of these block anything else.
+
+1. Snap
+2. Spread
+3. AI, Wallpapers and Mirror Bits
+4. Browser picker and tab search
+5. Box, since Pop covers most of it
+
+Never cut Bounce, the off switches or the measurements.
+
+## After 1.0
+
+Ideas, not promises: a gallery for Flavours and Mods, desktop widgets, a native ARM build, syncing settings through the user's own cloud folder.
+
+## Start this week
+
+1. Create the workspace and the automatic checks.
+2. Draw one blurred Blob and animate it.
+3. Write the measuring script and record the first numbers.
+4. Hide and restore the taskbar, then kill the program 20 times.
+5. Catch Win and Alt+Tab, and write down where it fails.
