@@ -19,6 +19,7 @@ use mochi_bits::resolve::resolve;
 use mochi_blob::Blob;
 use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{Config, TEMPLATE};
+use mochi_core::drag::{Carried, Effect};
 use mochi_core::events::{ConfigFile, Event, Need, ServiceCommand};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
@@ -195,6 +196,9 @@ impl Controller {
                 busy = true;
                 match item {
                     Outgoing::Action(action) => self.act(action),
+                    Outgoing::Dropped(items) => {
+                        self.to_service(|n| *n == Need::Pocket, ServiceCommand::PocketAdd(items))
+                    }
                     Outgoing::Rearranged => self.place_blob(false),
                 }
             }
@@ -437,6 +441,13 @@ impl Controller {
                 }
                 Ok(())
             }
+            name if name.starts_with("pocket.") => {
+                match pocket_command(name, arg) {
+                    Ok(command) => self.to_service(|n| *n == Need::Pocket, command),
+                    Err(problem) => eprintln!("mochi: {invocation}: {problem}"),
+                }
+                Ok(())
+            }
             "window.minimise" | "window.maximise" | "window.pin" | "window.close" => {
                 let Some(id) = window_target() else { return };
                 match invocation.name.as_str() {
@@ -516,6 +527,71 @@ impl Controller {
             && let Err(error) = Command::new("notepad.exe").arg(path).spawn()
         {
             eprintln!("mochi: cannot open {}: {error}", path.display());
+        }
+    }
+}
+
+/// Reads a `pocket.*` command into the request for the Pocket service, or says what its argument lacks.
+fn pocket_command(name: &str, arg: Option<&str>) -> Result<ServiceCommand, &'static str> {
+    let text = arg.map(str::trim).filter(|a| !a.is_empty());
+    let id = || text.and_then(|a| a.parse::<u64>().ok()).ok_or("needs an item id");
+    let name_arg = || text.map(str::to_string).ok_or("needs a pocket name");
+    Ok(match name {
+        "pocket.add" => {
+            ServiceCommand::PocketAdd(vec![Carried::Text(text.ok_or("needs a path, link or text")?.into())])
+        }
+        "pocket.paste" => ServiceCommand::PocketPaste,
+        "pocket.copy" => ServiceCommand::PocketCopy(text.map(|_| id()).transpose()?),
+        "pocket.remove" => ServiceCommand::PocketRemove(id()?),
+        "pocket.clear" => ServiceCommand::PocketClear,
+        "pocket.mode" => match text {
+            Some("copy") => ServiceCommand::PocketMoves(false),
+            Some("move") => ServiceCommand::PocketMoves(true),
+            _ => return Err("needs copy or move"),
+        },
+        "pocket.new" => ServiceCommand::PocketNew(name_arg()?),
+        "pocket.switch" => ServiceCommand::PocketSwitch(name_arg()?),
+        "pocket.rename" => ServiceCommand::PocketRename(name_arg()?),
+        "pocket.delete" => ServiceCommand::PocketDelete,
+        "pocket.dragged" => {
+            let (ids, effect) = text.and_then(|t| t.rsplit_once(' ')).ok_or("needs item ids and an effect")?;
+            let effect = Effect::parse(effect).ok_or("needs an effect: none, copy, move or link")?;
+            let ids: Result<Vec<u64>, _> = ids.split(',').map(|id| id.trim().parse::<u64>()).collect();
+            ServiceCommand::PocketDragged(ids.map_err(|_| "needs item ids, comma separated")?, effect)
+        }
+        _ => return Err("is not a Pocket command"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_pocket_commands() {
+        assert_eq!(
+            pocket_command("pocket.add", Some(" C:\\a b.txt ")),
+            Ok(ServiceCommand::PocketAdd(vec![Carried::Text("C:\\a b.txt".into())]))
+        );
+        assert_eq!(pocket_command("pocket.copy", None), Ok(ServiceCommand::PocketCopy(None)));
+        assert_eq!(pocket_command("pocket.copy", Some("7")), Ok(ServiceCommand::PocketCopy(Some(7))));
+        assert_eq!(pocket_command("pocket.mode", Some("move")), Ok(ServiceCommand::PocketMoves(true)));
+        assert_eq!(pocket_command("pocket.new", Some(" Work ")), Ok(ServiceCommand::PocketNew("Work".into())));
+        assert_eq!(
+            pocket_command("pocket.dragged", Some("3,4 move")),
+            Ok(ServiceCommand::PocketDragged(vec![3, 4], Effect::Move))
+        );
+        for (name, arg) in [
+            ("pocket.add", Some("  ")),
+            ("pocket.remove", Some("x")),
+            ("pocket.copy", Some("x")),
+            ("pocket.mode", Some("delete")),
+            ("pocket.switch", None),
+            ("pocket.dragged", Some("3 explode")),
+            ("pocket.dragged", Some("a,b copy")),
+            ("pocket.dance", None),
+        ] {
+            assert!(pocket_command(name, arg).is_err(), "{name} {arg:?}");
         }
     }
 }

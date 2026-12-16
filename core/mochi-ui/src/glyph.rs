@@ -37,6 +37,15 @@ pub const GLOBE: char = '\u{E774}';
 pub const TERMINAL: char = '\u{E756}';
 pub const INFO: char = '\u{E946}';
 pub const CLIPBOARD: char = '\u{E77F}';
+pub const PASTE: char = '\u{E77F}';
+pub const COPY: char = '\u{E8C8}';
+pub const ADD: char = '\u{E710}';
+pub const FILE: char = '\u{E8A5}';
+pub const FOLDER: char = '\u{E8B7}';
+pub const LINK: char = '\u{E71B}';
+pub const TEXT: char = '\u{E8D2}';
+pub const PICTURE: char = '\u{EB9F}';
+pub const POCKET: char = '\u{E7B8}';
 
 /// Reads an icon written in mochi.toml: a hex code point (`E705`) or a single character.
 pub fn parse(text: &str) -> Option<char> {

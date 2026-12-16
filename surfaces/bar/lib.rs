@@ -348,7 +348,7 @@ impl Inner {
         }
         self.close_popover();
         self.tooltip = None;
-        self.bars[bar].opening(pill);
+        self.bars[bar].opening(&self.env, pill);
         let Some((content, anchor, monitor, edge)) = self.bars[bar].open_look(pill) else { return };
         let id = self.fresh_id();
         match Popover::open(&self.env, id, bar_id, pill, &content, anchor, &monitor, edge, &self.theme) {

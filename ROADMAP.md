@@ -140,9 +140,9 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] Timers: timer, stopwatch and focus sessions
 
 ### Pocket
-- [ ] Drag files, text, links and images in and out
-- [ ] Choose between copy and move, and never delete or overwrite a file
-- [ ] Several named pockets
+- [x] Drag files, text, links and images in and out
+- [x] Choose between copy and move, and never delete or overwrite a file
+- [x] Several named pockets
 
 ### Puff
 - [ ] Volume, brightness, microphone, Caps Lock, battery and device pop-ups

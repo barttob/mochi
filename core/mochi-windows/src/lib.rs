@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod colours;
 mod com;
 pub mod composition;
+pub mod dragdrop;
 pub mod elevation;
 pub mod filewatch;
 pub mod hotkey;

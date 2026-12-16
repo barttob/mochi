@@ -2,6 +2,7 @@
 //! by `layout`.
 
 use mochi_core::command::Action;
+use mochi_core::drag::Drag;
 use mochi_core::events::IconRef;
 use mochi_glaze::TextSize;
 
@@ -129,6 +130,12 @@ pub enum Node {
         columns: u16,
         cells: Vec<Node>,
     },
+    /// `content` (a button) that can also be dragged out, carrying `drag`. Surfaces that cannot start drags treat
+    /// it as `content`.
+    Drag {
+        content: Box<Node>,
+        drag: Drag,
+    },
     /// A thin bar filled to `value` (0 to 1).
     Progress {
         value: f32,
@@ -179,6 +186,11 @@ impl Node {
         }
     }
 
+    /// Lets this button be dragged out, carrying `drag`.
+    pub fn draggable(self, drag: Drag) -> Self {
+        Self::Drag { content: Box::new(self), drag }
+    }
+
     /// Sets what Enter runs on a text field; does nothing to other nodes.
     pub fn on_submit(mut self, command: impl Into<String>) -> Self {
         if let Self::Input { on_submit, .. } = &mut self {
@@ -220,7 +232,7 @@ impl Node {
             Node::Row { children, .. } | Node::Column { children, .. } | Node::Grid { cells: children, .. } => {
                 children.iter().for_each(|c| c.visit(f))
             }
-            Node::Button { content, .. } => content.visit(f),
+            Node::Button { content, .. } | Node::Drag { content, .. } => content.visit(f),
             Node::List(items) => items.iter().for_each(|i| i.content.visit(f)),
             _ => {}
         }

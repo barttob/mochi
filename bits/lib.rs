@@ -11,6 +11,7 @@ pub mod clipboard;
 pub mod clock;
 pub mod custom;
 pub mod media;
+pub mod pocket;
 pub mod power;
 pub mod system;
 pub mod timers;
@@ -28,5 +29,6 @@ pub const KINDS: &[Kind] = &[
     custom::KIND,
     timers::KIND,
     clipboard::KIND,
+    pocket::KIND,
     calendar::KIND,
 ];

@@ -4,6 +4,7 @@
 //! runs exactly while at least one Bit on screen needs it.
 
 use crate::command::Invocation;
+use crate::drag::{Carried, Effect};
 use crate::time::LocalTime;
 
 /// A window or app icon owned by Windows (an `HICON`), drawn by the painter. Plain data, safe to keep around.
@@ -110,6 +111,43 @@ pub struct Reminder {
     pub text: String,
 }
 
+/// What a pocket item is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PocketKind {
+    File,
+    Folder,
+    Text,
+    Link,
+}
+
+/// One thing in a pocket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PocketItem {
+    /// Stable while the item exists; the argument of `pocket.*` commands.
+    pub id: u64,
+    pub kind: PocketKind,
+    /// The full path of a file or folder, the text, or the web address.
+    pub value: String,
+    /// A file or folder that is no longer where it was.
+    pub missing: bool,
+    /// A copy Pocket saved itself (something dropped or pasted as data, such as a picture from a browser); taking
+    /// the item out deletes it.
+    pub saved: bool,
+}
+
+/// The pockets, and what the one shown holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PocketState {
+    /// Every pocket's name and how many things it holds, in the order they were made. Never empty.
+    pub pockets: Vec<(String, usize)>,
+    /// The index in `pockets` of the one shown, which drops and pastes go to.
+    pub current: usize,
+    /// What the pocket shown holds, newest first.
+    pub items: Vec<PocketItem>,
+    /// Dragging files out moves them (true) or copies them (false).
+    pub moves: bool,
+}
+
 /// Where a Custom Bit's text comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -143,6 +181,8 @@ pub enum Need {
     Clipboard { keep: u16, secrets: Secrets, save: bool },
     /// `Event::Reminders` at start and whenever reminders are added or removed.
     Reminders,
+    /// `Event::Pocket` at start and whenever a pocket changes.
+    Pocket,
 }
 
 /// A request to a running service.
@@ -164,6 +204,29 @@ pub enum ServiceCommand {
     /// Add a reminder typed in plain words, read with `when::parse` against the time now.
     ReminderAdd(String),
     ReminderRemove(u64),
+    /// Put things in the pocket shown. Text that is one web address or the full path of an existing file becomes
+    /// a link or a file; data is saved as a file of Pocket's own.
+    PocketAdd(Vec<Carried>),
+    /// Put what is on the clipboard in the pocket shown.
+    PocketPaste,
+    /// Put an item on the clipboard (files as files, to paste in Explorer); None: every file in the pocket shown.
+    PocketCopy(Option<u64>),
+    /// Take an item out of its pocket. Files stay where they are.
+    PocketRemove(u64),
+    /// Take everything out of the pocket shown.
+    PocketClear,
+    /// Dragging files out moves them (true) or copies them (false).
+    PocketMoves(bool),
+    /// Make a pocket with this name and show it.
+    PocketNew(String),
+    /// Show the pocket with this name.
+    PocketSwitch(String),
+    /// Rename the pocket shown.
+    PocketRename(String),
+    /// Forget the pocket shown; the last one left is emptied instead.
+    PocketDelete,
+    /// Items were dragged out and the drop ended with this effect.
+    PocketDragged(Vec<u64>, Effect),
     /// Fetch now instead of waiting for the next interval.
     Refresh,
 }
@@ -192,6 +255,7 @@ pub enum Event {
     Clipboard(Vec<ClipEntry>),
     /// Every reminder, soonest first.
     Reminders(Vec<Reminder>),
+    Pocket(PocketState),
     /// mochi.toml was created, changed or removed.
     Config(ConfigFile),
     /// A command from a hotkey, `mochi run`, or another thread.
@@ -212,6 +276,7 @@ impl Event {
             Event::Audio(_) => "audio".into(),
             Event::Clipboard(_) => "clipboard".into(),
             Event::Reminders(_) => "reminders".into(),
+            Event::Pocket(_) => "pocket".into(),
             Event::Config(_) | Event::Command(_) => return None,
         })
     }

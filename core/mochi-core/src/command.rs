@@ -68,6 +68,17 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("clipboard.clear", "Forget every clipboard history entry that is not pinned"),
     ("reminders.add", "Add a reminder in plain words, e.g. `reminders.add call Ana tomorrow at 5pm`"),
     ("reminders.remove", "Remove a reminder: argument is its id"),
+    ("pocket.add", "Put a file path, link or text in the pocket shown"),
+    ("pocket.paste", "Put what is on the clipboard in the pocket shown"),
+    ("pocket.copy", "Put a pocket item on the clipboard: argument is its id, or nothing for every file"),
+    ("pocket.remove", "Take an item out of its pocket (files stay where they are): argument is its id"),
+    ("pocket.clear", "Take everything out of the pocket shown"),
+    ("pocket.mode", "What dragging files out of Pocket does: copy or move"),
+    ("pocket.new", "Make a pocket: argument is its name"),
+    ("pocket.switch", "Show another pocket: argument is its name"),
+    ("pocket.rename", "Rename the pocket shown: argument is the new name"),
+    ("pocket.delete", "Forget the pocket shown (its files stay where they are)"),
+    ("pocket.dragged", "Sent after a drag out of Pocket: item ids, comma separated, then the drop's effect"),
     ("window.minimise", "Minimise a window: argument is its id, default the one in front"),
     ("window.maximise", "Maximise or restore a window"),
     ("window.pin", "Keep a window on top, or stop keeping it on top"),
@@ -95,6 +106,8 @@ pub fn is_command(name: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outgoing {
     Action(Action),
+    /// Things were dropped on a surface, for the Bit that takes drops (Pocket).
+    Dropped(Vec<crate::drag::Carried>),
     /// What is on screen moved or changed (a Bar was shown, hidden or placed again): ask for needs and the Blob's
     /// slot again.
     Rearranged,

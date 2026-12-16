@@ -82,7 +82,8 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let dx = (width - inner.width) / 2.0;
             let dy = (height - inner.height) / 2.0;
             ops.extend(inner.ops.into_iter().map(|op| op.offset(dx, dy)));
-            let mut hits = vec![Hit { rect, target: HitTarget::Action(action.clone()), label: label.clone() }];
+            let mut hits =
+                vec![Hit { rect, target: HitTarget::Action(action.clone()), label: label.clone(), drag: None }];
             hits.extend(inner.hits.into_iter().map(|h| offset_hit(h, dx, dy)));
             Laid { width, height, ops, hits }
         }
@@ -105,7 +106,12 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             ];
             let rect = RectF::new(0.0, 0.0, width, SLIDER_HEIGHT);
             let target = HitTarget::Slider { track, command: command.clone(), value };
-            Laid { width, height: SLIDER_HEIGHT, ops, hits: vec![Hit { rect, target, label: label.clone() }] }
+            Laid {
+                width,
+                height: SLIDER_HEIGHT,
+                ops,
+                hits: vec![Hit { rect, target, label: label.clone(), drag: None }],
+            }
         }
         Node::Input { value, placeholder, on_change, on_submit, label, width } => {
             let p = &ctx.theme.palette;
@@ -137,10 +143,18 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
                 on_submit: on_submit.clone(),
                 caret_x,
             };
-            Laid { width, height, ops, hits: vec![Hit { rect, target, label: label.clone() }] }
+            Laid { width, height, ops, hits: vec![Hit { rect, target, label: label.clone(), drag: None }] }
         }
         Node::List(items) => lay_list(items, max_width, ctx),
         Node::Grid { columns, cells } => lay_grid(usize::from((*columns).max(1)), cells, max_width, ctx),
+        Node::Drag { content, drag } => {
+            let mut laid = lay(content, max_width, ctx);
+            // The content's own hit (a button's comes first) is what the pointer drags.
+            if let Some(hit) = laid.hits.first_mut() {
+                hit.drag = Some(drag.clone());
+            }
+            laid
+        }
         Node::Progress { value, width } => {
             let p = &ctx.theme.palette;
             let width = width.min(max_width);
@@ -195,7 +209,7 @@ fn offset_hit(hit: Hit, dx: f32, dy: f32) -> Hit {
         }
         other => other,
     };
-    Hit { rect: hit.rect.offset(dx, dy), target, label: hit.label }
+    Hit { rect: hit.rect.offset(dx, dy), target, label: hit.label, drag: hit.drag }
 }
 
 fn place(out: &mut Laid, child: Laid, dx: f32, dy: f32) {
@@ -256,7 +270,12 @@ fn lay_list(items: &[ListItem], max_width: f32, ctx: &Ctx) -> Laid {
             out.ops.push(DrawOp::Fill { rect, radius: button_radius(ctx.theme), colour: ctx.theme.palette.raised });
         }
         if let Some(action) = &item.action {
-            out.hits.push(Hit { rect, target: HitTarget::Action(action.clone()), label: item.label.clone() });
+            out.hits.push(Hit {
+                rect,
+                target: HitTarget::Action(action.clone()),
+                label: item.label.clone(),
+                drag: None,
+            });
         }
         let dy = y + (height - child.height) / 2.0;
         place(&mut out, child, BUTTON_PAD, dy.round());
@@ -386,6 +405,19 @@ pub(crate) mod tests {
         let laid = run(&node, 300.0);
         assert!(matches!(laid.ops[0], DrawOp::Fill { colour, .. } if colour == theme.palette.accent));
         assert!(matches!(&laid.ops[1], DrawOp::Text { colour, .. } if *colour == theme.palette.on_accent));
+    }
+
+    #[test]
+    fn draggable_buttons_carry_their_drag() {
+        use mochi_core::drag::{Carried, Drag};
+        let drag = Drag { items: vec![Carried::Text("hello".into())], moves: false, after: None };
+        let button = Node::button(Node::text("hello").into(), "Copy hello", Action::command("pocket.copy"));
+        let plain = run(&button, 300.0);
+        let laid = run(&Node::row([button.clone().draggable(drag.clone()), button]), 300.0);
+        assert_eq!(laid.hits.len(), 2);
+        assert_eq!(laid.hits[0].drag, Some(drag));
+        assert_eq!(laid.hits[1].drag, None);
+        assert_eq!(laid.hits[0].rect, plain.hits[0].rect, "dragging changes nothing about how it looks");
     }
 
     #[test]

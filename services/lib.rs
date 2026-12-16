@@ -14,6 +14,7 @@ mod config;
 mod foreground;
 mod media;
 mod output;
+mod pocket;
 mod power;
 mod reminders;
 pub mod store;
@@ -107,6 +108,7 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::System { every_ms } => Box::new(system::start(*every_ms, sink)),
         Need::Power => Box::new(power::start(sink)),
         Need::Reminders => Box::new(reminders::start(sink)),
+        Need::Pocket => Box::new(pocket::start(sink)),
         Need::Output { key, source, every_ms } => Box::new(output::start(key.clone(), source.clone(), *every_ms, sink)),
     }
 }

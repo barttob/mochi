@@ -277,11 +277,15 @@ impl Bar {
         found
     }
 
-    /// Tells a Bit its open look is being opened, so it can reset what it shows.
-    pub fn opening(&mut self, pill: usize) {
+    /// Tells a Bit its open look is being opened, so it can reset what it shows, and refreshes its services' data
+    /// when it asks for that.
+    pub fn opening(&mut self, env: &Env, pill: usize) {
         if let Some(Pill { kind: PillKind::Bit { id, bit, .. }, .. }) = self.pills.get_mut(pill) {
             let event = Event::Command(mochi_core::command::Invocation::new(format!("bit.{id}.open")));
             bit.update(&event);
+            if bit.refresh_on_open() {
+                env.emit(Outgoing::Action(Action::command(format!("bit.{id}.refresh"))));
+            }
         }
     }
 

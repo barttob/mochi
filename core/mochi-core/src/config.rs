@@ -128,7 +128,10 @@ impl Default for BlobConfig {
     fn default() -> Self {
         Self {
             style: BlobStyle::Pill,
-            bits: ["media", "calendar", "timers", "clipboard"].into_iter().map(|id| spanned(id.to_string())).collect(),
+            bits: ["media", "calendar", "timers", "clipboard", "pocket"]
+                .into_iter()
+                .map(|id| spanned(id.to_string()))
+                .collect(),
             rest: spanned("line".into()),
             width: spanned(160.0),
             priority: Vec::new(),
@@ -411,7 +414,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 
 # [blob]
 # style = "pill"                # pill | notch | hidden
-# bits = ["media", "calendar", "timers", "clipboard"]   # tabs, in order; their activities and peeks show too
+# bits = ["media", "calendar", "timers", "clipboard", "pocket"]   # tabs, in order; their activities and peeks show too
 # rest = "line"                 # line | a Bit id, shown at rest
 # width = 160                   # at rest, and the gap the Bar keeps
 # priority = []                 # Bit ids whose activities win, first first
@@ -537,7 +540,7 @@ radius = 14
         let rest = Config::parse("[blob]\nrest = \"system\"\n").unwrap();
         assert_eq!(
             rest.blob.bit_ids().map(|id| id.get_ref().as_str()).collect::<Vec<_>>(),
-            ["media", "calendar", "timers", "clipboard", "system"]
+            ["media", "calendar", "timers", "clipboard", "pocket", "system"]
         );
         assert!(!Config::parse("[bar.main]\ncentre = []\n").unwrap().has_blob());
     }

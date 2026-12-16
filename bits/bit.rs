@@ -105,6 +105,18 @@ pub trait Bit: Send {
     fn take_peek(&mut self) -> Option<Activity> {
         None
     }
+
+    /// Whether things dragged onto the Blob are for this Bit: its tab opens while something is dragged over the
+    /// Blob, and what is dropped goes out as `Outgoing::Dropped`. The first such tab takes them.
+    fn takes_drops(&self) -> bool {
+        false
+    }
+
+    /// Whether opening its tab or popover should refresh what its services report (`bit.<id>.refresh`), such as
+    /// checking that files are still where they were.
+    fn refresh_on_open(&self) -> bool {
+        false
+    }
 }
 
 /// Creates a Bit from its mochi.toml options (the host has already removed `type` and the `on_*` keys).

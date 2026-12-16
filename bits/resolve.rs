@@ -131,7 +131,7 @@ mod tests {
         let specs = run("").unwrap();
         assert_eq!(
             specs.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["calendar", "clipboard", "clock", "media", "power", "system", "timers", "window"]
+            ["calendar", "clipboard", "clock", "media", "pocket", "power", "system", "timers", "window"]
         );
     }
 

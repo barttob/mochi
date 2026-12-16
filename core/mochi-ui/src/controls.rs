@@ -149,7 +149,10 @@ pub fn keeps_open(action: &Action) -> bool {
     match action {
         Action::Command(invocation) => {
             let name = invocation.name.as_str();
-            !(name.starts_with("power.") || name.starts_with("window.") || name == "clipboard.copy")
+            !(name.starts_with("power.")
+                || name.starts_with("window.")
+                || name == "clipboard.copy"
+                || name == "pocket.copy")
         }
         Action::Open(_) | Action::Run(_) => false,
     }
@@ -171,6 +174,7 @@ mod tests {
     #[test]
     fn sliders_follow_the_pointer_or_step() {
         let hit = Hit {
+            drag: None,
             rect: RectF::new(10.0, 0.0, 100.0, 20.0),
             target: HitTarget::Slider {
                 track: RectF::new(10.0, 8.0, 100.0, 4.0),
@@ -188,6 +192,7 @@ mod tests {
     #[test]
     fn typing_in_a_text_field() {
         let field = |value: &str, submit: Option<&str>| Hit {
+            drag: None,
             rect: RectF::new(0.0, 0.0, 200.0, 28.0),
             target: HitTarget::Input {
                 value: value.into(),
@@ -229,5 +234,7 @@ mod tests {
         assert!(!keeps_open(&Action::Run("notepad".into())));
         assert!(!keeps_open(&Action::command("clipboard.copy")), "copying closes, to paste elsewhere");
         assert!(keeps_open(&Action::command("clipboard.pin")));
+        assert!(!keeps_open(&Action::command("pocket.copy")), "copying closes, to paste elsewhere");
+        assert!(keeps_open(&Action::command("pocket.remove")));
     }
 }

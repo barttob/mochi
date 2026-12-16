@@ -5,6 +5,7 @@ use mochi_core::geometry::Rect;
 use mochi_glaze::{Material, Spring, Theme};
 use mochi_ui::DrawOp;
 use mochi_windows::composition::{Compositor, Fill, Morph};
+use mochi_windows::dragdrop::DropTarget;
 use mochi_windows::paint::{Painter, Surface};
 use mochi_windows::window::{Window, WindowEvent, WindowKind, WindowSpec};
 
@@ -39,6 +40,8 @@ pub(crate) struct Island {
     region: Vec<Rect>,
     /// No look shown yet: the first one appears without a spring.
     fresh: bool,
+    /// Takes drops while a Bit in the Blob wants them.
+    pub drops: Option<DropTarget>,
 }
 
 impl Island {
@@ -57,7 +60,16 @@ impl Island {
         morph.set_anchor(placement.anchor.1, placement.overlap)?;
         window.set_region(Some(&[]));
         window.show();
-        Ok(Self { window, placement, morph, surface, boxed: Rect::default(), region: Vec::new(), fresh: true })
+        Ok(Self {
+            window,
+            placement,
+            morph,
+            surface,
+            boxed: Rect::default(),
+            region: Vec::new(),
+            fresh: true,
+            drops: None,
+        })
     }
 
     /// Moves to a new place on the same edge; the next look appears there without a spring.
@@ -126,6 +138,8 @@ impl Island {
 
 impl Drop for Island {
     fn drop(&mut self) {
+        // A window must stop taking drops before it goes.
+        self.drops = None;
         self.window.destroy();
     }
 }

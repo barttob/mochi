@@ -1,6 +1,7 @@
 //! Draw lists: the flat, positioned output of layout that the painter turns into pixels, plus hit regions.
 
 use mochi_core::command::Action;
+use mochi_core::drag::Drag;
 use mochi_core::events::IconRef;
 use mochi_glaze::Rgba;
 
@@ -105,6 +106,8 @@ pub struct Hit {
     pub rect: RectF,
     pub target: HitTarget,
     pub label: String,
+    /// What pressing and moving the pointer on it drags out, if it can be dragged.
+    pub drag: Option<Drag>,
 }
 
 /// A laid-out element: its size, what to draw, and where clicks go. All in DIPs from the element's top left.

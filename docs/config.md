@@ -31,7 +31,7 @@ moment when something happens, and opens into its Bits as tabs.
 | Option | Default | Values |
 | --- | --- | --- |
 | `style` | `"pill"` | `pill` floats in the gap; `notch` hangs from the screen edge; `hidden` stays out of sight until the pointer touches the edge, a peek arrives or it is opened |
-| `bits` | `["media", "calendar", "timers", "clipboard"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
+| `bits` | `["media", "calendar", "timers", "clipboard", "pocket"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
 | `rest` | `"line"` | `line`, or a Bit id whose Bar look shows at rest |
 | `width` | `160` | 60 to 400 DIPs: the Blob at rest, and the gap the Bar keeps |
 | `priority` | `[]` | Bit ids from `bits` whose activities win, first first; the rest go by how much each matters (an alert, then something running, then a song), then tab order |
@@ -186,6 +186,26 @@ skip it.
 
 Pinned entries (and with `save`, the whole history) are kept in `%LOCALAPPDATA%\MochiShell\clipboard.bin`,
 encrypted for the Windows user (DPAPI). Text only: images and files are not recorded. Nothing is sent online.
+
+### pocket
+
+No options. A stash for files, folders, text, links and pictures, in named pockets. Drag things onto the Blob: it
+opens on the Pocket tab, and a drop puts them in the pocket shown. Drag an item (or `All files`) out of the tab into
+a folder or an app. The Copy / Move switch decides what dragging files out does; text and links are always copied,
+and with Move they leave the pocket once dropped. Click an item to open it (text is copied instead).
+
+Without a mouse: `Paste` puts what is on the clipboard in the pocket; Enter on a text copies it, and Enter on
+`All files` (or `pocket.copy`) puts the pocket's files on the clipboard as files, ready to paste in Explorer (as a
+cut with Move). Pockets are made by typing a name in `New pocket`, switched with their buttons, renamed with
+`pocket.rename`, and forgotten with Forget (`pocket.delete`). Every command is in `mochi commands`.
+
+Pocket never deletes or overwrites your files. It keeps where a file is, not a copy: taking an item out, clearing or
+forgetting a pocket only forgets it, a file that has moved shows as missing, and dragging out with Move leaves the
+moving to the app you drop on (Explorer asks before replacing anything). Things dropped as data rather than files
+(a picture from a browser, a mail attachment) are saved in `%LOCALAPPDATA%\MochiShell\pocket\` under a name that is
+not taken yet and shown as `saved`; those copies are Pocket's own and are deleted when their item is taken out. The
+list of pockets is kept in `%LOCALAPPDATA%\MochiShell\pocket.txt`. Nothing is sent online. Dragging works in the
+Blob; on the Bar, the Pocket Bit's popover offers the same items with clicks, Paste and copy.
 
 ### system
 

@@ -4,6 +4,10 @@
 //! Like the Bar's `Host`, `Blob` runs on the interface thread, takes events and commands through its methods, and
 //! hands what users ask for to the app as `Outgoing` items; its window handler never calls back into the app. The
 //! Blob is placed by the app from the `Slot` a Bar keeps for it, and has no window while it has no slot.
+//!
+//! While a Bit in it takes drops (Pocket), the Blob's window is a drop target: dragging something over it opens
+//! that Bit's tab, and a drop goes to the app as `Outgoing::Dropped`. Buttons laid out with a `Drag` can be dragged
+//! out; the drag runs only once nothing here is borrowed, since it runs a message loop until the drop.
 
 pub mod geometry;
 pub mod logic;
@@ -11,15 +15,16 @@ pub mod view;
 
 mod island;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
 use mochi_bits::resolve::Spec;
 use mochi_bits::{Bit, Click, Response};
-use mochi_core::command::{Invocation, Outgoing};
+use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{BlobConfig, BlobStyle, Config};
+use mochi_core::drag::Drag;
 use mochi_core::events::{Event, Need};
 use mochi_core::geometry::Slot;
 use mochi_core::time::LocaleNames;
@@ -27,9 +32,10 @@ use mochi_glaze::Theme;
 use mochi_ui::controls::{self, SLIDER_STEP};
 use mochi_ui::{HitTarget, Laid, Node, layout};
 use mochi_windows::composition::Compositor;
+use mochi_windows::dragdrop::{self, DropEvent, DropTarget};
 use mochi_windows::paint::Painter;
 use mochi_windows::toplevel::{self, WindowId};
-use mochi_windows::window::{MouseButton, Waker, WindowEvent};
+use mochi_windows::window::{MouseButton, Waker, Window, WindowEvent};
 
 use geometry::Placement;
 use island::{Island, Look, REGION_TIMER};
@@ -39,6 +45,8 @@ const PEEK_TIMER: usize = 1;
 /// Hides a revealed hidden-style Blob a moment after the pointer leaves.
 const LEAVE_TIMER: usize = 2;
 const LEAVE_MS: u32 = 500;
+/// How far the pointer moves with the button down before a press becomes a drag, in DIPs.
+const DRAG_START: f32 = 4.0;
 
 const VK_TAB: u16 = 0x09;
 const VK_RETURN: u16 = 0x0D;
@@ -73,6 +81,8 @@ struct Shared {
     pending: RefCell<VecDeque<(u32, WindowEvent)>>,
     out: RefCell<Vec<Outgoing>>,
     waker: Waker,
+    /// A drag out of the Blob is running: its own drops are refused.
+    dragging: Cell<bool>,
 }
 
 struct Inner {
@@ -108,6 +118,12 @@ struct Inner {
     focus: Option<usize>,
     drawn: Option<Drawn>,
     start: Instant,
+    /// A draggable control pressed, and where (window pixels), until the pointer moves far enough to drag it.
+    press: Option<(usize, i32, i32)>,
+    /// A drag to start once the window event that began it has been handled.
+    drag: Option<(Window, Drag)>,
+    /// Opened because something is being dragged over it: closes if it leaves without a drop.
+    by_drop: bool,
 }
 
 /// The Blob. Cheap to clone.
@@ -143,10 +159,14 @@ impl Blob {
                 focus: None,
                 drawn: None,
                 start: Instant::now(),
+                press: None,
+                drag: None,
+                by_drop: false,
             }),
             pending: RefCell::new(VecDeque::new()),
             out: RefCell::new(Vec::new()),
             waker,
+            dragging: Cell::new(false),
         });
         Self { shared }
     }
@@ -225,6 +245,44 @@ impl Shared {
             }
         }
         Shared::drain(shared);
+        Shared::drag_out(shared);
+    }
+
+    /// Something dragged over the window; returns whether the Blob takes it.
+    fn drop_event(shared: &Rc<Shared>, generation: u32, event: DropEvent) -> bool {
+        if shared.dragging.get() {
+            // Dropping what is being dragged out of the Blob back into it would only duplicate it.
+            return false;
+        }
+        let taken = match shared.inner.try_borrow_mut() {
+            Ok(mut inner) => inner.drop_event(generation, event),
+            Err(_) => false,
+        };
+        Shared::drain(shared);
+        taken
+    }
+
+    /// Runs the drag a window event asked for, with nothing borrowed, then reports how it ended.
+    fn drag_out(shared: &Rc<Shared>) {
+        let Some((window, drag)) = shared.inner.try_borrow_mut().ok().and_then(|mut inner| inner.drag.take()) else {
+            return;
+        };
+        shared.dragging.set(true);
+        let effect = dragdrop::drag_out(&window, &drag.items, drag.moves);
+        shared.dragging.set(false);
+        if let Ok(mut inner) = shared.inner.try_borrow_mut() {
+            inner.dragged();
+        }
+        match effect {
+            Ok(effect) => {
+                if let Some(after) = drag.after_drop(effect) {
+                    shared.out.borrow_mut().push(Outgoing::Action(Action::Command(after)));
+                    shared.waker.wake();
+                }
+            }
+            Err(error) => eprintln!("mochi: blob: cannot drag that out: {error}"),
+        }
+        Shared::drain(shared);
     }
 
     fn drain(shared: &Rc<Shared>) {
@@ -284,6 +342,80 @@ impl Inner {
         {
             eprintln!("mochi: blob: {error}");
         }
+        self.take_drops();
+    }
+
+    /// The tab whose Bit takes drops, if any.
+    fn drop_tab(&self) -> Option<usize> {
+        self.tabs().iter().position(|&i| self.entries[i].bit.takes_drops())
+    }
+
+    /// Makes the window a drop target while a tab takes drops, and stops it otherwise.
+    fn take_drops(&mut self) {
+        let wanted = self.drop_tab().is_some();
+        let generation = self.generation;
+        let shared = self.shared.clone();
+        let Some(island) = &mut self.island else { return };
+        if wanted == island.drops.is_some() {
+            return;
+        }
+        if !wanted {
+            island.drops = None;
+            return;
+        }
+        let handler =
+            move |event| shared.upgrade().is_some_and(|shared| Shared::drop_event(&shared, generation, event));
+        match DropTarget::register(&island.window, handler) {
+            Ok(target) => island.drops = Some(target),
+            Err(error) => eprintln!("mochi: blob: cannot take drops: {error}"),
+        }
+    }
+
+    /// A drag out has ended: the pointer has left for the drop, so a Blob opened by hover closes.
+    fn dragged(&mut self) {
+        self.hover = None;
+        if self.open && self.by_hover {
+            self.close(false);
+        } else {
+            self.refresh();
+        }
+    }
+
+    fn drop_event(&mut self, generation: u32, event: DropEvent) -> bool {
+        if generation != self.generation || self.island.is_none() {
+            return false;
+        }
+        let Some(tab) = self.drop_tab() else { return false };
+        match event {
+            DropEvent::Enter => {
+                if !self.open {
+                    self.revealed |= self.config.as_ref().is_some_and(|c| c.style == BlobStyle::Hidden);
+                    self.open_at(Some(tab), true);
+                    self.by_drop = true;
+                } else {
+                    self.switch_tab(tab);
+                }
+            }
+            DropEvent::Over => {}
+            DropEvent::Leave => {
+                if std::mem::take(&mut self.by_drop) && self.open && self.by_hover {
+                    self.close(false);
+                    if self.revealed
+                        && let Some(island) = &self.island
+                    {
+                        island.window.set_timer(LEAVE_TIMER, LEAVE_MS);
+                    }
+                }
+            }
+            DropEvent::Drop(items) => {
+                // Stays open, as if opened by hover, so what was dropped can be seen; leaving closes it.
+                self.by_drop = false;
+                if !items.is_empty() {
+                    self.emit(Outgoing::Dropped(items));
+                }
+            }
+        }
+        true
     }
 
     fn place(&mut self, slot: Option<Slot>) {
@@ -318,6 +450,7 @@ impl Inner {
                 Ok(island) => self.island = Some(island),
                 Err(error) => eprintln!("mochi: blob: {error}"),
             }
+            self.take_drops();
         }
         if let Some(island) = &self.island {
             // Bars made after the Blob would cover it.
@@ -473,12 +606,17 @@ impl Inner {
         self.tabs().iter().position(|&i| self.entries[i].id == id)
     }
 
-    /// Tells the shown tab's Bit its open look is being opened, so it can reset what it shows.
+    /// Tells the shown tab's Bit its open look is being opened, so it can reset what it shows, and refreshes its
+    /// services' data when it asks for that.
     fn opening(&mut self) {
         let Some(&index) = self.tabs().get(self.tab) else { return };
         let entry = &mut self.entries[index];
         let event = Event::Command(Invocation::new(format!("bit.{}.open", entry.id)));
         entry.bit.update(&event);
+        if entry.bit.refresh_on_open() {
+            let refresh = Action::command(format!("bit.{}.refresh", entry.id));
+            self.emit(Outgoing::Action(refresh));
+        }
     }
 
     /// Opens on `tab` (or the last one shown); `by_hover` opens without taking keyboard focus.
@@ -520,6 +658,8 @@ impl Inner {
         }
         self.open = false;
         self.by_hover = false;
+        self.by_drop = false;
+        self.press = None;
         self.focus = None;
         if let Some(island) = &self.island {
             island.window.set_activatable(false);
@@ -609,6 +749,14 @@ impl Inner {
         self.drawn = Some(drawn);
     }
 
+    /// Whether the pointer, at window pixels (`x`, `y`), has moved far enough from a pressed draggable control to
+    /// drag it.
+    fn dragged_far(&self, x: i32, y: i32) -> bool {
+        let (Some((_, px, py)), Some(island)) = (self.press, &self.island) else { return false };
+        let reach = DRAG_START * island.placement.scale;
+        ((x - px) as f32).hypot((y - py) as f32) >= reach
+    }
+
     fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
         let island = self.island.as_ref()?;
         let s = island.placement.scale;
@@ -643,6 +791,16 @@ impl Inner {
         let open_on_hover = self.config.as_ref().is_some_and(|c| c.open_on_hover);
         let window = self.island.as_ref().map(|i| i.window).expect("checked above");
         match event {
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
+                self.press = self.hit_at(x, y).filter(|&i| self.laid.hits[i].drag.is_some()).map(|i| (i, x, y));
+            }
+            WindowEvent::MouseMove { x, y } if self.dragged_far(x, y) => {
+                if let Some((index, ..)) = self.press.take()
+                    && let Some(drag) = self.laid.hits.get(index).and_then(|h| h.drag.clone())
+                {
+                    self.drag = Some((window, drag));
+                }
+            }
             WindowEvent::MouseMove { x, y } => {
                 window.kill_timer(LEAVE_TIMER);
                 let hover = self.hit_at(x, y);
@@ -656,6 +814,7 @@ impl Inner {
             WindowEvent::Hover { .. } if open_on_hover && !self.open => self.open_at(None, true),
             WindowEvent::MouseLeave => {
                 self.hover = None;
+                self.press = None;
                 if self.open && self.by_hover {
                     self.close(false);
                 }
@@ -683,12 +842,21 @@ impl Inner {
                     island.settle();
                 }
             }
-            WindowEvent::Click { button: MouseButton::Left, x, y } => match self.hit_at(x, y) {
-                Some(index) => self.activate(index, Some(x), 0.0),
-                // Clicking the open Blob keeps it open; one opened by hover now stays.
-                None if !self.open || self.by_hover => self.open_at(None, false),
-                None => {}
-            },
+            WindowEvent::Click { button: MouseButton::Left, x, y } => {
+                self.press = None;
+                match self.hit_at(x, y) {
+                    Some(index) => {
+                        if self.open && self.by_hover {
+                            // A click means the user is here to stay: take keyboard focus, as for a text field.
+                            self.open_at(None, false);
+                        }
+                        self.activate(index, Some(x), 0.0)
+                    }
+                    // Clicking the open Blob keeps it open; one opened by hover now stays.
+                    None if !self.open || self.by_hover => self.open_at(None, false),
+                    None => {}
+                }
+            }
             WindowEvent::Click { button: MouseButton::Middle, x, y } if !self.open => {
                 // An activity's own middle click, such as play/pause for a song.
                 let Some(id) = self.hit_at(x, y).map(|i| self.laid.hits[i].label.clone()) else { return };
