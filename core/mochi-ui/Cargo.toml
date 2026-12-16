@@ -1,0 +1,15 @@
+[package]
+name = "mochi-ui"
+description = "Mochi drawing kit: layout and geometry for on-screen elements"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mochi-core.workspace = true
+mochi-glaze.workspace = true
+
+[lints]
+workspace = true

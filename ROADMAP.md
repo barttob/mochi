@@ -56,23 +56,23 @@ A change is finished when all of these are true:
 **Goal:** find out whether the hard parts work before building on them. This code may be thrown away.
 
 ### Set up
-- [ ] Create the workspace: `app`, `mochi-core`, `mochi-windows`, `mochi-glaze`, `mochi-ui`
-- [ ] Run formatting, lints, tests and a release build on GitHub for every push
-- [ ] Write `scripts/measure.ps1` for memory, processor use, program size and start time
-- [ ] Start `docs/footprint.md` (measurements) and `docs/decisions/` (choices and reasons)
+- [x] Create the workspace: `app`, `mochi-core`, `mochi-windows`, `mochi-glaze`, `mochi-ui`
+- [ ] Run formatting, lints, tests and a release build on GitHub for every push (`.github/workflows/ci.yml` written; the repository has no GitHub remote yet)
+- [x] Write `scripts/measure.ps1` for memory, processor use, program size and start time
+- [x] Start `docs/footprint.md` (measurements) and `docs/decisions/` (choices and reasons)
 
 ### Experiments
-- [ ] **Drawing:** one always-on-top window with a blurred Blob that springs open and closed
-- [ ] **Keyboard:** catch Win and Alt+Tab with a hook on its own thread, and recover when Windows removes it
-- [ ] **Administrator windows:** list what fails while one is in front, and try a locally signed build with UIAccess
-- [ ] **Taskbar:** hide it, save its original state first, and restore it
-- [ ] **Bounce:** a second process that restores the taskbar when the main one dies
-- [ ] **Previews:** show live previews of ten windows and measure the cost
+- [x] **Drawing:** one always-on-top window with a blurred Blob that springs open and closed
+- [x] **Keyboard:** catch Win and Alt+Tab with a hook on its own thread, and recover when Windows removes it
+- [ ] **Administrator windows:** list what fails while one is in front, and try a locally signed build with UIAccess (failures listed; the signed UIAccess run needs administrator rights, see `docs/decisions/0004-elevated-windows-and-uiaccess.md`)
+- [x] **Taskbar:** hide it, save its original state first, and restore it
+- [x] **Bounce:** a second process that restores the taskbar when the main one dies
+- [x] **Previews:** show live previews of ten windows and measure the cost
 
 ### Done when
-- [ ] The taskbar returns after 20 forced crashes out of 20
-- [ ] Idle memory is under 25 MB
-- [ ] Every limit found is written down in `docs/decisions/`
+- [x] The taskbar returns after 20 forced crashes out of 20
+- [x] Idle memory is under 25 MB
+- [x] Every limit found is written down in `docs/decisions/`
 
 ### Decide before going on
 
@@ -82,6 +82,8 @@ A change is finished when all of these are true:
 | The Win key cannot be caught reliably | Pop and Box use other shortcuts by default |
 | Alt+Tab cannot be caught reliably | Flip gets its own shortcut, and Alt+Tab stays with Windows |
 | Memory is already over 25 MB | Fix the drawing layer before adding anything |
+
+Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 
 ---
 

@@ -1,0 +1,17 @@
+# Decisions
+
+One file per choice, numbered in the order made. Each says what was chosen, what was measured or found, the limits
+found, and what was turned down and why. Superseded decisions stay; the newer one links back.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-workspace-and-dependencies.md) | Cargo workspace, `windows` crate as the only dependency, unsafe confined to `mochi-windows` | Accepted |
+| [0002](0002-drawing-with-composition.md) | Draw with Windows.UI.Composition on a no-redirection-bitmap window | Accepted |
+| [0003](0003-keyboard-hook.md) | Low-level keyboard hook on its own thread, masked releases, constant reinstalling | Accepted |
+| [0004](0004-elevated-windows-and-uiaccess.md) | Accept the gaps around elevated windows; UIAccess as the later fix | Accepted, UIAccess run pending |
+| [0005](0005-taskbar-and-bounce.md) | Hide the taskbar with auto-hide plus `SW_HIDE`, saved state on disk, Bounce as watchdog | Accepted |
+| [0006](0006-live-previews.md) | Live previews through DWM thumbnails | Accepted |
+| [0007](0007-phase-0-outcome.md) | Phase 0 outcome: go on as planned | Accepted |
+
+All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
+100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.

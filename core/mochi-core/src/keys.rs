@@ -1,0 +1,289 @@
+//! Turns raw key presses into the Win-tap and Alt+Tab shortcuts Mochi catches, and decides what Windows still sees.
+//!
+//! Windows opens Start when Win is pressed and released alone, and activates a menu bar when Alt is. To take a
+//! shortcut over without breaking every other one (Win+E, Alt+F4), keys are passed on as they arrive, and only the
+//! final release is replaced by a masking key followed by the release (`Verdict::MaskedRelease`).
+
+/// Virtual-key codes this module cares about.
+pub mod vk {
+    pub const TAB: u16 = 0x09;
+    pub const SHIFT: u16 = 0x10;
+    pub const MENU: u16 = 0x12;
+    pub const ESCAPE: u16 = 0x1B;
+    pub const LWIN: u16 = 0x5B;
+    pub const RWIN: u16 = 0x5C;
+    pub const F24: u16 = 0x87;
+    pub const LSHIFT: u16 = 0xA0;
+    pub const RSHIFT: u16 = 0xA1;
+    pub const LMENU: u16 = 0xA4;
+    pub const RMENU: u16 = 0xA5;
+    /// Unassigned key sent between a modifier press and its release so Windows does not see a lone tap.
+    pub const MASK: u16 = 0xE8;
+}
+
+/// One key event as the keyboard hook reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyInput {
+    pub vk: u16,
+    pub down: bool,
+}
+
+impl KeyInput {
+    pub const fn down(vk: u16) -> Self {
+        Self { vk, down: true }
+    }
+
+    pub const fn up(vk: u16) -> Self {
+        Self { vk, down: false }
+    }
+}
+
+/// Shortcuts Mochi takes over from Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    /// Win pressed and released with no other key in between.
+    WinTap,
+    /// Tab pressed while Alt is held; `reverse` when Shift is held too.
+    AltTab { reverse: bool },
+    /// Alt released after one or more `AltTab`: switch to the chosen window.
+    AltTabCommit,
+    /// Escape pressed during Alt+Tab: close the switcher without switching.
+    AltTabCancel,
+}
+
+/// What the hook does with the key it was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Pass,
+    Swallow,
+    /// Swallow this release, then replay the masking key and the release itself.
+    MaskedRelease,
+}
+
+/// Which shortcuts are taken over; everything else always passes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyPolicy {
+    pub catch_win: bool,
+    pub catch_alt_tab: bool,
+}
+
+impl KeyPolicy {
+    pub const ALL: Self = Self { catch_win: true, catch_alt_tab: true };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Switcher {
+    Idle,
+    Active,
+    Cancelled,
+}
+
+/// Tracks modifier state across key events. Fed only from the hook thread.
+#[derive(Clone, Debug)]
+pub struct KeyMachine {
+    policy: KeyPolicy,
+    win_down: bool,
+    win_used: bool,
+    alt_down: bool,
+    shift_down: bool,
+    switcher: Switcher,
+    /// Keys whose press was swallowed, so their release is swallowed as well.
+    swallowed: [bool; 256],
+}
+
+impl KeyMachine {
+    pub fn new(policy: KeyPolicy) -> Self {
+        Self {
+            policy,
+            win_down: false,
+            win_used: false,
+            alt_down: false,
+            shift_down: false,
+            switcher: Switcher::Idle,
+            swallowed: [false; 256],
+        }
+    }
+
+    pub fn feed(&mut self, key: KeyInput) -> (Verdict, Option<Shortcut>) {
+        let KeyInput { vk: code, down } = key;
+        let slot = usize::from(code & 0xFF);
+        if !down && self.swallowed[slot] {
+            self.swallowed[slot] = false;
+            return (Verdict::Swallow, None);
+        }
+        if down && !matches!(code, vk::LWIN | vk::RWIN) && self.win_down {
+            self.win_used = true;
+        }
+
+        let result = match code {
+            vk::LWIN | vk::RWIN => self.win(down),
+            vk::MENU | vk::LMENU | vk::RMENU => self.alt(down),
+            vk::SHIFT | vk::LSHIFT | vk::RSHIFT => {
+                self.shift_down = down;
+                (Verdict::Pass, None)
+            }
+            vk::TAB if down && self.alt_down && !self.win_down && self.policy.catch_alt_tab => {
+                self.switcher = Switcher::Active;
+                (Verdict::Swallow, Some(Shortcut::AltTab { reverse: self.shift_down }))
+            }
+            vk::ESCAPE if down && self.switcher == Switcher::Active => {
+                self.switcher = Switcher::Cancelled;
+                (Verdict::Swallow, Some(Shortcut::AltTabCancel))
+            }
+            _ => (Verdict::Pass, None),
+        };
+        if down && result.0 == Verdict::Swallow {
+            self.swallowed[slot] = true;
+        }
+        result
+    }
+
+    fn win(&mut self, down: bool) -> (Verdict, Option<Shortcut>) {
+        if down {
+            if !self.win_down {
+                self.win_down = true;
+                self.win_used = false;
+            }
+            return (Verdict::Pass, None);
+        }
+        let tapped = self.win_down && !self.win_used;
+        self.win_down = false;
+        if tapped && self.policy.catch_win {
+            (Verdict::MaskedRelease, Some(Shortcut::WinTap))
+        } else {
+            (Verdict::Pass, None)
+        }
+    }
+
+    fn alt(&mut self, down: bool) -> (Verdict, Option<Shortcut>) {
+        self.alt_down = down;
+        if down {
+            return (Verdict::Pass, None);
+        }
+        let switcher = std::mem::replace(&mut self.switcher, Switcher::Idle);
+        match switcher {
+            Switcher::Idle => (Verdict::Pass, None),
+            Switcher::Active => (Verdict::MaskedRelease, Some(Shortcut::AltTabCommit)),
+            Switcher::Cancelled => (Verdict::MaskedRelease, None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(machine: &mut KeyMachine, keys: &[KeyInput]) -> Vec<(Verdict, Option<Shortcut>)> {
+        keys.iter().map(|&key| machine.feed(key)).collect()
+    }
+
+    use KeyInput as K;
+    use Verdict::{MaskedRelease, Pass, Swallow};
+
+    #[test]
+    fn win_tapped_alone_is_caught_and_masked() {
+        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let out = run(&mut m, &[K::down(vk::LWIN), K::down(vk::LWIN), K::up(vk::LWIN)]);
+        assert_eq!(out, [(Pass, None), (Pass, None), (MaskedRelease, Some(Shortcut::WinTap))]);
+    }
+
+    #[test]
+    fn win_shortcuts_reach_windows_untouched() {
+        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let e = 0x45;
+        let out = run(&mut m, &[K::down(vk::RWIN), K::down(e), K::up(e), K::up(vk::RWIN)]);
+        assert!(out.iter().all(|&o| o == (Pass, None)), "{out:?}");
+        // The next lone tap is still caught.
+        assert_eq!(run(&mut m, &[K::down(vk::LWIN), K::up(vk::LWIN)])[1].1, Some(Shortcut::WinTap));
+    }
+
+    #[test]
+    fn alt_tab_cycles_and_commits_on_alt_release() {
+        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let out = run(
+            &mut m,
+            &[
+                K::down(vk::LMENU),
+                K::down(vk::TAB),
+                K::up(vk::TAB),
+                K::down(vk::LSHIFT),
+                K::down(vk::TAB),
+                K::down(vk::TAB),
+                K::up(vk::TAB),
+                K::up(vk::LSHIFT),
+                K::up(vk::LMENU),
+            ],
+        );
+        assert_eq!(
+            out,
+            [
+                (Pass, None),
+                (Swallow, Some(Shortcut::AltTab { reverse: false })),
+                (Swallow, None),
+                (Pass, None),
+                (Swallow, Some(Shortcut::AltTab { reverse: true })),
+                (Swallow, Some(Shortcut::AltTab { reverse: true })),
+                (Swallow, None),
+                (Pass, None),
+                (MaskedRelease, Some(Shortcut::AltTabCommit)),
+            ]
+        );
+    }
+
+    #[test]
+    fn escape_cancels_alt_tab_and_alt_release_stays_masked() {
+        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let out = run(
+            &mut m,
+            &[
+                K::down(vk::MENU),
+                K::down(vk::TAB),
+                K::up(vk::TAB),
+                K::down(vk::ESCAPE),
+                K::up(vk::ESCAPE),
+                K::up(vk::MENU),
+            ],
+        );
+        assert_eq!(out[3], (Swallow, Some(Shortcut::AltTabCancel)));
+        assert_eq!(out[4], (Swallow, None));
+        assert_eq!(out[5], (MaskedRelease, None));
+    }
+
+    #[test]
+    fn plain_alt_and_escape_pass() {
+        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let out = run(&mut m, &[K::down(vk::LMENU), K::up(vk::LMENU), K::down(vk::ESCAPE), K::up(vk::ESCAPE)]);
+        assert!(out.iter().all(|&o| o == (Pass, None)), "{out:?}");
+    }
+
+    #[test]
+    fn tab_released_after_alt_is_still_swallowed() {
+        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        let out = run(&mut m, &[K::down(vk::LMENU), K::down(vk::TAB), K::up(vk::LMENU), K::up(vk::TAB)]);
+        assert_eq!(out[2], (MaskedRelease, Some(Shortcut::AltTabCommit)));
+        assert_eq!(out[3], (Swallow, None));
+    }
+
+    #[test]
+    fn switched_off_shortcuts_pass() {
+        let mut m = KeyMachine::new(KeyPolicy { catch_win: false, catch_alt_tab: false });
+        let out = run(
+            &mut m,
+            &[
+                K::down(vk::LWIN),
+                K::up(vk::LWIN),
+                K::down(vk::LMENU),
+                K::down(vk::TAB),
+                K::up(vk::TAB),
+                K::up(vk::LMENU),
+            ],
+        );
+        assert!(out.iter().all(|&o| o == (Pass, None)), "{out:?}");
+    }
+
+    #[test]
+    fn win_release_without_press_passes() {
+        let mut m = KeyMachine::new(KeyPolicy::ALL);
+        assert_eq!(m.feed(K::up(vk::LWIN)), (Pass, None));
+    }
+}

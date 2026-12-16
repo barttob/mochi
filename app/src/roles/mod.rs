@@ -1,0 +1,10 @@
+//! The roles mochi.exe can play; each module runs one of them to completion.
+
+pub mod bounce;
+pub mod crash_test;
+pub mod dummy;
+pub mod elevated;
+pub mod keys;
+pub mod previews;
+pub mod shell;
+pub mod taskbar;

@@ -1,0 +1,13 @@
+# Footprint
+
+Measurements of `mochi.exe` against the budgets in [ROADMAP.md](../ROADMAP.md#rules-for-every-change). Rows are
+appended by `scripts/measure.ps1 -Record`; add a note below the table when a number moves for a known reason.
+
+- **Memory**: private working set (Task Manager's "Memory" column), sampled after the process has been idle.
+- **Processor**: average over the sample, as a share of all logical processors.
+- **Start**: process creation to the first composed frame, as reported by `mochi.exe` itself.
+
+| Date | Commit | Run | Memory | Processor | Size | Start |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-16 | 051ad42-dirty | `shell` | 1.2 MB | 0.000 % | 0.37 MB | 37 ms |
+| 2026-12-16 | 051ad42-dirty | `blob` | 1.2 MB | 0.000 % | 0.37 MB | 32 ms |

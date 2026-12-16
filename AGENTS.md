@@ -2,50 +2,75 @@
 
 ## Project Overview
 
-Mochi Shell is a planned lightweight, native Rust desktop shell for Windows 11. It aims to replace parts of the Windows shell (taskbar, Start, Alt+Tab, tray, and quick settings) and add a launcher and a configurable central island. The repo is at Phase 0 (proof of concept): start with workspace setup and isolated Windows experiments, not later features.
+Mochi Shell is a lightweight native Rust desktop shell for Windows 11. It will replace the taskbar, Start, Alt+Tab, tray and quick settings, and add a launcher and a central island (the Blob). The repo holds the Phase 0 proof of concept: a Blob, a keyboard hook, taskbar hiding with crash recovery, live previews, and probes against elevated windows. Phase 0 code may be thrown away; the measurements and decisions in `docs/` must not be.
 
 ## Architecture & Data Flow
 
-- **Planned UI flow:** Clicks, shortcuts, and eventually CLI requests invoke named Core commands. Slow work runs off the single UI thread and returns via events. The dedicated keyboard-hook thread only forwards key input. Surfaces communicate through Core commands and events; they never import each other.
-- **Shared state and services:** Use Core's service registry rather than creating duplicate services per view. A service starts with its first consumer and stops with its last. Prefer events; poll only while visible. For example, Pop and Box share an app index, and the Status Bit and Panel share a network service.
-- **Process boundaries:** Tune (settings), Poke (CLI), and out-of-process Mods talk to the main shell via a local named pipe. Tune, Poke, and Bounce (recovery) are roles of the same executable. Save the original taskbar state before hiding it; Bounce restores it after a crash. Never terminate or replace Explorer.
+- **One interface thread that never waits.** It runs the Win32 message loop (`mochi_windows::window::run_message_loop`). Other threads hand work back through an `mpsc` channel plus `Waker::wake()`, which posts a message so the window handler gets `WindowEvent::Wake` and drains the channel (`app/src/roles/shell.rs`).
+- **Keyboard hook thread** (`core/mochi-windows/src/keyboard.rs`): it only feeds `mochi_core::keys::KeyMachine`, sends shortcuts on, and returns. It reinstalls itself after late callbacks, late timer ticks, and every 30 s. Never do slow work on it: while it is blocked, all system keyboard input waits.
+- **Drawing:** Windows.UI.Composition on `WS_EX_NOREDIRECTIONBITMAP` windows (`composition::Glass`). Springs and expression animations run in DWM, with no per-frame Rust code. Geometry is pure code in `mochi-ui`.
+- **Taskbar:** `app/src/taskbar_guard.rs` starts Bounce, saves `%LOCALAPPDATA%\MochiShell\taskbar.state`, then turns on auto-hide and hides the taskbar. If Mochi dies, `mochi bounce --watch <pid>` restores the taskbar. Never end or replace Explorer.
+- **Roles:** one exe, `app/src/args.rs` picks the role: `shell` (default), `blob`, `keys`, `taskbar`, `crash-test`, `previews`, `elevated`, `bounce`, `dummy`. Planned Tune and Poke follow the same pattern.
 
 ## Key Directories
 
-All paths below are proposed, not present in the Phase 0 checkout.
-
 | Path | Responsibility |
 | --- | --- |
-| `app/` | `mochi.exe` entry point, startup, role selection |
-| `core/mochi-core/` | Events, configuration, commands, service registry |
-| `core/mochi-windows/` | All system calls and `unsafe` code |
-| `core/mochi-glaze/`, `core/mochi-ui/` | Shared theme tokens and drawing primitives/controls, respectively |
-| `services/`, `bits/`, `surfaces/` | Shared data providers, widgets, and shell views, respectively |
-| `tools/`, `scripts/`, `docs/` | Companion roles/tools, automation, and measurements/decisions, respectively |
+| `app/` | `mochi.exe`: argument parsing, roles (`src/roles/*.rs`), taskbar guard, manifest embedding (`build.rs`) |
+| `core/mochi-core/` | Platform-free logic: `geometry::Rect`, `keys` state machine, `taskbar::SavedTaskbar` file format |
+| `core/mochi-windows/` | Every system call and all `unsafe`, as safe functions: windows, composition, hook, taskbar, processes, elevation, thumbnails |
+| `core/mochi-glaze/` | Theme tokens (`Glaze::MOCHI`): tint, Blob sizes in DIPs, springs |
+| `core/mochi-ui/` | Pure layout: Blob frames and host rectangle per scale, preview grid |
+| `scripts/` | `measure.ps1` (budgets), `uiaccess.ps1` (signed UIAccess install; needs admin) |
+| `docs/` | `footprint.md` (measurements), `decisions/` (choices, results, limits, rejected options) |
+
+Later phases add `services/`, `bits/`, `surfaces/`, `tools/` per the project description PDF.
 
 ## Development Commands
 
-No runnable commands yet: there is no Cargo manifest, CI workflow, or script. Once the workspace exists, use standard Cargo commands such as `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, and `cargo build --workspace --release`. Once the app crate exists, run it on Windows with `cargo run --manifest-path app/Cargo.toml`. Phase 0 calls for formatting, linting, tests, and a release build on every GitHub push.
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release                     # target/release/mochi.exe
+cargo run -- blob --cycle-ms 1500         # Blob only, toggling; right-click quits
+cargo run -- keys --self-test             # hook stall/recovery check
+cargo run --release -- crash-test --runs 20   # hides the real taskbar 20 times
+scripts/measure.ps1 [-Arguments blob] [-Record]
+mochi taskbar restore                     # if a taskbar is ever left hidden
+```
+
+CI (`.github/workflows/ci.yml`, windows-latest) runs fmt, clippy `-D warnings`, tests, release build, and a 10 MB size check.
 
 ## Code Conventions & Common Patterns
 
-- Give each surface and Bit `mod.rs`, `config.rs`, `logic.rs` (pure and tested), and `view.rs`. Open each source file with one sentence explaining its purpose. Use descriptive feature names such as `surfaces/flip-switcher/`.
-- Only Bar and Blob host Bits. A Bit exposes closed and open views plus input actions; adding one should take one `bits/` folder and one registry entry.
-- A disabled feature creates no window, thread, timer, or hook. Keep OS calls and `unsafe` out of feature logic. Use Glaze tokens for colour, shape, surface, text, and motion.
-- Give settings defaults, validation, and documentation. On invalid `mochi.toml` reload, retain the last working config and report the offending line.
+- Every file opens with a one-sentence `//!` (Rust) or comment/help block (scripts, manifest) stating its purpose.
+- `unsafe_code = "forbid"` everywhere except `mochi-windows`, which denies `unsafe_op_in_unsafe_fn`. Put each unsafe call in its own block, with a `// SAFETY:` note when it dereferences pointers.
+- Keep pure logic in `mochi-core`/`mochi-ui`/`app/src/args.rs`, with `#[cfg(test)]` tests beside it. Platform code returns `mochi_windows::Result` (`windows::core::Result`); `app` uses `crate::Result` (`Box<dyn Error>`, default `ExitCode`).
+- Window handlers are `FnMut(Window, WindowEvent)` closures. A handler is not re-entered: events it triggers synchronously for its own window are dropped. Code that destroys its window from inside the handler must also call `window::quit()`.
+- Per-thread state (hook, WinEvent callbacks) lives in `thread_local!`, not globals. Drop guards undo system changes (`KeyboardHook`, `Keeper`, `Thumbnail`, `TaskbarGuard`).
+- Sizes in Glaze are DIPs; multiply by `window.dpi() / 96` for physical pixels. Respect `system::animations_enabled()`.
+- Off means off: an unused feature creates no window, thread, timer or hook (e.g. the shell starts the hook only with keys on).
+- rustfmt: `max_width = 120`, `use_small_heuristics = "Max"`.
 
 ## Important Files
 
-- [ROADMAP.md](ROADMAP.md): current phase, implementation order, acceptance gates, and fallbacks.
-- [Mochi Shell project description.pdf](Mochi%20Shell%20project%20description.pdf): product brief; pp. 12–15 cover architecture, Windows limits, and proposed layout and conventions.
-- Planned: `mochi.toml` (live-reloaded settings), `scripts/measure.ps1` (idle memory/CPU, binary size, startup), `docs/footprint.md` (results), and `docs/decisions/` (choices, limitations, and rejected alternatives).
+- `ROADMAP.md`: phases, rules for every change, budgets; Phase 0 checkboxes reflect what is verified.
+- `Mochi Shell project description.pdf`: product brief; pp. 12–15 cover architecture, Windows limits and the target layout.
+- `app/src/main.rs` (entry), `app/src/args.rs` (`USAGE`), `app/mochi.manifest` (DPI, `uiAccess` flipped by `MOCHI_UIACCESS=1`).
+- `docs/decisions/0007-phase-0-outcome.md`: what carries into phase 1.
 
 ## Runtime/Tooling Preferences
 
-Target Windows 11 with native Rust, Cargo, and Microsoft's `windows` crate. Keep dependencies few and document why each is needed. Use Windows.UI.Composition for shapes, blur, and animations, and Direct2D/DirectWrite for content. No web view, Electron, Tauri, or embedded browser. PowerShell is planned for measurement; no Rust version or edition is pinned yet.
+- Windows 11, MSVC Rust toolchain, Rust ≥ 1.88 (edition 2024, let-chains). Cargo only.
+- Dependencies: `windows` 0.62 and `windows-numerics` 0.3, nothing else. A new dependency needs a decision record. No web view, Electron, Tauri or embedded browser.
+- Release profile: `opt-level = "s"`, LTO, `panic = "abort"`, stripped. Crash recovery is Bounce's job, not unwinding.
+- Scripts must run in Windows PowerShell 5.1 and PowerShell 7.
 
 ## Testing & QA
 
-- Test logic changes. No tests, test framework configuration, or coverage threshold exist yet. Phase 1 calls for rendering UI elements to images for visual tests.
-- On Windows, verify 100%, 150%, and 200% scaling, mixed-DPI dual monitors, keyboard-only use, animations disabled, and zero runtime resources for disabled features.
-- Phase 0 requires taskbar restoration after **20/20 forced crashes** and idle memory **under 25 MB**. Record measurements and Windows limitations before proceeding. The separate product budgets are 45 MB idle with the default preset on one screen, 80 MB with everything enabled, 0.1% average idle CPU, and a 10 MB binary; Pop and Flip target 50 ms and 30 ms to become visible, respectively.
+- Unit tests are plain `cargo test`; no coverage threshold. Test pure logic; Windows behaviour is checked with the experiment roles.
+- After changing behaviour, run the matching role: `keys --self-test`, `crash-test` (taskbar; must be 20/20), `previews --spawn 10 --seconds 5`, `elevated --activate` (needs an elevated window open; Task Manager auto-elevates for admins), and `scripts/measure.ps1` (exit 1 when a budget breaks).
+- Budgets: Phase 0 idle memory under 25 MB; later 45 MB (default) / 80 MB (everything on), idle processor 0.1%, exe 10 MB, Pop 50 ms, Flip 30 ms. Record results with `-Record` and add limits to `docs/decisions/`.
+- Rules for every change (ROADMAP): 100/150/200% and mixed-DPI screens, keyboard-only use, animations off.
+- Elevated foreground windows block injected input and hide keys from the hook, so automated key tests fail while one has focus.
