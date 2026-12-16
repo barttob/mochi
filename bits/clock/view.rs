@@ -1,11 +1,9 @@
 //! The clock Bit's looks: the time on the Bar and a month calendar when open.
 
 use mochi_core::command::Action;
-use mochi_core::time::LocaleNames;
+use mochi_core::time::{self, LocaleNames};
 use mochi_glaze::TextSize;
 use mochi_ui::{Node, Tone, glyph};
-
-use super::logic;
 
 pub fn closed(text: Option<&str>) -> Node {
     match text {
@@ -29,7 +27,7 @@ pub fn calendar(id: &str, year: u16, month: u8, today: Option<u8>, locale: &Loca
             Node::text(name.chars().next().map(String::from).unwrap_or_default()).tone(Tone::Muted).into()
         })
         .collect();
-    cells.extend(logic::month_cells(year, month, locale.first_weekday).into_iter().map(|cell| match cell {
+    cells.extend(time::month_cells(year, month, locale.first_weekday).into_iter().map(|cell| match cell {
         None => Node::Spacer(0.0),
         Some(day) if Some(day) == today => Node::text(day.to_string()).tone(Tone::Accent).bold().into(),
         Some(day) => Node::text(day.to_string()).into(),

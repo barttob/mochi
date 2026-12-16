@@ -106,6 +106,7 @@ dependencies = [
  "mochi-glaze",
  "mochi-ui",
  "windows",
+ "windows-core",
  "windows-numerics",
 ]
 

@@ -60,6 +60,56 @@ pub struct PowerState {
     pub saver: bool,
 }
 
+/// An audio output device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioDevice {
+    /// Windows' endpoint id, as the argument of `media.output`.
+    pub id: String,
+    /// What Windows' sound settings call it, e.g. `Speakers (Realtek(R) Audio)`.
+    pub name: String,
+}
+
+/// The audio output devices that are on, and which one is the default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AudioState {
+    pub devices: Vec<AudioDevice>,
+    /// The id of the default output device, if there is one.
+    pub default: Option<String>,
+}
+
+/// What to do with what password managers copy (they mark it as not for clipboard history).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Secrets {
+    /// Never record it.
+    #[default]
+    Skip,
+    /// Record it encrypted for the user (DPAPI), show it hidden, and decrypt it only to copy it again.
+    Encrypt,
+}
+
+/// One clipboard history entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipEntry {
+    /// Stable while the entry exists; the argument of `clipboard.*` commands.
+    pub id: u64,
+    /// The text; empty for a secret.
+    pub text: String,
+    /// From a password manager, kept encrypted.
+    pub secret: bool,
+    pub pinned: bool,
+    /// When it was copied.
+    pub copied: LocalTime,
+}
+
+/// A reminder the user typed in plain words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reminder {
+    /// Stable while the reminder exists; the argument of `reminders.remove`.
+    pub id: u64,
+    pub at: LocalTime,
+    pub text: String,
+}
+
 /// Where a Custom Bit's text comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -86,16 +136,34 @@ pub enum Need {
     Power,
     /// `Event::Output { key, .. }` now and then every `every_ms` (0: only on `ServiceCommand::Refresh`).
     Output { key: String, source: Source, every_ms: u32 },
+    /// `Event::Audio` whenever output devices come, go or the default changes.
+    Audio,
+    /// `Event::Clipboard` whenever the history changes. Keeps the newest `keep` unpinned entries; `save` keeps the
+    /// history on disk, encrypted for the user, between runs (pins are always kept).
+    Clipboard { keep: u16, secrets: Secrets, save: bool },
+    /// `Event::Reminders` at start and whenever reminders are added or removed.
+    Reminders,
 }
 
 /// A request to a running service.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ServiceCommand {
     MediaPlayPause,
     MediaNext,
     MediaPrevious,
     /// Jump to this fraction (0 to 1) of the track.
     MediaSeek(f32),
+    /// Make the device with this id the default output.
+    SetOutput(String),
+    /// Put a history entry back on the clipboard (decrypting a secret).
+    ClipCopy(u64),
+    ClipPin(u64, bool),
+    ClipRemove(u64),
+    /// Forget every entry that is not pinned.
+    ClipClear,
+    /// Add a reminder typed in plain words, read with `when::parse` against the time now.
+    ReminderAdd(String),
+    ReminderRemove(u64),
     /// Fetch now instead of waiting for the next interval.
     Refresh,
 }
@@ -119,6 +187,11 @@ pub enum Event {
         key: String,
         result: Result<String, String>,
     },
+    Audio(AudioState),
+    /// The clipboard history, newest first.
+    Clipboard(Vec<ClipEntry>),
+    /// Every reminder, soonest first.
+    Reminders(Vec<Reminder>),
     /// mochi.toml was created, changed or removed.
     Config(ConfigFile),
     /// A command from a hotkey, `mochi run`, or another thread.
@@ -136,6 +209,9 @@ impl Event {
             Event::System(_) => "system".into(),
             Event::Power(_) => "power".into(),
             Event::Output { key, .. } => format!("output:{key}"),
+            Event::Audio(_) => "audio".into(),
+            Event::Clipboard(_) => "clipboard".into(),
+            Event::Reminders(_) => "reminders".into(),
             Event::Config(_) | Event::Command(_) => return None,
         })
     }

@@ -90,6 +90,13 @@ pub enum HitTarget {
         command: String,
         value: f32,
     },
+    /// A text field: typed characters change `value`; the caret sits at `caret_x` (DIPs from the hit's left).
+    Input {
+        value: String,
+        on_change: String,
+        on_submit: Option<String>,
+        caret_x: f32,
+    },
 }
 
 /// A clickable, keyboard-focusable region, in focus order.

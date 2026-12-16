@@ -134,10 +134,10 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] Tabs that can be reordered and switched off
 
 ### Bits for the Blob
-- [ ] Media: seek bar, output device and synced lyrics
-- [ ] Clipboard: history, search and pins; skip or encrypt password manager entries
-- [ ] Calendar: month view, reminders in plain words, calendar links
-- [ ] Timers: timer, stopwatch and focus sessions
+- [x] Media: seek bar, output device and synced lyrics
+- [x] Clipboard: history, search and pins; skip or encrypt password manager entries
+- [x] Calendar: month view, reminders in plain words, calendar links
+- [x] Timers: timer, stopwatch and focus sessions
 
 ### Pocket
 - [ ] Drag files, text, links and images in and out

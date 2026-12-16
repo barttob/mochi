@@ -59,9 +59,16 @@ pub fn sample_theme(scheme: Scheme) -> Theme {
 /// A Bit of `kind` with `options` and its sample events applied.
 fn sample_bit(kind: &Kind, mut options: Options) -> Option<Box<dyn Bit>> {
     let locale = LocaleNames::english();
-    // Every kind works with no options except custom, which needs to know where its text comes from.
-    if kind.name == "custom" {
-        options.insert("source".into(), "echo sample".into());
+    // Every kind works with no options except custom, which needs to know where its text comes from; the
+    // calendar's sample event comes from a link, which it accepts only when configured.
+    match kind.name {
+        "custom" => {
+            options.insert("source".into(), "echo sample".into());
+        }
+        "calendar" => {
+            options.insert("links".into(), vec!["https://example.com/calendar.ics"].into());
+        }
+        _ => {}
     }
     let mut bit = (kind.create)(&options, &BitContext { id: kind.name, locale: &locale }).ok()?;
     for event in (kind.sample)() {

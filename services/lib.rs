@@ -6,6 +6,8 @@
 //! Two helpers run for the shell as a whole rather than for Bits: `watch_config` (mochi.toml) and `serve_commands`
 //! (the `mochi run` pipe, with `send_command` as its client).
 
+mod audio;
+mod clipboard;
 mod clock;
 mod commands;
 mod config;
@@ -13,6 +15,8 @@ mod foreground;
 mod media;
 mod output;
 mod power;
+mod reminders;
+pub mod store;
 mod system;
 mod worker;
 
@@ -98,8 +102,11 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Clock { seconds } => Box::new(clock::start(*seconds, sink)),
         Need::Foreground => Box::new(foreground::start(sink)),
         Need::Media => Box::new(media::start(sink)),
+        Need::Audio => Box::new(audio::start(sink)),
+        Need::Clipboard { keep, secrets, save } => Box::new(clipboard::start(*keep, *secrets, *save, sink)),
         Need::System { every_ms } => Box::new(system::start(*every_ms, sink)),
         Need::Power => Box::new(power::start(sink)),
+        Need::Reminders => Box::new(reminders::start(sink)),
         Need::Output { key, source, every_ms } => Box::new(output::start(key.clone(), source.clone(), *every_ms, sink)),
     }
 }

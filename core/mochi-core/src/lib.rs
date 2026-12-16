@@ -8,3 +8,4 @@ pub mod hotkey;
 pub mod keys;
 pub mod taskbar;
 pub mod time;
+pub mod when;

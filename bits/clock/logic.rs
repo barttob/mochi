@@ -1,4 +1,4 @@
-//! Clock arithmetic: Windows date/time pictures, calendar dates and the month grid.
+//! Clock text: reading Windows date/time pictures and writing times with them.
 
 use mochi_core::time::{LocalTime, LocaleNames};
 
@@ -101,46 +101,12 @@ pub fn render(pieces: &[Piece], time: &LocalTime, locale: &LocaleNames) -> Strin
     out
 }
 
-pub fn is_leap(year: u16) -> bool {
-    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
-}
-
-pub fn days_in_month(year: u16, month: u8) -> u8 {
-    match month {
-        2 if is_leap(year) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
-/// Day of the week, 0 for Sunday (Sakamoto's method).
-pub fn weekday(year: u16, month: u8, day: u8) -> u8 {
-    const T: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    let y = u32::from(year) - u32::from(month < 3);
-    ((y + y / 4 - y / 100 + y / 400 + T[usize::from(month - 1)] + u32::from(day)) % 7) as u8
-}
-
-/// The month `delta` months from `(year, month)`.
-pub fn step_month(year: u16, month: u8, delta: i32) -> (u16, u8) {
-    let index = i32::from(year) * 12 + i32::from(month) - 1 + delta;
-    ((index.div_euclid(12)) as u16, (index.rem_euclid(12) + 1) as u8)
-}
-
-/// The month's days laid out in weeks starting at `first_weekday`: None for the blanks before the 1st.
-pub fn month_cells(year: u16, month: u8, first_weekday: u8) -> Vec<Option<u8>> {
-    let blanks = (weekday(year, month, 1) + 7 - first_weekday % 7) % 7;
-    let mut cells = vec![None; usize::from(blanks)];
-    cells.extend((1..=days_in_month(year, month)).map(Some));
-    cells
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn at(hour: u8, minute: u8, second: u8) -> LocalTime {
-        LocalTime { year: 2026, month: 2, day: 5, weekday: 4, hour, minute, second }
+        LocalTime { year: 2026, month: 2, day: 5, weekday: 4, hour, minute, second, ..Default::default() }
     }
 
     fn show(picture: &str, time: &LocalTime) -> String {
@@ -172,26 +138,5 @@ mod tests {
     fn knows_when_seconds_are_needed() {
         assert!(uses_seconds(&parse("HH:mm:ss")));
         assert!(!uses_seconds(&parse("HH:mm 'sec'")));
-    }
-
-    #[test]
-    fn calendar_arithmetic() {
-        assert_eq!(weekday(2026, 2, 1), 0);
-        assert_eq!(weekday(2026, 12, 16), 3);
-        assert_eq!(days_in_month(2024, 2), 29);
-        assert_eq!(days_in_month(2100, 2), 28);
-        assert_eq!(step_month(2026, 1, -1), (2025, 12));
-        assert_eq!(step_month(2026, 12, 1), (2027, 1));
-        assert_eq!(step_month(2026, 5, 0), (2026, 5));
-    }
-
-    #[test]
-    fn month_grid_follows_first_weekday() {
-        let sunday_first = month_cells(2026, 2, 0);
-        assert_eq!(sunday_first[0], Some(1));
-        assert_eq!(sunday_first.len(), 28);
-        let monday_first = month_cells(2026, 2, 1);
-        assert_eq!(&monday_first[..7], &[None, None, None, None, None, None, Some(1)]);
-        assert_eq!(monday_first.last(), Some(&Some(28)));
     }
 }

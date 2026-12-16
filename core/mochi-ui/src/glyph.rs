@@ -19,6 +19,7 @@ pub const NETWORK: char = '\u{E968}';
 pub const BATTERY: char = '\u{E83F}';
 pub const CALENDAR: char = '\u{E787}';
 pub const CLOCK: char = '\u{E823}';
+pub const STOPWATCH: char = '\u{E916}';
 pub const APP: char = '\u{E737}';
 pub const CLOSE: char = '\u{E8BB}';
 pub const MINIMISE: char = '\u{E921}';
@@ -35,6 +36,7 @@ pub const MORE: char = '\u{E712}';
 pub const GLOBE: char = '\u{E774}';
 pub const TERMINAL: char = '\u{E756}';
 pub const INFO: char = '\u{E946}';
+pub const CLIPBOARD: char = '\u{E77F}';
 
 /// Reads an icon written in mochi.toml: a hex code point (`E705`) or a single character.
 pub fn parse(text: &str) -> Option<char> {

@@ -96,6 +96,8 @@ pub enum WindowEvent {
         vk: u16,
         modifiers: Modifiers,
     },
+    /// A character typed (after the keyboard layout and dead keys), control characters included.
+    Char(char),
     /// The window became the active window (true) or stopped being it (false).
     Activated(bool),
     /// A `Waker` was used: another thread has something for this one.
@@ -135,6 +137,8 @@ struct Slot {
     tracking: Cell<bool>,
     /// The button pressed over the window, so a release elsewhere is not a click.
     pressed: Cell<Option<MouseButton>>,
+    /// The first half of a character outside the Basic Multilingual Plane, waiting for its second half.
+    surrogate: Cell<Option<u16>>,
 }
 
 /// A window owned by the thread that created it. Copyable; using it after the window is destroyed is harmless.
@@ -169,6 +173,7 @@ impl Window {
             adopted: Cell::new(false),
             tracking: Cell::new(false),
             pressed: Cell::new(None),
+            surrogate: Cell::new(None),
         });
         let raw = Rc::into_raw(slot.clone());
         let r = spec.rect;
@@ -485,6 +490,15 @@ fn input_event(raw: *const Slot, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             WindowEvent::Wheel { delta: (wparam.0 >> 16) as i16 as i32, x: p.x, y: p.y }
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => WindowEvent::Key { vk: wparam.0 as u16, modifiers: modifiers() },
+        WM_CHAR => {
+            let unit = wparam.0 as u16;
+            if (0xD800..0xDC00).contains(&unit) {
+                slot.surrogate.set(Some(unit));
+                return None;
+            }
+            let units: Vec<u16> = slot.surrogate.take().into_iter().chain([unit]).collect();
+            WindowEvent::Char(char::decode_utf16(units).next()?.ok()?)
+        }
         WM_ACTIVATE => WindowEvent::Activated(wparam.0 & 0xFFFF != WA_INACTIVE as usize),
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => WindowEvent::SettingChanged,
         WM_POWERBROADCAST if wparam.0 == PBT_APMPOWERSTATUSCHANGE as usize => WindowEvent::PowerStatusChanged,

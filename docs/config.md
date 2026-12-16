@@ -31,7 +31,7 @@ moment when something happens, and opens into its Bits as tabs.
 | Option | Default | Values |
 | --- | --- | --- |
 | `style` | `"pill"` | `pill` floats in the gap; `notch` hangs from the screen edge; `hidden` stays out of sight until the pointer touches the edge, a peek arrives or it is opened |
-| `bits` | `["media", "clock"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
+| `bits` | `["media", "calendar", "timers", "clipboard"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
 | `rest` | `"line"` | `line`, or a Bit id whose Bar look shows at rest |
 | `width` | `160` | 60 to 400 DIPs: the Blob at rest, and the gap the Bar keeps |
 | `priority` | `[]` | Bit ids from `bits` whose activities win, first first; the rest go by how much each matters (an alert, then something running, then a song), then tab order |
@@ -43,6 +43,11 @@ Click the Blob, or press the `blob.open` shortcut (Win+Alt+O), to open it; click
 Bit's tab. Open, Ctrl+Tab and Ctrl+Shift+Tab switch tabs, Tab and the arrows move between controls, Enter or Space
 clicks, and Escape or a click elsewhere closes it. Middle click on a song plays or pauses it. Peeks that arrive
 while the Blob is open are dropped.
+
+Text fields (the calendar's reminders, the clipboard's search, the timer's length) take typing as soon as the Blob or
+a popover has keyboard focus: typing goes to the focused field, or else the first one. Backspace deletes, Enter
+submits, and Escape empties a field before it closes anything. `mochi run blob.open` cannot take keyboard focus from
+another program; the shortcut and a click can.
 
 ```toml
 [bar.main]
@@ -115,8 +120,72 @@ closes it.
 
 ### media
 
-No options. Shows what is playing; left click opens controls and a position slider; middle click plays or
-pauses. In the Blob, a playing song is an activity.
+| Option | Default | Values |
+| --- | --- | --- |
+| `lyrics` | `false` | `true` shows synced lyrics in the open look: the previous, current and next line |
+
+Shows what is playing; left click opens controls, a position slider that moves while the track plays, and the audio
+output devices (the default one filled; a click makes another the default for every use, as Windows' sound settings
+do, `media.output <id>`); middle click plays or pauses. In the Blob, a playing song is an activity.
+
+**Online:** with `lyrics = true`, the artist, title, album and length of each track are sent to
+[lrclib.net](https://lrclib.net) over https, once per track. Nothing is sent with the default.
+
+### calendar
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `links` | `[]` | calendar feeds (ICS): `https://`, `http://`, `webcal://` or `webcals://` addresses |
+| `every` | `"15m"` | how often each link is fetched again; at least `1m` |
+
+A month with ‹ › and Today (`bit.<id>.previous_month`, `next_month`, `today`); days with events or reminders are
+marked, and clicking one (`bit.<id>.day 2026-12-24`) lists its events and reminders. Events with a link get a Join
+(Teams, Zoom, Meet, Webex) or Open button. Under the list, type a reminder in plain words and press Enter
+(`reminders.add`); a line under the field shows what it understood. The Bar shows the next event or reminder today.
+
+Plain words, in English: `in 20 min`, `in 2 hours`, `in 3 days at 5pm`, `at 5pm`, `5:30 pm`, `17:00`, `noon`,
+`tomorrow`, `tonight`, `morning`, `afternoon`, `evening`, `friday`, `on fri`, `next monday`, `24 dec`, `dec 24`,
+`2026-12-24`. A day without a time means 9:00; a time already past today means tomorrow. `remind me to …` is fine.
+
+When a reminder comes due it peeks and stays a Blob activity until removed; an event peeks 5 minutes before and is
+an activity for the 10 minutes before it starts. Reminders are kept in `%LOCALAPPDATA%\MochiShell\reminders.txt`.
+
+Limits: floating and `TZID` times are read as local time; UTC times use today's offset. Repeating events follow
+DAILY, WEEKLY (BYDAY), MONTHLY and YEARLY rules with INTERVAL, COUNT, UNTIL and EXDATE; other rule parts show only
+the first time.
+
+**Online:** each link is fetched every `every`. Nothing is fetched without links.
+
+### timers
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `focus` | `"25m"` | a focus session, `1m` to `4h` |
+| `short_break` | `"5m"` | `1m` to `4h` |
+| `long_break` | `"15m"` | `1m` to `4h` |
+| `rounds` | `4` | 1 to 12: a long break after this many focus sessions |
+
+A timer (presets 1, 5, 10, 25 min, or type `90s`, `5m`, `1h 30m`, `25` = minutes), a stopwatch with laps, and focus
+sessions. Commands: `bit.<id>.start <length>`, `pause`, `resume`, `add <length>`, `reset`; `stopwatch_start`,
+`stopwatch_pause`, `stopwatch_lap`, `stopwatch_reset`; `focus_start`, `focus_skip`, `focus_stop`. What runs is a
+Blob activity; a finished timer and every focus phase change peek. The Bar shows the running time. Timers count
+only while Mochi runs.
+
+### clipboard
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `keep` | `50` | 1 to 500 entries, not counting pinned ones |
+| `secrets` | `"skip"` | `skip` ignores what password managers copy; `encrypt` keeps it encrypted, shown as `••••••••` |
+| `save` | `false` | `true` keeps the history between runs |
+
+The text copied, newest first: type to search, click an entry to copy it again (the Blob closes and the window you
+came from gets focus back, ready to paste), pin entries to keep them, remove them, or Clear the rest. The list shows
+12 at a time; search finds the others. Copying a secret back marks it so Windows' own and cloud clipboard history
+skip it.
+
+Pinned entries (and with `save`, the whole history) are kept in `%LOCALAPPDATA%\MochiShell\clipboard.bin`,
+encrypted for the Windows user (DPAPI). Text only: images and files are not recorded. Nothing is sent online.
 
 ### system
 

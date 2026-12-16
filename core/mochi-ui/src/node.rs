@@ -1,4 +1,5 @@
-//! The element tree Bits and surfaces build: text, icons, buttons, sliders, lists and grids, laid out by `layout`.
+//! The element tree Bits and surfaces build: text, icons, buttons, sliders, text fields, lists and grids, laid out
+//! by `layout`.
 
 use mochi_core::command::Action;
 use mochi_core::events::IconRef;
@@ -110,6 +111,18 @@ pub enum Node {
         label: String,
         width: f32,
     },
+    /// A one-line text field. Typing runs `on_change` with the whole new text as argument; Enter runs `on_submit`
+    /// (when set) with the text, then `on_change` with nothing. The Bit keeps the text and passes it back as
+    /// `value`.
+    Input {
+        value: String,
+        /// Shown, muted, while `value` is empty.
+        placeholder: String,
+        on_change: String,
+        on_submit: Option<String>,
+        label: String,
+        width: f32,
+    },
     List(Vec<ListItem>),
     /// Cells in rows of `columns`, every cell as wide as the widest.
     Grid {
@@ -154,6 +167,26 @@ impl Node {
         Self::button(Self::icon(glyph), label, action)
     }
 
+    /// A text field `width` DIPs wide whose typing runs `on_change`.
+    pub fn input(value: &str, placeholder: &str, on_change: impl Into<String>, width: f32) -> Self {
+        Self::Input {
+            value: value.to_string(),
+            placeholder: placeholder.to_string(),
+            on_change: on_change.into(),
+            on_submit: None,
+            label: placeholder.to_string(),
+            width,
+        }
+    }
+
+    /// Sets what Enter runs on a text field; does nothing to other nodes.
+    pub fn on_submit(mut self, command: impl Into<String>) -> Self {
+        if let Self::Input { on_submit, .. } = &mut self {
+            *on_submit = Some(command.into());
+        }
+        self
+    }
+
     /// Every piece of text in the tree, depth first. Handy in tests.
     pub fn texts(&self) -> Vec<&str> {
         let mut out = Vec::new();
@@ -172,6 +205,10 @@ impl Node {
             Node::Button { action, .. } => out.push(action.clone()),
             Node::List(items) => out.extend(items.iter().filter_map(|i| i.action.clone())),
             Node::Slider { command, .. } => out.push(Action::command(command.clone())),
+            Node::Input { on_change, on_submit, .. } => {
+                out.push(Action::command(on_change.clone()));
+                out.extend(on_submit.iter().map(|s| Action::command(s.clone())));
+            }
             _ => {}
         });
         out

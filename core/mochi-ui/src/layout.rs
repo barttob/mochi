@@ -107,6 +107,38 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let target = HitTarget::Slider { track, command: command.clone(), value };
             Laid { width, height: SLIDER_HEIGHT, ops, hits: vec![Hit { rect, target, label: label.clone() }] }
         }
+        Node::Input { value, placeholder, on_change, on_submit, label, width } => {
+            let p = &ctx.theme.palette;
+            let width = width.min(max_width);
+            let font = ctx.text_font(TextSize::Body, false);
+            let inner = (width - 2.0 * BUTTON_PAD).max(0.0);
+            let (shown, colour) = if value.is_empty() {
+                (placeholder.clone(), p.text_muted)
+            } else {
+                (tail_that_fits(value, inner, &font, ctx.measure), p.text)
+            };
+            let (text_width, line) = ctx.measure.text(&shown, &font);
+            let height = (line + BUTTON_PAD).ceil();
+            let rect = RectF::new(0.0, 0.0, width, height);
+            let caret_x = BUTTON_PAD + if value.is_empty() { 0.0 } else { text_width.min(inner) };
+            let ops = vec![
+                DrawOp::Fill { rect, radius: button_radius(ctx.theme), colour: p.text_muted.with_alpha(40) },
+                DrawOp::Text {
+                    rect: RectF::new(BUTTON_PAD, 0.0, inner, height),
+                    text: shown,
+                    font,
+                    colour,
+                    centre: false,
+                },
+            ];
+            let target = HitTarget::Input {
+                value: value.clone(),
+                on_change: on_change.clone(),
+                on_submit: on_submit.clone(),
+                caret_x,
+            };
+            Laid { width, height, ops, hits: vec![Hit { rect, target, label: label.clone() }] }
+        }
         Node::List(items) => lay_list(items, max_width, ctx),
         Node::Grid { columns, cells } => lay_grid(usize::from((*columns).max(1)), cells, max_width, ctx),
         Node::Progress { value, width } => {
@@ -129,6 +161,21 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
 
 fn button_radius(theme: &Theme) -> f32 {
     (theme.radius * 0.6).round()
+}
+
+/// The end of `text` that fits `width`, after an ellipsis when cut: a text field shows where typing happens.
+fn tail_that_fits(text: &str, width: f32, font: &Font, measure: &dyn Measure) -> String {
+    if measure.text(text, font).0 <= width {
+        return text.to_string();
+    }
+    let mut start = 0;
+    for (i, _) in text.char_indices().skip(1) {
+        start = i;
+        if measure.text(&format!("…{}", &text[i..]), font).0 <= width {
+            break;
+        }
+    }
+    format!("…{}", &text[start..])
 }
 
 fn lay_text(text: &Text, max_width: f32, ctx: &Ctx) -> Laid {

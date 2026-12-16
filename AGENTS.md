@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Mochi Shell is a lightweight native Rust desktop shell for Windows 11. It will replace the taskbar, Start, Alt+Tab, tray and quick settings, and add a launcher and a central island (the Blob). Phase 0 (proof of concept) is done; Phase 1 built the Bar and the first Bits (Clock, Window, Media, System, Power, Custom), configured by `mochi.toml`; Phase 2 has the Blob (styles, four states, activities, peeks, tabs). See `ROADMAP.md` for what is next and `docs/decisions/` for why things are the way they are.
+Mochi Shell is a lightweight native Rust desktop shell for Windows 11. It will replace the taskbar, Start, Alt+Tab, tray and quick settings, and add a launcher and a central island (the Blob). Phase 0 (proof of concept) is done; Phase 1 built the Bar and the first Bits (Clock, Window, Media, System, Power, Custom), configured by `mochi.toml`; Phase 2 has the Blob (styles, four states, activities, peeks, tabs) and its Bits (Media with output devices and lyrics, Calendar with reminders and ICS links, Timers, Clipboard). See `ROADMAP.md` for what is next and `docs/decisions/` for why things are the way they are.
 
 ## Architecture & Data Flow
 
@@ -31,10 +31,11 @@ config watch, command pipe ───────────────▶     
 | `core/mochi-windows/` | Every Windows call and all `unsafe`: windows, composition, paint, appbar, monitors, hotkeys, media, sysinfo, power, pipe, filewatch, http |
 | `core/mochi-glaze/` | `Theme`, `Palette` (dark, light, tinted, wallpaper `dominant`), text sizes, springs |
 |`core/mochi-ui/`|`Node`, `layout`, `DrawOp`/`Hit`/`Laid`, `Measure` trait, `glyph` constants, `controls` (focus, hover, slider and keep-open rules shared by popovers and the Blob)|
-| `services/` | One folder per service (`clock/`, `foreground/`, `media/`, `system/`, `power/`, `output/`, `config/`, `commands/`) |
+|`services/`|One folder per service (`clock/`, `foreground/`, `media/`, `system/`, `power/`, `output/`, `config/`, `commands/`, `audio/`, `clipboard/`, `reminders/`); `store.rs` for files in `%LOCALAPPDATA%\MochiShell`|
 | `bits/` | One folder per Bit with `mod.rs`, `config.rs`, `logic.rs`, `view.rs`; `KINDS` in `lib.rs`; `resolve.rs`, `options.rs` |
 |`surfaces/bar/`|`Host`, `Bar` (window, app bar, pills, focus, Blob gap), `Popover`, `Tooltip`, pure `geometry.rs`|
 |`surfaces/blob/`|`Blob` (commands, events, tabs, peeks), `island.rs` (window, `Morph`, input region), pure `logic.rs`, `geometry.rs`, `view.rs`|
+|`bits/{media,calendar,timers,clipboard}/`|The Blob's Bits; `bits/json.rs` reads JSON for Custom and lyrics; `calendar/ics.rs` reads ICS feeds|
 | `scripts/`, `docs/` | `measure.ps1`, `uiaccess.ps1`; `config.md` (every option), `footprint.md`, `decisions/` |
 
 ## Development Commands
@@ -64,7 +65,10 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 - **Adding a setting:** give it a default, a range or value check with a `Spanned` line, a test in `config.rs`, and a line in `docs/config.md` and `TEMPLATE`.
 - Sizes are DIPs; multiply by `Monitor::scale()` or `dpi / 96` for pixels. Respect `Theme::motion`, which combines `glaze.motion` and Windows' animation setting.
 - Off means off: an unused Bit or service creates no window, thread, timer or hook; hidden Bars need no services.
-- Shared rules go in one place: keyboard focus, slider and keep-open behaviour live in `mochi_ui::controls`; the latest-state cache key is `Event::state_key`; durations parse with `mochi_core::time::parse_duration`.
+- Shared rules go in one place: keyboard focus, slider, text-field and keep-open behaviour live in `mochi_ui::controls`; the latest-state cache key is `Event::state_key`; durations parse with `mochi_core::time::parse_duration`; dates and times use `LocalTime` arithmetic in `mochi_core::time` and plain words `mochi_core::when`; COM set-up is `mochi_windows::com::Com`.
+- **State that outlives a run belongs to a service** (reminders, clipboard): it owns its file through `mochi_services::store` and sends the list as an event; Bits change it with named commands routed in `Controller::command`. Web fetches go through `Need::Output` with a URL, not a new service.
+- **Text fields:** `Node::input(value, placeholder, "bit.<id>.<cmd>", width).on_submit(cmd)`. The Bit keeps the text: typing runs the change command with the whole new text; surfaces handle focus, caret and keys.
+- **Online:** anything a Bit sends over the network must be off by default or follow from an address the user typed, and be listed in `docs/config.md` and the decision record.
 
 ## Important Files
 
@@ -76,7 +80,7 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 ## Runtime/Tooling Preferences
 
 - Windows 11, MSVC Rust toolchain, Rust ≥ 1.88 (edition 2024). Cargo only.
-- Dependencies: `windows` 0.62, `windows-numerics` 0.3, `serde`, `toml`. Anything else needs a decision record. No web view, Electron, Tauri or embedded browser.
+- Dependencies: `windows` 0.62, `windows-core` 0.62 (COM macros, mochi-windows only), `windows-numerics` 0.3, `serde`, `toml`. Anything else needs a decision record. No web view, Electron, Tauri or embedded browser.
 - Release profile: `opt-level = "s"`, LTO, `panic = "abort"`, stripped. Settings in `%APPDATA%\MochiShell`, state in `%LOCALAPPDATA%\MochiShell` (`%LOCALAPPDATA%\Mochi` belongs to another app).
 - Scripts must run in Windows PowerShell 5.1 and PowerShell 7.
 

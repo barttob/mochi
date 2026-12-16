@@ -127,11 +127,11 @@ mod tests {
     }
 
     #[test]
-    fn default_bar_and_blob_resolve_to_five_bits() {
+    fn default_bar_and_blob_resolve_to_their_bits() {
         let specs = run("").unwrap();
         assert_eq!(
             specs.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["clock", "media", "power", "system", "window"]
+            ["calendar", "clipboard", "clock", "media", "power", "system", "timers", "window"]
         );
     }
 

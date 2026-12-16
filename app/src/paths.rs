@@ -5,13 +5,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-fn dir() -> io::Result<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set"))?;
-    let dir = PathBuf::from(base).join("MochiShell");
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
+use mochi_services::store::state_dir as dir;
 
 /// mochi.toml in %APPDATA%\MochiShell (roaming, as settings are); the folder is created, the file is not.
 pub fn config() -> io::Result<PathBuf> {

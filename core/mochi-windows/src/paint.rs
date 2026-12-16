@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::com::Com;
 use mochi_core::events::IconRef;
 use mochi_glaze::Rgba;
 use mochi_ui::{DrawOp, Font, Measure, RectF};
@@ -37,9 +38,7 @@ use windows::Win32::Graphics::Imaging::{
     IWICBitmapSource, IWICFormatConverter, IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapDitherTypeNone,
     WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom,
 };
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::WinRT::Composition::{
     ICompositionDrawingSurfaceInterop, ICompositionGraphicsDeviceInterop, ICompositorInterop,
 };
@@ -444,26 +443,6 @@ fn rounded(rect: RectF, radius: f32) -> D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F { left: rect.x, top: rect.y, right: rect.right(), bottom: rect.bottom() },
         radiusX: radius,
         radiusY: radius,
-    }
-}
-
-/// COM for the calling thread while it lives. A thread that already joined another apartment keeps it, which
-/// serves WIC just as well.
-struct Com(bool);
-
-impl Com {
-    fn init() -> Self {
-        // RPC_E_CHANGED_MODE (already in another apartment) is a failure that must not be balanced by an uninit.
-        let result = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        Self(result.is_ok())
-    }
-}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { CoUninitialize() };
-        }
     }
 }
 

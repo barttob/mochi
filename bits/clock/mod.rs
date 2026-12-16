@@ -6,7 +6,7 @@ mod view;
 
 use mochi_core::command::Action;
 use mochi_core::events::{Event, Need};
-use mochi_core::time::{LocalTime, LocaleNames};
+use mochi_core::time::{self, LocalTime, LocaleNames};
 use mochi_ui::Node;
 
 use crate::bit::{Bit, BitContext, Click, Kind, Response};
@@ -21,7 +21,8 @@ pub const KIND: Kind = Kind {
     sample: || vec![Event::Time(SAMPLE_TIME)],
 };
 
-const SAMPLE_TIME: LocalTime = LocalTime { year: 2026, month: 2, day: 5, weekday: 4, hour: 9, minute: 41, second: 0 };
+const SAMPLE_TIME: LocalTime =
+    LocalTime { year: 2026, month: 2, day: 5, weekday: 4, hour: 9, minute: 41, second: 0, utc_offset_minutes: 60 };
 
 fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionError> {
     Ok(Box::new(Clock::new(Config::read(options, ctx.locale)?, ctx)))
@@ -124,7 +125,7 @@ impl Bit for Clock {
         match name {
             "previous_month" | "next_month" if self.shown.1 != 0 => {
                 let delta = if name == "next_month" { 1 } else { -1 };
-                self.show(logic::step_month(self.shown.0, self.shown.1, delta))
+                self.show(time::step_month(self.shown.0, self.shown.1, delta))
             }
             "today" => self.show(self.current_month()),
             _ => false,
@@ -144,8 +145,8 @@ mod tests {
     }
 
     fn time(month: u8, day: u8, minute: u8, second: u8) -> LocalTime {
-        let weekday = logic::weekday(2026, month, day);
-        LocalTime { year: 2026, month, day, weekday, hour: 9, minute, second }
+        let weekday = time::weekday(2026, month, day);
+        LocalTime { year: 2026, month, day, weekday, hour: 9, minute, second, ..Default::default() }
     }
 
     #[test]

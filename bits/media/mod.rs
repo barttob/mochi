@@ -1,44 +1,125 @@
-//! The media Bit: what is playing, with transport controls and a position slider when open.
+//! The media Bit: what is playing, with transport controls, a moving position slider, synced lyrics and the audio
+//! output device when open.
 
 mod config;
 mod logic;
+mod lyrics;
 mod view;
 
 use mochi_core::command::Action;
-use mochi_core::events::{Event, MediaState, Need};
+use mochi_core::events::{AudioDevice, AudioState, Event, MediaState, Need, Source};
 use mochi_ui::Node;
 
 use crate::bit::{Activity, Bit, BitContext, Click, Kind, Level, Response};
 use crate::options::{OptionError, Options};
+use lyrics::Lyrics;
 
 pub const KIND: Kind = Kind {
     name: "media",
-    summary: "What is playing, with previous, play/pause, next and a position slider when open",
+    summary: "What is playing, with previous, play/pause, next, a position slider, lyrics and the output device when \
+              open",
     create,
     sample: || {
-        vec![Event::Media(Some(MediaState {
-            app: "Spotify".into(),
-            title: "Teardrop".into(),
-            artist: "Massive Attack".into(),
-            album: "Mezzanine".into(),
-            playing: true,
-            can_previous: true,
-            can_next: true,
-            can_play_pause: true,
-            can_seek: true,
-            position_ms: Some(95_000),
-            duration_ms: Some(330_000),
-        }))]
+        vec![
+            Event::Media(Some(MediaState {
+                app: "Spotify".into(),
+                title: "Teardrop".into(),
+                artist: "Massive Attack".into(),
+                album: "Mezzanine".into(),
+                playing: true,
+                can_previous: true,
+                can_next: true,
+                can_play_pause: true,
+                can_seek: true,
+                position_ms: Some(95_000),
+                duration_ms: Some(330_000),
+            })),
+            Event::Audio(AudioState {
+                devices: vec![
+                    AudioDevice { id: "{speakers}".into(), name: "Speakers (Realtek(R) Audio)".into() },
+                    AudioDevice { id: "{headphones}".into(), name: "Headphones (WH-1000XM4)".into() },
+                ],
+                default: Some("{speakers}".into()),
+            }),
+            // Only a Bit with `lyrics = true` takes this in; the lines are placeholders, not the song's.
+            Event::Output {
+                key: "media:lyrics".into(),
+                result: Ok(
+                    r#"{"syncedLyrics": "[01:30.00] First line\n[01:34.20] Second line\n[01:39.80] Third line"}"#
+                        .into(),
+                ),
+            },
+        ]
     },
 };
 
-fn create(options: &Options, _ctx: &BitContext) -> Result<Box<dyn Bit>, OptionError> {
-    config::read(options)?;
-    Ok(Box::new(Media { state: None }))
+fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionError> {
+    let config = config::read(options)?;
+    Ok(Box::new(Media {
+        lyrics_key: config.lyrics.then(|| format!("{}:lyrics", ctx.id)),
+        state: None,
+        since: None,
+        elapsed: 0,
+        audio: AudioState::default(),
+        lyrics_url: None,
+        lyrics: None,
+    }))
 }
 
 struct Media {
+    /// The Output key lyrics arrive under; None with lyrics off.
+    lyrics_key: Option<String>,
     state: Option<MediaState>,
+    /// The local time (epoch seconds) of the first tick after the session last reported; None until it comes.
+    since: Option<i64>,
+    /// Seconds since `since`, by which a playing track has moved on from its reported position.
+    elapsed: u64,
+    audio: AudioState,
+    /// Where the current track's lyrics come from; None with lyrics off or no track known.
+    lyrics_url: Option<String>,
+    /// The current track's lyrics, once fetched.
+    lyrics: Option<Lyrics>,
+}
+
+impl Media {
+    fn position(&self) -> Option<u64> {
+        logic::position_ms(self.state.as_ref()?, self.elapsed)
+    }
+
+    fn synced(&self) -> Option<&[(u64, String)]> {
+        match &self.lyrics {
+            Some(Lyrics::Synced(lines)) => Some(lines),
+            _ => None,
+        }
+    }
+
+    /// Whether the open look moves with the clock: a playing track before its end, with a slider or synced lyrics.
+    fn ticking(&self) -> bool {
+        let Some(state) = self.state.as_ref().filter(|s| s.playing) else { return false };
+        let shown = logic::seek_fraction(state, None).is_some() || self.synced().is_some();
+        shown && self.position().is_some_and(|p| state.duration_ms.is_none_or(|d| p < d))
+    }
+
+    /// What a tick can change on screen: the shown second and the current lyrics line.
+    fn shown(&self) -> (Option<u64>, Option<usize>) {
+        let position = self.position();
+        let line = self.synced().zip(position).and_then(|(lines, p)| lyrics::current_index(lines, p));
+        (position.map(|p| p / 1000), line)
+    }
+
+    fn tick(&mut self, now: i64) -> bool {
+        if !self.ticking() {
+            return false;
+        }
+        let Some(since) = self.since else {
+            // The first tick after a report: the reported position holds now.
+            self.since = Some(now);
+            return false;
+        };
+        let before = self.shown();
+        self.elapsed = u64::try_from(now - since).unwrap_or(0);
+        self.shown() != before
+    }
 }
 
 impl Bit for Media {
@@ -47,7 +128,14 @@ impl Bit for Media {
     }
 
     fn needs(&self) -> Vec<Need> {
-        vec![Need::Media]
+        let mut needs = vec![Need::Media, Need::Audio];
+        if self.ticking() {
+            needs.push(Need::Clock { seconds: true });
+        }
+        if let (Some(key), Some(url)) = (&self.lyrics_key, &self.lyrics_url) {
+            needs.push(Need::Output { key: key.clone(), source: Source::Url(url.clone()), every_ms: 0 });
+        }
+        needs
     }
 
     fn live(&self) -> Option<Activity> {
@@ -59,7 +147,23 @@ impl Bit for Media {
         match event {
             Event::Media(state) if *state != self.state => {
                 self.state = state.clone();
+                (self.since, self.elapsed) = (None, 0);
+                let url = self.lyrics_key.as_ref().and(self.state.as_ref()).and_then(logic::lyrics_url);
+                if url != self.lyrics_url {
+                    (self.lyrics_url, self.lyrics) = (url, None);
+                }
                 true
+            }
+            Event::Time(now) => self.tick(now.epoch_seconds()),
+            Event::Audio(audio) if *audio != self.audio => {
+                self.audio = audio.clone();
+                true
+            }
+            Event::Output { key, result } if self.lyrics_url.is_some() && self.lyrics_key.as_ref() == Some(key) => {
+                let lyrics = Lyrics::from_answer(result);
+                let changed = self.lyrics.as_ref() != Some(&lyrics);
+                self.lyrics = Some(lyrics);
+                changed
             }
             _ => false,
         }
@@ -70,7 +174,11 @@ impl Bit for Media {
     }
 
     fn open(&self) -> Option<Node> {
-        self.state.as_ref().map(view::open)
+        if self.state.is_none() && self.audio.devices.is_empty() {
+            return None;
+        }
+        let lyrics = self.lyrics.as_ref().filter(|_| self.state.is_some());
+        Some(view::open(self.state.as_ref(), self.position(), lyrics, &self.audio))
     }
 
     fn tooltip(&self) -> Option<String> {
@@ -84,6 +192,7 @@ impl Bit for Media {
     fn click(&self, click: Click) -> Response {
         match (click, &self.state) {
             (Click::Left, Some(_)) => Response::ToggleOpen,
+            (Click::Left, None) if !self.audio.devices.is_empty() => Response::ToggleOpen,
             (Click::Middle, Some(state)) if state.can_play_pause => Response::Do(Action::command("media.play_pause")),
             _ => Response::Nothing,
         }
@@ -92,11 +201,31 @@ impl Bit for Media {
 
 #[cfg(test)]
 mod tests {
+    use mochi_core::command::Invocation;
+    use mochi_core::time::LocalTime;
+
     use super::*;
 
-    fn bit() -> Box<dyn Bit> {
+    fn bit_with(options: &str) -> Box<dyn Bit> {
         let locale = mochi_core::time::LocaleNames::english();
-        create(&Options::new(), &BitContext { id: "media", locale: &locale }).unwrap()
+        create(&toml::from_str(options).unwrap(), &BitContext { id: "media", locale: &locale }).unwrap()
+    }
+
+    fn bit() -> Box<dyn Bit> {
+        bit_with("")
+    }
+
+    fn sample_state() -> MediaState {
+        let Event::Media(Some(state)) = (KIND.sample)().remove(0) else { unreachable!() };
+        state
+    }
+
+    fn at(seconds: i64) -> Event {
+        Event::Time(LocalTime::from_epoch_seconds(1_800_000_000 + seconds))
+    }
+
+    fn ticks(bit: &dyn Bit) -> bool {
+        bit.needs().contains(&Need::Clock { seconds: true })
     }
 
     #[test]
@@ -105,6 +234,8 @@ mod tests {
         assert!(bit.closed().texts().is_empty());
         assert_eq!(bit.tooltip().as_deref(), Some("Nothing playing"));
         assert_eq!(bit.click(Click::Middle), Response::Nothing);
+        assert_eq!((bit.open(), bit.click(Click::Left)), (None, Response::Nothing));
+        assert_eq!(bit.needs(), [Need::Media, Need::Audio]);
     }
 
     #[test]
@@ -127,7 +258,7 @@ mod tests {
     fn live_only_while_playing() {
         let mut bit = bit();
         assert_eq!(bit.live(), None);
-        let Event::Media(Some(mut state)) = (KIND.sample)().remove(0) else { unreachable!() };
+        let mut state = sample_state();
         bit.update(&Event::Media(Some(state.clone())));
         let live = bit.live().unwrap();
         assert_eq!((live.look.texts(), live.level), (vec!["Teardrop — Massive Attack"], Level::Ambient));
@@ -139,8 +270,128 @@ mod tests {
     #[test]
     fn no_slider_without_seeking() {
         let mut bit = bit();
-        let state = MediaState { title: "Radio".into(), can_play_pause: true, ..Default::default() };
+        let state = MediaState { title: "Radio".into(), can_play_pause: true, playing: true, ..Default::default() };
         bit.update(&Event::Media(Some(state)));
         assert_eq!(bit.open().unwrap().actions(), [Action::command("media.play_pause")]);
+        assert!(!ticks(&*bit), "nothing on screen moves");
+    }
+
+    #[test]
+    fn position_ticks_while_playing() {
+        let mut bit = bit();
+        let mut state = sample_state();
+        bit.update(&Event::Media(Some(state.clone())));
+        assert!(ticks(&*bit));
+        assert!(!bit.update(&at(0)), "the first tick only marks when the report holds");
+        assert!(bit.open().unwrap().texts().contains(&"1:35 / 5:30"));
+        assert!(bit.update(&at(2)));
+        assert!(!bit.update(&at(2)), "the same second again changes nothing");
+        assert!(bit.open().unwrap().texts().contains(&"1:37 / 5:30"));
+        let Some(Node::Column { children, .. }) = bit.open() else { panic!("a column") };
+        let slider = children.iter().find_map(|c| match c {
+            Node::Slider { value, .. } => Some(*value),
+            _ => None,
+        });
+        assert_eq!(slider, Some(97.0 / 330.0));
+
+        // Never past the end, and no more ticks once there.
+        assert!(bit.update(&at(10_000)));
+        assert!(bit.open().unwrap().texts().contains(&"5:30 / 5:30"));
+        assert!(!ticks(&*bit));
+
+        // A new report starts over from its own position.
+        state.position_ms = Some(60_000);
+        assert!(bit.update(&Event::Media(Some(state.clone()))));
+        assert!(!bit.update(&at(10_001)));
+        assert!(bit.update(&at(10_003)));
+        assert!(bit.open().unwrap().texts().contains(&"1:02 / 5:30"));
+
+        // Pausing freezes the position and stops the ticks.
+        state.playing = false;
+        state.position_ms = Some(62_500);
+        assert!(bit.update(&Event::Media(Some(state))));
+        assert!(!ticks(&*bit));
+        assert!(!bit.update(&at(10_010)));
+        assert!(bit.open().unwrap().texts().contains(&"1:02 / 5:30"));
+    }
+
+    #[test]
+    fn output_devices() {
+        let mut bit = bit();
+        let audio = (KIND.sample)().remove(1);
+        assert!(bit.update(&audio));
+        assert!(!bit.update(&audio));
+        // Nothing playing, yet the outputs can be switched.
+        assert_eq!(bit.click(Click::Left), Response::ToggleOpen);
+        let open = bit.open().unwrap();
+        assert_eq!(
+            open.actions(),
+            [
+                Action::Command(Invocation::with_arg("media.output", "{speakers}")),
+                Action::Command(Invocation::with_arg("media.output", "{headphones}")),
+            ]
+        );
+        let Node::Column { children, .. } = &open else { panic!("a column") };
+        let Some(Node::Column { children: buttons, .. }) = children.last() else { panic!("a list of buttons") };
+        let filled: Vec<bool> = buttons
+            .iter()
+            .map(|b| match b {
+                Node::Button { filled, .. } => *filled,
+                _ => panic!("a button"),
+            })
+            .collect();
+        assert_eq!(filled, [true, false], "the default is filled");
+
+        let one = AudioState {
+            devices: vec![AudioDevice { id: "{a}".into(), name: "Speakers".into() }],
+            default: Some("{a}".into()),
+        };
+        assert!(bit.update(&Event::Audio(one)));
+        let open = bit.open().unwrap();
+        assert_eq!((open.texts(), open.actions()), (vec!["Nothing playing", "Speakers"], vec![]));
+    }
+
+    #[test]
+    fn lyrics_follow_the_track() {
+        let events = (KIND.sample)();
+        let mut off = bit();
+        off.update(&events[0]);
+        assert!(!off.update(&events[2]), "lyrics are off by default");
+        assert!(!off.needs().iter().any(|n| matches!(n, Need::Output { .. })));
+
+        let mut bit = bit_with("lyrics = true");
+        assert!(!bit.update(&events[2]), "no track, no lyrics");
+        bit.update(&events[0]);
+        let source = Source::Url(
+            "https://lrclib.net/api/get?artist_name=Massive%20Attack&track_name=Teardrop&album_name=Mezzanine\
+             &duration=330"
+                .into(),
+        );
+        assert!(bit.needs().contains(&Need::Output { key: "media:lyrics".into(), source, every_ms: 0 }));
+        assert!(bit.update(&events[2]));
+        assert!(!bit.update(&events[2]));
+        // At 1:35 the second line is sung.
+        let Some(Node::Column { children, .. }) = bit.open() else { panic!("a column") };
+        let lines: Vec<_> = children
+            .iter()
+            .filter_map(|c| match c {
+                Node::Text(t) if t.text.ends_with(" line") => Some((t.text.as_str(), t.bold)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, [("First line", false), ("Second line", true), ("Third line", false)]);
+
+        // The lines move on with the position.
+        bit.update(&at(0));
+        assert!(bit.update(&at(5)));
+        assert!(bit.open().unwrap().texts().contains(&"Third line"));
+
+        // Another track drops the old lyrics; an error shows that none were found.
+        let mut state = sample_state();
+        state.title = "Angel".into();
+        assert!(bit.update(&Event::Media(Some(state))));
+        assert!(!bit.open().unwrap().texts().iter().any(|t| t.ends_with(" line")));
+        assert!(bit.update(&Event::Output { key: "media:lyrics".into(), result: Err("Not found".into()) }));
+        assert!(bit.open().unwrap().texts().contains(&"No lyrics found"));
     }
 }

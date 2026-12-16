@@ -62,10 +62,11 @@ pub fn now() -> LocalTime {
     now_with_millis().0
 }
 
-/// The local date and time, and the milliseconds into the current second.
+/// The local date and time with its UTC offset, and the milliseconds into the current second.
 pub fn now_with_millis() -> (LocalTime, u16) {
+    let utc = unsafe { windows::Win32::System::SystemInformation::GetSystemTime() };
     let t = unsafe { GetLocalTime() };
-    let time = LocalTime {
+    let read = |t: &windows::Win32::Foundation::SYSTEMTIME| LocalTime {
         year: t.wYear,
         month: t.wMonth as u8,
         day: t.wDay as u8,
@@ -73,8 +74,12 @@ pub fn now_with_millis() -> (LocalTime, u16) {
         hour: t.wHour as u8,
         minute: t.wMinute as u8,
         second: t.wSecond as u8,
+        utc_offset_minutes: 0,
     };
-    (time, t.wMilliseconds)
+    // Offsets are whole quarter hours; rounding absorbs a second boundary between the two reads.
+    let difference = read(&t).epoch_seconds() - read(&utc).epoch_seconds();
+    let offset = ((difference as f64 / 900.0).round() * 15.0) as i16;
+    (LocalTime { utc_offset_minutes: offset, ..read(&t) }, t.wMilliseconds)
 }
 
 #[cfg(test)]

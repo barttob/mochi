@@ -1,9 +1,9 @@
-//! Hover, keyboard focus and activation for the controls of an open look, shared by popovers and the Blob.
+//! Hover, keyboard focus, activation and typing for the controls of an open look, shared by popovers and the Blob.
 
 use mochi_core::command::{Action, Invocation};
 use mochi_glaze::Palette;
 
-use crate::{DrawOp, Hit, HitTarget, Laid};
+use crate::{DrawOp, Hit, HitTarget, Laid, RectF};
 
 /// How far a slider moves per arrow key.
 pub const SLIDER_STEP: f32 = 0.05;
@@ -40,37 +40,116 @@ pub fn draw(
     }
     ops.extend(laid.ops.iter().cloned().map(|op| op.offset(dx, dy)));
     if let Some(hit) = focus.and_then(|f| laid.hits.get(f)) {
-        ops.push(DrawOp::Stroke {
-            rect: hit.rect.offset(dx, dy).inset(-1.0),
-            radius,
-            colour: palette.focus,
-            width: 2.0,
-        });
+        let rect = hit.rect.offset(dx, dy);
+        ops.push(DrawOp::Stroke { rect: rect.inset(-1.0), radius, colour: palette.focus, width: 2.0 });
+        if let HitTarget::Input { caret_x, .. } = hit.target {
+            let caret = RectF::new(rect.x + caret_x, rect.y + 5.0, 1.5, (rect.h - 10.0).max(1.0));
+            ops.push(DrawOp::Fill { rect: caret, radius: 0.0, colour: palette.text });
+        }
     }
     ops
 }
 
-/// What activating a control does: a button's action, or a slider's command with the value under `at_x` (DIPs
-/// in the laid-out element) or, from the keyboard, its value moved by `step`.
-pub fn action(hit: &Hit, at_x: Option<f32>, step: f32) -> Action {
+/// What clicking or pressing Enter on a control does: a button's action, or a slider's command with the value
+/// under `at_x` (DIPs in the laid-out element) or, from the keyboard, its value moved by `step`. A text field does
+/// nothing (clicking it gives it focus; see `submit` for Enter).
+pub fn action(hit: &Hit, at_x: Option<f32>, step: f32) -> Option<Action> {
     match &hit.target {
-        HitTarget::Action(action) => action.clone(),
+        HitTarget::Action(action) => Some(action.clone()),
         HitTarget::Slider { track, command, value } => {
             let value = match at_x {
                 Some(x) => (x - track.x) / track.w.max(1.0),
                 None => value + step,
             };
-            Action::Command(Invocation::with_arg(command.clone(), format!("{:.3}", value.clamp(0.0, 1.0))))
+            Some(Action::Command(Invocation::with_arg(command.clone(), format!("{:.3}", value.clamp(0.0, 1.0)))))
         }
+        HitTarget::Input { .. } => None,
     }
 }
 
+const VK_BACK: u16 = 0x08;
+const VK_RETURN: u16 = 0x0D;
+const VK_ESCAPE: u16 = 0x1B;
+const VK_SPACE: u16 = 0x20;
+
+/// What key `vk` does in text field `hit`: the actions to run when the field takes the key, or None when the key
+/// is for the surface (Escape in an empty field closes it, arrows and Tab move focus).
+pub fn field_key(hit: &Hit, vk: u16) -> Option<Vec<Action>> {
+    if !is_input(hit) {
+        return None;
+    }
+    match vk {
+        VK_BACK => Some(erased(hit).into_iter().collect()),
+        VK_RETURN => Some(submit(hit)),
+        // Space arrives as a character too.
+        VK_SPACE => Some(Vec::new()),
+        VK_ESCAPE => cleared(hit).map(|clear| vec![clear]),
+        _ => None,
+    }
+}
+
+/// Where a typed character goes: the focused text field, else the first one.
+pub fn typing_target(laid: &Laid, focus: Option<usize>) -> Option<usize> {
+    focus.filter(|&f| laid.hits.get(f).is_some_and(is_input)).or_else(|| first_input(laid))
+}
+
+/// Whether `hit` is a text field.
+pub fn is_input(hit: &Hit) -> bool {
+    matches!(hit.target, HitTarget::Input { .. })
+}
+
+/// The first text field, where typing goes when no field has focus.
+pub fn first_input(laid: &Laid) -> Option<usize> {
+    laid.hits.iter().position(is_input)
+}
+
+fn change(hit: &Hit, edit: impl FnOnce(&str) -> String) -> Option<Action> {
+    let HitTarget::Input { value, on_change, .. } = &hit.target else { return None };
+    let next = edit(value);
+    (next != *value).then(|| Action::Command(Invocation::with_arg(on_change.clone(), next)))
+}
+
+/// Typing `ch` into a text field. Control characters type nothing.
+pub fn typed(hit: &Hit, ch: char) -> Option<Action> {
+    if ch.is_control() {
+        return None;
+    }
+    change(hit, |value| format!("{value}{ch}"))
+}
+
+/// Backspace in a text field: the last character goes.
+pub fn erased(hit: &Hit) -> Option<Action> {
+    change(hit, |value| {
+        let mut value = value.to_string();
+        value.pop();
+        value
+    })
+}
+
+/// Escape in a text field with text in it: the text goes. None when it is already empty.
+pub fn cleared(hit: &Hit) -> Option<Action> {
+    change(hit, |_| String::new())
+}
+
+/// Enter in a text field: its `on_submit` with the text, then the field emptied. Nothing for an empty field.
+pub fn submit(hit: &Hit) -> Vec<Action> {
+    let HitTarget::Input { value, on_change, on_submit: Some(submit), .. } = &hit.target else { return Vec::new() };
+    if value.trim().is_empty() {
+        return Vec::new();
+    }
+    vec![
+        Action::Command(Invocation::with_arg(submit.clone(), value.trim())),
+        Action::Command(Invocation::with_arg(on_change.clone(), "")),
+    ]
+}
+
 /// Whether an open look stays open after `action`: ones that change what it shows keep it; ones that leave for
-/// another program, act on a window or on the PC close it.
+/// another program, act on a window or on the PC, or put something on the clipboard to paste elsewhere close it.
 pub fn keeps_open(action: &Action) -> bool {
     match action {
         Action::Command(invocation) => {
-            !(invocation.name.starts_with("power.") || invocation.name.starts_with("window."))
+            let name = invocation.name.as_str();
+            !(name.starts_with("power.") || name.starts_with("window.") || name == "clipboard.copy")
         }
         Action::Open(_) | Action::Run(_) => false,
     }
@@ -79,7 +158,6 @@ pub fn keeps_open(action: &Action) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RectF;
 
     #[test]
     fn focus_wraps() {
@@ -101,9 +179,42 @@ mod tests {
             },
             label: "Position".into(),
         };
-        assert_eq!(action(&hit, Some(35.0), 0.0), Action::Command(Invocation::with_arg("media.seek", "0.250")));
-        assert_eq!(action(&hit, None, SLIDER_STEP), Action::Command(Invocation::with_arg("media.seek", "0.550")));
-        assert_eq!(action(&hit, None, 1.0), Action::Command(Invocation::with_arg("media.seek", "1.000")));
+        let seek = |arg: &str| Some(Action::Command(Invocation::with_arg("media.seek", arg)));
+        assert_eq!(action(&hit, Some(35.0), 0.0), seek("0.250"));
+        assert_eq!(action(&hit, None, SLIDER_STEP), seek("0.550"));
+        assert_eq!(action(&hit, None, 1.0), seek("1.000"));
+    }
+
+    #[test]
+    fn typing_in_a_text_field() {
+        let field = |value: &str, submit: Option<&str>| Hit {
+            rect: RectF::new(0.0, 0.0, 200.0, 28.0),
+            target: HitTarget::Input {
+                value: value.into(),
+                on_change: "bit.clip.search".into(),
+                on_submit: submit.map(String::from),
+                caret_x: 8.0,
+            },
+            label: "Search".into(),
+        };
+        let search = |arg: &str| Action::Command(Invocation::with_arg("bit.clip.search", arg));
+        assert_eq!(typed(&field("ca", None), 't'), Some(search("cat")));
+        assert_eq!(typed(&field("ca", None), '\r'), None, "control characters type nothing");
+        assert_eq!(erased(&field("cat", None)), Some(search("ca")));
+        assert_eq!(erased(&field("", None)), None);
+        assert_eq!((cleared(&field("cat", None)), cleared(&field("", None))), (Some(search("")), None));
+        assert_eq!(action(&field("cat", None), Some(3.0), 0.0), None, "clicking only focuses");
+        assert_eq!(
+            submit(&field(" call Ana at 5pm ", Some("reminders.add"))),
+            [Action::Command(Invocation::with_arg("reminders.add", "call Ana at 5pm")), search("")]
+        );
+        assert!(submit(&field("  ", Some("reminders.add"))).is_empty());
+        assert!(submit(&field("cat", None)).is_empty());
+        assert_eq!(field_key(&field("cat", None), VK_BACK), Some(vec![search("ca")]));
+        assert_eq!(field_key(&field("cat", None), VK_ESCAPE), Some(vec![search("")]));
+        assert_eq!(field_key(&field("", None), VK_ESCAPE), None, "an empty field lets Escape close");
+        assert_eq!(field_key(&field("cat", None), VK_SPACE), Some(vec![]));
+        assert_eq!(field_key(&field("cat", None), 0x28), None);
     }
 
     #[test]
@@ -116,5 +227,7 @@ mod tests {
         assert!(!keeps_open(&Action::command("window.close")));
         assert!(!keeps_open(&Action::Open("ms-settings:".into())));
         assert!(!keeps_open(&Action::Run("notepad".into())));
+        assert!(!keeps_open(&Action::command("clipboard.copy")), "copying closes, to paste elsewhere");
+        assert!(keeps_open(&Action::command("clipboard.pin")));
     }
 }

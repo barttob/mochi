@@ -31,6 +31,8 @@ mochi-blob = { path = "surfaces/blob" }
 # Microsoft's own bindings for every system call (docs/decisions/0001-workspace-and-dependencies.md).
 windows = "0.62"
 windows-numerics = "0.3"
+# The base of `windows`, for its `#[implement]` and `#[interface]` COM macros (mochi-windows only).
+windows-core = "0.62"
 # mochi.toml: the standard TOML reader, with spans so errors can name the line (docs/decisions/0008-config.md).
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }

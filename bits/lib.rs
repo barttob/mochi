@@ -2,17 +2,31 @@
 
 pub mod bit;
 pub mod format;
+pub mod json;
 pub mod options;
 pub mod resolve;
 
+pub mod calendar;
+pub mod clipboard;
 pub mod clock;
 pub mod custom;
 pub mod media;
 pub mod power;
 pub mod system;
+pub mod timers;
 pub mod window;
 
 pub use bit::{Activity, Bit, BitContext, Click, Kind, Level, Response};
 
 /// Every kind of Bit. The name is what mochi.toml uses, as a Bit id or as `type = "<name>"`.
-pub const KINDS: &[Kind] = &[clock::KIND, window::KIND, media::KIND, system::KIND, power::KIND, custom::KIND];
+pub const KINDS: &[Kind] = &[
+    clock::KIND,
+    window::KIND,
+    media::KIND,
+    system::KIND,
+    power::KIND,
+    custom::KIND,
+    timers::KIND,
+    clipboard::KIND,
+    calendar::KIND,
+];

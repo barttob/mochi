@@ -69,6 +69,7 @@ fn obey(watcher: &mut MediaWatcher, command: ServiceCommand) {
         ServiceCommand::MediaNext => watcher.skip_next(),
         ServiceCommand::MediaPrevious => watcher.skip_previous(),
         ServiceCommand::MediaSeek(fraction) => watcher.seek(fraction),
-        ServiceCommand::Refresh => Ok(()),
+        // Refresh is handled by the caller; other services' commands never come here.
+        _ => Ok(()),
     };
 }

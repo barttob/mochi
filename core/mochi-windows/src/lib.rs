@@ -1,7 +1,10 @@
 //! Every Windows system call Mochi makes, wrapped in safe functions; no other crate may use unsafe code.
 
 pub mod appbar;
+pub mod audio;
+pub mod clipboard;
 pub mod colours;
+mod com;
 pub mod composition;
 pub mod elevation;
 pub mod filewatch;

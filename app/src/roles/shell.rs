@@ -400,6 +400,43 @@ impl Controller {
                 }
                 Ok(())
             }
+            "media.output" => {
+                match arg {
+                    Some(id) => self.to_service(|n| *n == Need::Audio, ServiceCommand::SetOutput(id.to_string())),
+                    None => eprintln!("mochi: media.output needs a device id"),
+                }
+                Ok(())
+            }
+            "clipboard.copy" | "clipboard.pin" | "clipboard.unpin" | "clipboard.remove" | "clipboard.clear" => {
+                let id = arg.and_then(|a| a.parse::<u64>().ok());
+                let command = match (invocation.name.as_str(), id) {
+                    ("clipboard.clear", _) => Some(ServiceCommand::ClipClear),
+                    ("clipboard.copy", Some(id)) => Some(ServiceCommand::ClipCopy(id)),
+                    ("clipboard.pin", Some(id)) => Some(ServiceCommand::ClipPin(id, true)),
+                    ("clipboard.unpin", Some(id)) => Some(ServiceCommand::ClipPin(id, false)),
+                    ("clipboard.remove", Some(id)) => Some(ServiceCommand::ClipRemove(id)),
+                    _ => None,
+                };
+                match command {
+                    Some(command) => self.to_service(|n| matches!(n, Need::Clipboard { .. }), command),
+                    None => eprintln!("mochi: {} needs an entry id", invocation.name),
+                }
+                Ok(())
+            }
+            "reminders.add" | "reminders.remove" => {
+                let command = match (invocation.name.as_str(), arg) {
+                    ("reminders.add", Some(text)) if !text.trim().is_empty() => {
+                        Some(ServiceCommand::ReminderAdd(text.trim().to_string()))
+                    }
+                    ("reminders.remove", Some(id)) => id.parse().ok().map(ServiceCommand::ReminderRemove),
+                    _ => None,
+                };
+                match command {
+                    Some(command) => self.to_service(|n| *n == Need::Reminders, command),
+                    None => eprintln!("mochi: {} needs text, or a reminder's id", invocation.name),
+                }
+                Ok(())
+            }
             "window.minimise" | "window.maximise" | "window.pin" | "window.close" => {
                 let Some(id) = window_target() else { return };
                 match invocation.name.as_str() {
@@ -450,6 +487,16 @@ impl Controller {
         };
         if let Err(error) = result {
             eprintln!("mochi: {invocation}: {error}");
+        }
+    }
+
+    /// Hands `command` to the running service whose need matches; says so when none runs (no Bit needs it).
+    fn to_service(&self, matches: impl Fn(&Need) -> bool, command: ServiceCommand) {
+        match self.needs.iter().find(|need| matches(need)) {
+            Some(need) => {
+                self.services.command(need, command);
+            }
+            None => eprintln!("mochi: no Bit on screen uses that service"),
         }
     }
 

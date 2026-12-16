@@ -10,6 +10,141 @@ pub struct LocalTime {
     pub hour: u8,
     pub minute: u8,
     pub second: u8,
+    /// Minutes the local clock is ahead of UTC (negative behind), e.g. 60 for Central European Time.
+    pub utc_offset_minutes: i16,
+}
+
+impl LocalTime {
+    /// Seconds since 1970-01-01 00:00 on the local clock (not UTC): for ordering and differences of local times.
+    pub fn epoch_seconds(&self) -> i64 {
+        let days = days_from_civil(i64::from(self.year), u32::from(self.month), u32::from(self.day));
+        days * 86_400 + i64::from(self.hour) * 3600 + i64::from(self.minute) * 60 + i64::from(self.second.min(59))
+    }
+
+    /// The local time `seconds` after 1970-01-01 00:00, with its weekday.
+    pub fn from_epoch_seconds(seconds: i64) -> Self {
+        let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+        let (year, month, day) = civil_from_days(days);
+        Self {
+            year: year as u16,
+            month: month as u8,
+            day: day as u8,
+            // 1970-01-01 was a Thursday.
+            weekday: (days + 4).rem_euclid(7) as u8,
+            hour: (rest / 3600) as u8,
+            minute: (rest % 3600 / 60) as u8,
+            second: (rest % 60) as u8,
+            utc_offset_minutes: 0,
+        }
+    }
+
+    /// This time moved by `seconds`, keeping its UTC offset.
+    pub fn plus_seconds(&self, seconds: i64) -> Self {
+        Self { utc_offset_minutes: self.utc_offset_minutes, ..Self::from_epoch_seconds(self.epoch_seconds() + seconds) }
+    }
+
+    /// The local time of `utc_seconds` (seconds since 1970-01-01 00:00 UTC) at this time's UTC offset.
+    pub fn local_of_utc(&self, utc_seconds: i64) -> Self {
+        let local = utc_seconds + i64::from(self.utc_offset_minutes) * 60;
+        Self { utc_offset_minutes: self.utc_offset_minutes, ..Self::from_epoch_seconds(local) }
+    }
+
+    /// `hour:minute` on a date of the proleptic Gregorian calendar, with its weekday and no UTC offset; None when
+    /// the date or time does not exist.
+    pub fn on_date(year: u16, month: u8, day: u8, hour: u8, minute: u8) -> Option<Self> {
+        let valid =
+            (1..=12).contains(&month) && (1..=days_in_month(year, month)).contains(&day) && hour < 24 && minute < 60;
+        valid.then(|| {
+            let midnight = days_from_civil(i64::from(year), u32::from(month), u32::from(day)) * 86_400;
+            Self::from_epoch_seconds(midnight + i64::from(hour) * 3600 + i64::from(minute) * 60)
+        })
+    }
+
+    /// Midnight at the start of this day.
+    pub fn start_of_day(&self) -> Self {
+        Self { hour: 0, minute: 0, second: 0, ..*self }
+    }
+
+    /// `2026-12-17T17:05`, the form reminders are saved in (seconds are dropped).
+    pub fn to_iso(&self) -> String {
+        format!("{:04}-{:02}-{:02}T{:02}:{:02}", self.year, self.month, self.day, self.hour, self.minute)
+    }
+
+    /// Reads `to_iso`'s form, with or without `:ss`.
+    pub fn from_iso(text: &str) -> Option<Self> {
+        let (date, time) = text.trim().split_once('T')?;
+        let mut d = date.split('-').map(str::parse::<u32>);
+        let (year, month, day) = (d.next()?.ok()?, d.next()?.ok()?, d.next()?.ok()?);
+        let mut t = time.split(':').map(str::parse::<u32>);
+        let (hour, minute) = (t.next()?.ok()?, t.next()?.ok()?);
+        let second = t.next().transpose().ok()?.unwrap_or(0);
+        let valid = (1..=12).contains(&month)
+            && (1..=days_in_month(year as u16, month as u8) as u32).contains(&day)
+            && hour < 24
+            && minute < 60
+            && second < 60;
+        valid.then(|| {
+            let midnight = days_from_civil(i64::from(year), month, day) * 86_400;
+            Self::from_epoch_seconds(midnight + i64::from(hour * 3600 + minute * 60 + second))
+        })
+    }
+}
+
+pub fn is_leap_year(year: u16) -> bool {
+    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+}
+
+pub fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Day of the week, 0 for Sunday (Sakamoto's method).
+pub fn weekday(year: u16, month: u8, day: u8) -> u8 {
+    const T: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = u32::from(year) - u32::from(month < 3);
+    ((y + y / 4 - y / 100 + y / 400 + T[usize::from(month - 1)] + u32::from(day)) % 7) as u8
+}
+
+/// The month `delta` months from `(year, month)`.
+pub fn step_month(year: u16, month: u8, delta: i32) -> (u16, u8) {
+    let index = i32::from(year) * 12 + i32::from(month) - 1 + delta;
+    ((index.div_euclid(12)) as u16, (index.rem_euclid(12) + 1) as u8)
+}
+
+/// The month's days laid out in weeks starting at `first_weekday`: None for the blanks before the 1st.
+pub fn month_cells(year: u16, month: u8, first_weekday: u8) -> Vec<Option<u8>> {
+    let blanks = (weekday(year, month, 1) + 7 - first_weekday % 7) % 7;
+    let mut cells = vec![None; usize::from(blanks)];
+    cells.extend((1..=days_in_month(year, month)).map(Some));
+    cells
+}
+
+/// Days from 1970-01-01 to a date of the proleptic Gregorian calendar (Howard Hinnant's algorithm).
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let yoe = year - era * 400;
+    let month = i64::from(month);
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 
 /// The user's locale, read once from Windows. Day arrays start with Sunday.
@@ -76,7 +211,61 @@ pub fn parse_duration(text: &str) -> Option<std::time::Duration> {
 mod tests {
     use std::time::Duration;
 
-    use super::parse_duration;
+    use super::*;
+
+    #[test]
+    fn local_time_arithmetic() {
+        let t = LocalTime {
+            year: 2026,
+            month: 12,
+            day: 31,
+            weekday: 4,
+            hour: 23,
+            minute: 59,
+            second: 30,
+            ..Default::default()
+        };
+        assert_eq!(LocalTime::from_epoch_seconds(t.epoch_seconds()), t);
+        let warsaw = LocalTime { utc_offset_minutes: 60, ..t };
+        assert_eq!(warsaw.local_of_utc(t.epoch_seconds()).hour, 0, "23:59 UTC is past midnight in Warsaw");
+        assert_eq!(warsaw.plus_seconds(1).utc_offset_minutes, 60);
+        let next = t.plus_seconds(45);
+        assert_eq!((next.year, next.month, next.day, next.weekday, next.minute, next.second), (2027, 1, 1, 5, 0, 15));
+        assert_eq!(LocalTime::from_epoch_seconds(0).weekday, 4, "1970-01-01 was a Thursday");
+        let leap = LocalTime::from_iso("2028-02-29T08:05").unwrap();
+        assert_eq!((leap.weekday, leap.to_iso()), (2, "2028-02-29T08:05".to_string()));
+        assert_eq!(LocalTime::from_iso("2026-12-17T17:05:09").unwrap().second, 9);
+        for bad in ["2027-02-29T00:00", "2026-13-01T00:00", "2026-12-17 17:05", "2026-12-17T24:00", "x"] {
+            assert_eq!(LocalTime::from_iso(bad), None, "{bad}");
+        }
+        assert_eq!(t.start_of_day().epoch_seconds() % 86_400, 0);
+    }
+
+    #[test]
+    fn calendar_arithmetic() {
+        assert_eq!(weekday(2026, 2, 1), 0);
+        assert_eq!(weekday(2026, 12, 16), 3);
+        assert_eq!(days_in_month(2024, 2), 29);
+        assert_eq!(days_in_month(2100, 2), 28);
+        assert!(is_leap_year(2000) && !is_leap_year(1900));
+        assert_eq!(step_month(2026, 1, -1), (2025, 12));
+        assert_eq!(step_month(2026, 12, 1), (2027, 1));
+        assert_eq!(step_month(2026, 5, 0), (2026, 5));
+        let christmas = LocalTime::on_date(2026, 12, 24, 9, 30).unwrap();
+        assert_eq!((christmas.weekday, christmas.to_iso()), (4, "2026-12-24T09:30".to_string()));
+        assert_eq!(LocalTime::on_date(2027, 2, 29, 9, 0), None);
+        assert_eq!(LocalTime::on_date(2026, 12, 24, 24, 0), None);
+    }
+
+    #[test]
+    fn month_grid_follows_first_weekday() {
+        let sunday_first = month_cells(2026, 2, 0);
+        assert_eq!(sunday_first[0], Some(1));
+        assert_eq!(sunday_first.len(), 28);
+        let monday_first = month_cells(2026, 2, 1);
+        assert_eq!(&monday_first[..7], &[None, None, None, None, None, None, Some(1)]);
+        assert_eq!(monday_first.last(), Some(&Some(28)));
+    }
 
     #[test]
     fn reads_durations() {

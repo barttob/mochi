@@ -622,9 +622,15 @@ impl Inner {
         let Some(hit) = self.laid.hits.get(index) else { return };
         let s = island.placement.scale;
         let x = at_x.map(|x| (x as f32 - island.boxed.x as f32) / s - self.offset.0);
-        let action = controls::action(hit, x, step);
+        let Some(action) = controls::action(hit, x, step) else {
+            // A text field: clicking it gives it focus.
+            self.focus = Some(index);
+            self.refresh();
+            return;
+        };
         if self.open && !controls::keeps_open(&action) {
-            self.close(false);
+            // Back to the window the user came from, so a copy can be pasted there.
+            self.close(true);
         }
         self.emit(Outgoing::Action(action));
     }
@@ -693,6 +699,22 @@ impl Inner {
                 }
             }
             WindowEvent::Activated(false) if self.open && !self.by_hover => self.close(false),
+            WindowEvent::Char(ch) if self.open => {
+                let Some(target) = controls::typing_target(&self.laid, self.focus) else { return };
+                self.focus = Some(target);
+                match controls::typed(&self.laid.hits[target], ch) {
+                    Some(action) => self.emit(Outgoing::Action(action)),
+                    None => self.refresh(),
+                }
+            }
+            WindowEvent::Key { vk, .. }
+                if self.open
+                    && let Some(actions) = self.focus.and_then(|f| controls::field_key(&self.laid.hits[f], vk)) =>
+            {
+                for action in actions {
+                    self.emit(Outgoing::Action(action));
+                }
+            }
             WindowEvent::Key { vk, modifiers } if self.open => {
                 let count = self.laid.hits.len();
                 let tabs = self.tabs().len();

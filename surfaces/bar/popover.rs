@@ -157,10 +157,17 @@ impl Popover {
 
     /// Activates control `index`, clicked at `at_x` DIPs from the popover's left or, from the keyboard, with a
     /// slider moved by `step`.
-    fn activate(&mut self, env: &Env, index: usize, at_x: Option<f32>, step: f32) -> Request {
+    fn activate(&mut self, env: &Env, theme: &Theme, index: usize, at_x: Option<f32>, step: f32) -> Request {
         let Some(hit) = self.laid.hits.get(index) else { return Request::Nothing };
-        let action = controls::action(hit, at_x.map(|x| x - PAD), step);
-        self.run(env, action)
+        match controls::action(hit, at_x.map(|x| x - PAD), step) {
+            Some(action) => self.run(env, action),
+            None => {
+                // A text field: clicking it gives it focus.
+                self.focus = Some(index);
+                let _ = self.paint(env, theme);
+                Request::Nothing
+            }
+        }
     }
 
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
@@ -181,9 +188,28 @@ impl Popover {
                 Request::Nothing
             }
             WindowEvent::Click { button: MouseButton::Left, x, y } => match self.hit_at(x, y) {
-                Some(i) => self.activate(env, i, Some(x as f32 / self.scale()), 0.0),
+                Some(i) => self.activate(env, theme, i, Some(x as f32 / self.scale()), 0.0),
                 None => Request::Nothing,
             },
+            WindowEvent::Char(ch) => {
+                let Some(target) = controls::typing_target(&self.laid, self.focus) else { return Request::Nothing };
+                self.focus = Some(target);
+                match controls::typed(&self.laid.hits[target], ch) {
+                    Some(action) => env.emit(Outgoing::Action(action)),
+                    None => {
+                        let _ = self.paint(env, theme);
+                    }
+                }
+                Request::Nothing
+            }
+            WindowEvent::Key { vk, .. }
+                if let Some(actions) = self.focus.and_then(|f| controls::field_key(&self.laid.hits[f], vk)) =>
+            {
+                for action in actions {
+                    env.emit(Outgoing::Action(action));
+                }
+                Request::Nothing
+            }
             WindowEvent::Key { vk, modifiers } => {
                 let count = self.laid.hits.len();
                 let step = match vk {
@@ -200,7 +226,7 @@ impl Popover {
                 match vk {
                     VK_ESCAPE => Request::Close { lost_focus: false },
                     VK_RETURN | VK_SPACE => match self.focus {
-                        Some(i) => self.activate(env, i, None, 0.0),
+                        Some(i) => self.activate(env, theme, i, None, 0.0),
                         None => Request::Nothing,
                     },
                     VK_LEFT | VK_RIGHT => {
@@ -210,7 +236,7 @@ impl Popover {
                             .and_then(|i| self.laid.hits.get(i))
                             .is_some_and(|h| matches!(h.target, HitTarget::Slider { .. }));
                         match self.focus {
-                            Some(i) if on_slider => self.activate(env, i, None, delta),
+                            Some(i) if on_slider => self.activate(env, theme, i, None, delta),
                             _ => {
                                 self.focus = controls::step_focus(self.focus, delta.signum() as i32, count);
                                 let _ = self.paint(env, theme);
