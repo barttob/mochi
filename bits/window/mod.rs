@@ -36,6 +36,10 @@ struct Window {
 }
 
 impl Bit for Window {
+    fn title(&self) -> String {
+        "Window".into()
+    }
+
     fn needs(&self) -> Vec<Need> {
         vec![Need::Foreground]
     }

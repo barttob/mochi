@@ -22,7 +22,6 @@ fn main() -> ExitCode {
     };
     let result = match role {
         Role::Shell(options) => roles::shell::run(options),
-        Role::Blob(options) => roles::blob::run(options),
         Role::Run(line) => roles::run::run(&line),
         Role::Commands => roles::run::list(),
         Role::Render(options) => roles::render::run(options),

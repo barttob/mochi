@@ -45,13 +45,6 @@ impl Rgba {
     }
 }
 
-/// A size in device-independent pixels (1/96 inch); multiply by the screen scale for physical pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DipSize {
-    pub width: f32,
-    pub height: f32,
-}
-
 /// A spring Windows runs on its own: `period_ms` is one oscillation, `damping_ratio` 1.0 means no overshoot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
@@ -59,47 +52,19 @@ pub struct Spring {
     pub period_ms: f32,
 }
 
+/// The springs things open and close with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motion {
+    /// Bouncy: growing feels alive.
     pub open: Spring,
+    /// Calm: shrinking settles without wobble.
     pub close: Spring,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BlobShape {
-    /// Size while nothing is happening; drawn as a pill.
-    pub rest: DipSize,
-    /// Size when opened by click or shortcut.
-    pub open: DipSize,
-    /// Corner radius of the open Blob, in DIPs.
-    pub open_radius: f32,
-    /// Gap between the screen's top edge and the Blob, in DIPs.
-    pub top_gap: f32,
-}
-
-/// The phase 0 Blob's look.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Glaze {
-    /// Laid over the blurred backdrop so the Blob reads on any wallpaper.
-    pub tint: Rgba,
-    pub blob: BlobShape,
-    pub motion: Motion,
-}
-
-impl Glaze {
-    /// The default look.
+impl Motion {
     pub const MOCHI: Self = Self {
-        tint: Rgba { r: 18, g: 18, b: 22, a: 150 },
-        blob: BlobShape {
-            rest: DipSize { width: 200.0, height: 36.0 },
-            open: DipSize { width: 440.0, height: 180.0 },
-            open_radius: 28.0,
-            top_gap: 8.0,
-        },
-        motion: Motion {
-            open: Spring { damping_ratio: 0.62, period_ms: 55.0 },
-            close: Spring { damping_ratio: 0.9, period_ms: 45.0 },
-        },
+        open: Spring { damping_ratio: 0.62, period_ms: 55.0 },
+        close: Spring { damping_ratio: 0.9, period_ms: 45.0 },
     };
 }
 
@@ -167,7 +132,7 @@ impl Default for Theme {
             icon_font: "Segoe Fluent Icons".into(),
             font_size: 13.0,
             motion: true,
-            springs: Glaze::MOCHI.motion,
+            springs: Motion::MOCHI,
         }
     }
 }

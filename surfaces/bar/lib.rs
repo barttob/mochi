@@ -2,7 +2,8 @@
 //!
 //! `Host` owns every Bar on every screen. It runs on the interface thread: services' events and commands come in
 //! through its methods, and what users ask for (clicks, keys) goes out as `Outgoing` items, which the app collects
-//! with `take_outgoing` after the Host wakes it. Window handlers never call back into the app directly.
+//! with `take_outgoing` after the Host wakes it. Window handlers never call back into the app directly. One Bar may
+//! keep a gap for the Blob, which the app hands on to the Blob as a `Slot`.
 
 pub mod geometry;
 
@@ -15,9 +16,10 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 
 use mochi_bits::resolve::Spec;
-use mochi_core::command::{Action, Invocation};
-use mochi_core::config::Config;
+use mochi_core::command::{Invocation, Outgoing};
+use mochi_core::config::{BlobStyle, Config};
 use mochi_core::events::{Event, Need};
+use mochi_core::geometry::Slot;
 use mochi_core::time::LocaleNames;
 use mochi_glaze::Theme;
 use mochi_windows::composition::Compositor;
@@ -28,14 +30,6 @@ use mochi_windows::window::{Waker, WindowEvent};
 use bar::Bar;
 use popover::Popover;
 use tooltip::Tooltip;
-
-/// Something the app must do for the Host.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Outgoing {
-    Action(Action),
-    /// Bars were shown or hidden (a fullscreen app came or went): ask `needs` again.
-    NeedsChanged,
-}
 
 /// Which of the Host's windows an event is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,18 +88,6 @@ struct Inner {
     /// The popover that just closed because its window lost focus, and when: a click on its own pill right after
     /// must not open it again.
     just_closed: Option<(u32, usize, std::time::Instant)>,
-}
-
-fn latest_key(event: &Event) -> Option<String> {
-    Some(match event {
-        Event::Time(_) => "time".into(),
-        Event::Foreground(_) => "foreground".into(),
-        Event::Media(_) => "media".into(),
-        Event::System(_) => "system".into(),
-        Event::Power(_) => "power".into(),
-        Event::Output { key, .. } => format!("output:{key}"),
-        Event::Config(_) | Event::Command(_) => return None,
-    })
 }
 
 /// Every Bar, popover and tooltip. Cheap to clone.
@@ -184,7 +166,7 @@ impl Host {
     /// Gives an event to every Bit and redraws what changed.
     pub fn event(&self, event: &Event) {
         self.with(|inner| {
-            if let Some(key) = latest_key(event) {
+            if let Some(key) = event.state_key() {
                 inner.latest.insert(key, event.clone());
             }
             let theme = inner.theme.clone();
@@ -195,9 +177,14 @@ impl Host {
         });
     }
 
-    /// Handles `bit.<id>.*` and `bar.focus`; returns false for commands the app must handle.
+    /// Handles `bar.focus` and `bit.<id>.*` for Bits on a Bar; returns false when it has nothing to do with them.
     pub fn command(&self, invocation: &Invocation) -> bool {
         self.with(|inner| inner.command(invocation))
+    }
+
+    /// The gap a visible Bar keeps for the Blob, if any.
+    pub fn blob_slot(&self) -> Option<Slot> {
+        self.with(|inner| inner.bars.iter().find_map(Bar::blob_slot))
     }
 
     /// Every service the Bits on visible Bars need.
@@ -261,18 +248,25 @@ impl Inner {
         self.bars.clear();
         let Some(config) = self.config.clone() else { return };
         let monitors = monitors::all();
+        // The Blob's gap: on the main screen only, and as good as none when the Blob hides at rest.
+        let gap = match config.blob.style {
+            BlobStyle::Hidden => 0.0,
+            BlobStyle::Pill | BlobStyle::Notch => *config.blob.width.get_ref(),
+        };
         for bar_config in config.bar.values() {
             let screens: Vec<_> = match bar_config.screens {
                 mochi_core::config::Screens::All => monitors.iter().collect(),
                 mochi_core::config::Screens::Main => monitors.iter().take(1).collect(),
             };
-            for monitor in screens {
+            for (index, monitor) in screens.into_iter().enumerate() {
                 let id = self.fresh_id();
+                let blob = (index == 0).then_some(gap);
                 match Bar::new(
                     &self.env,
                     id,
                     monitor.clone(),
                     bar_config.clone(),
+                    blob,
                     &self.specs,
                     &self.theme,
                     &self.locale,
@@ -288,7 +282,7 @@ impl Inner {
                 }
             }
         }
-        self.env.emit(Outgoing::NeedsChanged);
+        self.env.emit(Outgoing::Rearranged);
     }
 
     fn bar_index(&self, id: u32) -> Option<usize> {
@@ -317,19 +311,19 @@ impl Inner {
                     .into_iter()
                     .chain(0..self.bars.len())
                     .find_map(|i| self.bars[i].pill_of(id).map(|p| (i, p)));
-                if let Some((bar, pill)) = found {
-                    self.toggle_popover(bar, pill, false);
-                }
+                let Some((bar, pill)) = found else { return false };
+                self.toggle_popover(bar, pill, false);
                 true
             }
             "refresh" => false,
             _ => {
                 let theme = self.theme.clone();
+                let mut found = false;
                 for bar in &mut self.bars {
-                    bar.bit_command(&self.env, &theme, id, name, invocation.arg.as_deref());
+                    found |= bar.bit_command(&self.env, &theme, id, name, invocation.arg.as_deref());
                 }
                 self.refresh_popover();
-                true
+                found
             }
         }
     }
@@ -355,9 +349,9 @@ impl Inner {
         self.close_popover();
         self.tooltip = None;
         self.bars[bar].opening(pill);
-        let Some((content, anchor, monitor, edge, bit_id)) = self.bars[bar].open_look(pill) else { return };
+        let Some((content, anchor, monitor, edge)) = self.bars[bar].open_look(pill) else { return };
         let id = self.fresh_id();
-        match Popover::open(&self.env, id, bar_id, pill, bit_id, &content, anchor, &monitor, edge, &self.theme) {
+        match Popover::open(&self.env, id, bar_id, pill, &content, anchor, &monitor, edge, &self.theme) {
             Ok(popover) => {
                 let mut popover = popover;
                 popover.return_to_bar = from_keyboard;

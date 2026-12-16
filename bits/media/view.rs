@@ -15,6 +15,14 @@ pub fn closed(state: Option<&MediaState>) -> Node {
     }
 }
 
+/// What the Blob shows while something plays.
+pub fn live(state: &MediaState) -> Node {
+    Node::row([
+        Node::icon_sized(glyph::MUSIC, TextSize::Body, Tone::Accent),
+        Node::text(logic::label(state)).max_width(180.0).into(),
+    ])
+}
+
 pub fn open(state: &MediaState) -> Node {
     let mut children = vec![Node::text(&state.title).size(TextSize::Subtitle).bold().max_width(320.0).into()];
     if !state.artist.is_empty() {

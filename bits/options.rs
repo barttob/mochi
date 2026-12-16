@@ -55,17 +55,9 @@ pub fn boolean(options: &Options, key: &str) -> Result<Option<bool>, OptionError
 /// A duration written `"500ms"`, `"30s"`, `"5m"` or `"1h"`, at least `min`.
 pub fn duration(options: &Options, key: &str, min: Duration) -> Result<Option<Duration>, OptionError> {
     let Some(text) = string(options, key)? else { return Ok(None) };
-    let bad =
-        || OptionError::new(key, format!("\"{text}\" is not a duration like \"500ms\", \"30s\", \"5m\" or \"1h\""));
-    let split = text.find(|c: char| !c.is_ascii_digit()).ok_or_else(bad)?;
-    let number: u64 = text[..split].parse().map_err(|_| bad())?;
-    let duration = match &text[split..] {
-        "ms" => Duration::from_millis(number),
-        "s" => Duration::from_secs(number),
-        "m" => Duration::from_secs(number * 60),
-        "h" => Duration::from_secs(number * 3600),
-        _ => return Err(bad()),
-    };
+    let duration = mochi_core::time::parse_duration(&text).ok_or_else(|| {
+        OptionError::new(key, format!("\"{text}\" is not a duration like \"500ms\", \"30s\", \"5m\" or \"1h\""))
+    })?;
     if duration < min {
         return Err(OptionError::new(key, format!("must be at least {min:?}")));
     }

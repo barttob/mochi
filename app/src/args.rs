@@ -6,21 +6,18 @@ pub const USAGE: &str = "\
 usage: mochi [ROLE] [OPTIONS]
 
 roles:
-  shell (default)    the Bar and its Bits, as set in mochi.toml
+  shell (default)    the Bars, the Blob and their Bits, as set in mochi.toml
       --config PATH      use this mochi.toml instead of %APPDATA%\\MochiShell\\mochi.toml
       --hide-taskbar     hide the Windows taskbar while running, with Bounce watching
       --exit-after-ms N  quit after N ms
   run COMMAND [ARG]  send a command to the running shell, e.g. `mochi run power.lock`
   commands           list every command and every kind of Bit
-  render [BIT]       draw Bits with sample data into PNG files (all of them by default)
+  render [BIT]       draw Bits with sample data into PNG files (all of them by default);
+                     `render blob` draws the Blob's looks
       --open             draw the open look instead of the pill
       --out DIR          where to write (default target\\render)
       --scale PERCENT    100, 150, 200 ... (default 100)
       --light            light colours instead of dark
-  blob               the phase 0 Blob experiment at the top of the main screen
-      --keys             open and close it by tapping Win
-      --cycle-ms N       open or close the Blob every N ms
-      --exit-after-ms N  quit after N ms
   keys               print the shortcuts the keyboard hook catches
       --self-test        inject keys, stall the hook, and check that it recovers
       --stall-ms N       how long the self-test stalls the hook (default 2500)
@@ -46,13 +43,6 @@ roles:
 pub struct ShellOptions {
     pub config: Option<String>,
     pub hide_taskbar: bool,
-    pub exit_after_ms: Option<u32>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BlobOptions {
-    pub keys: bool,
-    pub cycle_ms: Option<u32>,
     pub exit_after_ms: Option<u32>,
 }
 
@@ -95,7 +85,6 @@ pub struct ElevatedOptions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
     Shell(ShellOptions),
-    Blob(BlobOptions),
     Run(String),
     Commands,
     Render(RenderOptions),
@@ -166,7 +155,6 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             let first = args.next().unwrap_or_default();
             match first.as_str() {
                 "shell" => "shell",
-                "blob" => "blob",
                 "run" => "run",
                 "commands" => "commands",
                 "render" => "render",
@@ -195,18 +183,6 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
                 }
             }
             Ok(Role::Shell(opts))
-        }
-        "blob" => {
-            let mut opts = BlobOptions::default();
-            while let Some(option) = o.next() {
-                match option.as_str() {
-                    "--keys" => opts.keys = true,
-                    "--cycle-ms" => opts.cycle_ms = Some(o.number(&option)?),
-                    "--exit-after-ms" => opts.exit_after_ms = Some(o.number(&option)?),
-                    _ => return Err(o.unknown(option)),
-                }
-            }
-            Ok(Role::Blob(opts))
         }
         "run" => {
             let words: Vec<String> = o.args.collect();
@@ -353,14 +329,6 @@ mod tests {
                 hide_taskbar: false,
                 exit_after_ms: Some(500)
             }))
-        );
-    }
-
-    #[test]
-    fn blob_keeps_its_experiment_options() {
-        assert_eq!(
-            parse_str("blob --keys --cycle-ms 800"),
-            Ok(Role::Blob(BlobOptions { keys: true, cycle_ms: Some(800), exit_after_ms: None }))
         );
     }
 

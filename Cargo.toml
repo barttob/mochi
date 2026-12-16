@@ -9,6 +9,7 @@ members = [
     "services",
     "bits",
     "surfaces/bar",
+    "surfaces/blob",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ mochi-ui = { path = "core/mochi-ui" }
 mochi-services = { path = "services" }
 mochi-bits = { path = "bits" }
 mochi-bar = { path = "surfaces/bar" }
+mochi-blob = { path = "surfaces/blob" }
 # Microsoft's own bindings for every system call (docs/decisions/0001-workspace-and-dependencies.md).
 windows = "0.62"
 windows-numerics = "0.3"

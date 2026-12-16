@@ -8,7 +8,7 @@ use mochi_core::command::Action;
 use mochi_core::events::{Event, Need};
 use mochi_ui::Node;
 
-use crate::bit::{Bit, BitContext, Click, Kind, Response};
+use crate::bit::{Activity, Bit, BitContext, Click, Kind, Level, Response};
 use crate::options::{OptionError, Options};
 use config::Config;
 
@@ -20,7 +20,13 @@ pub const KIND: Kind = Kind {
 };
 
 fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionError> {
-    Ok(Box::new(Custom { id: ctx.id.to_string(), config: Config::read(options)?, result: None, text: String::new() }))
+    Ok(Box::new(Custom {
+        id: ctx.id.to_string(),
+        config: Config::read(options)?,
+        result: None,
+        text: String::new(),
+        peek: None,
+    }))
 }
 
 struct Custom {
@@ -29,6 +35,8 @@ struct Custom {
     result: Option<Result<String, String>>,
     /// The closed look's text, rendered once per result, its lines joined into one.
     text: String,
+    /// A changed text not yet handed to the Blob.
+    peek: Option<Activity>,
 }
 
 impl Custom {
@@ -38,6 +46,13 @@ impl Custom {
 }
 
 impl Bit for Custom {
+    fn title(&self) -> String {
+        self.config.title.clone().unwrap_or_else(|| {
+            let mut chars = self.id.chars();
+            chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        })
+    }
+
     fn needs(&self) -> Vec<Need> {
         vec![Need::Output { key: self.id.clone(), source: self.config.source.clone(), every_ms: self.config.every_ms }]
     }
@@ -47,6 +62,7 @@ impl Bit for Custom {
         if *key != self.id || self.result.as_ref() == Some(result) {
             return false;
         }
+        let before = self.result.as_ref().map(|_| self.text.clone());
         self.text = match result {
             Ok(output) => {
                 let text = logic::render(&self.config.text, output, &logic::fields(output));
@@ -55,7 +71,20 @@ impl Bit for Custom {
             Err(_) => String::new(),
         };
         self.result = Some(result.clone());
+        // The first result is how things are, not something that happened.
+        if self.config.peek && before.is_some_and(|b| b != self.text) && !self.text.is_empty() {
+            self.peek = Some(Activity { look: view::compact(self.config.icon, &self.text), level: Level::Alert });
+        }
         true
+    }
+
+    fn live(&self) -> Option<Activity> {
+        let shown = self.config.live && self.output().is_some() && !self.text.is_empty();
+        shown.then(|| Activity { look: view::compact(self.config.icon, &self.text), level: Level::Running })
+    }
+
+    fn take_peek(&mut self) -> Option<Activity> {
+        self.peek.take()
     }
 
     fn closed(&self) -> Node {
@@ -141,6 +170,23 @@ mod tests {
         assert_eq!(bit.tooltip().as_deref(), Some("exit code 1"));
         assert_eq!(bit.open().unwrap().texts(), ["exit code 1"]);
         assert_eq!(bit.click(Click::Left), Response::ToggleOpen);
+    }
+
+    #[test]
+    fn live_and_peeks_in_the_blob() {
+        let mut bit = bit("build", "source = \"x\"\nlive = true\npeek = true");
+        assert_eq!(bit.title(), "Build");
+        assert!(bit.update(&output("build", Ok("compiling"))));
+        assert_eq!(bit.take_peek(), None, "the first result is not news");
+        assert_eq!(bit.live().unwrap().look.texts(), ["compiling"]);
+        assert!(bit.update(&output("build", Ok("done"))));
+        let peek = bit.take_peek().unwrap();
+        assert_eq!((peek.look.texts(), peek.level), (vec!["done"], Level::Alert));
+        assert_eq!(bit.take_peek(), None, "a peek is handed out once");
+        assert!(bit.update(&output("build", Ok(""))));
+        assert_eq!((bit.live(), bit.take_peek()), (None, None));
+        let quiet = self::bit("vpn", "source = \"x\"\ntitle = \"Work VPN\"");
+        assert_eq!((quiet.title(), quiet.live()), ("Work VPN".into(), None));
     }
 
     #[test]

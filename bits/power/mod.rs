@@ -30,6 +30,10 @@ struct Power {
 }
 
 impl Bit for Power {
+    fn title(&self) -> String {
+        "Power".into()
+    }
+
     fn needs(&self) -> Vec<Need> {
         vec![Need::Power]
     }

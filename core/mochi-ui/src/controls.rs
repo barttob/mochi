@@ -1,0 +1,120 @@
+//! Hover, keyboard focus and activation for the controls of an open look, shared by popovers and the Blob.
+
+use mochi_core::command::{Action, Invocation};
+use mochi_glaze::Palette;
+
+use crate::{DrawOp, Hit, HitTarget, Laid};
+
+/// How far a slider moves per arrow key.
+pub const SLIDER_STEP: f32 = 0.05;
+
+/// The focus index after moving `step` places among `count` items, wrapping around.
+pub fn step_focus(current: Option<usize>, step: i32, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let count = count as i32;
+    let next = match current {
+        Some(i) => (i as i32 + step).rem_euclid(count),
+        None if step < 0 => count - 1,
+        None => 0,
+    };
+    Some(next as usize)
+}
+
+/// `laid` drawn at (`dx`, `dy`), with a fill under the hovered or focused button and a ring around the focused
+/// control.
+pub fn draw(
+    laid: &Laid,
+    hover: Option<usize>,
+    focus: Option<usize>,
+    (dx, dy): (f32, f32),
+    radius: f32,
+    palette: &Palette,
+) -> Vec<DrawOp> {
+    let mut ops = Vec::with_capacity(laid.ops.len() + 2);
+    for (i, hit) in laid.hits.iter().enumerate() {
+        if (hover == Some(i) || focus == Some(i)) && matches!(hit.target, HitTarget::Action(_)) {
+            ops.push(DrawOp::Fill { rect: hit.rect.offset(dx, dy), radius, colour: palette.raised });
+        }
+    }
+    ops.extend(laid.ops.iter().cloned().map(|op| op.offset(dx, dy)));
+    if let Some(hit) = focus.and_then(|f| laid.hits.get(f)) {
+        ops.push(DrawOp::Stroke {
+            rect: hit.rect.offset(dx, dy).inset(-1.0),
+            radius,
+            colour: palette.focus,
+            width: 2.0,
+        });
+    }
+    ops
+}
+
+/// What activating a control does: a button's action, or a slider's command with the value under `at_x` (DIPs
+/// in the laid-out element) or, from the keyboard, its value moved by `step`.
+pub fn action(hit: &Hit, at_x: Option<f32>, step: f32) -> Action {
+    match &hit.target {
+        HitTarget::Action(action) => action.clone(),
+        HitTarget::Slider { track, command, value } => {
+            let value = match at_x {
+                Some(x) => (x - track.x) / track.w.max(1.0),
+                None => value + step,
+            };
+            Action::Command(Invocation::with_arg(command.clone(), format!("{:.3}", value.clamp(0.0, 1.0))))
+        }
+    }
+}
+
+/// Whether an open look stays open after `action`: ones that change what it shows keep it; ones that leave for
+/// another program, act on a window or on the PC close it.
+pub fn keeps_open(action: &Action) -> bool {
+    match action {
+        Action::Command(invocation) => {
+            !(invocation.name.starts_with("power.") || invocation.name.starts_with("window."))
+        }
+        Action::Open(_) | Action::Run(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RectF;
+
+    #[test]
+    fn focus_wraps() {
+        assert_eq!(step_focus(None, 1, 3), Some(0));
+        assert_eq!(step_focus(None, -1, 3), Some(2));
+        assert_eq!(step_focus(Some(2), 1, 3), Some(0));
+        assert_eq!(step_focus(Some(0), -1, 3), Some(2));
+        assert_eq!(step_focus(Some(0), 1, 0), None);
+    }
+
+    #[test]
+    fn sliders_follow_the_pointer_or_step() {
+        let hit = Hit {
+            rect: RectF::new(10.0, 0.0, 100.0, 20.0),
+            target: HitTarget::Slider {
+                track: RectF::new(10.0, 8.0, 100.0, 4.0),
+                command: "media.seek".into(),
+                value: 0.5,
+            },
+            label: "Position".into(),
+        };
+        assert_eq!(action(&hit, Some(35.0), 0.0), Action::Command(Invocation::with_arg("media.seek", "0.250")));
+        assert_eq!(action(&hit, None, SLIDER_STEP), Action::Command(Invocation::with_arg("media.seek", "0.550")));
+        assert_eq!(action(&hit, None, 1.0), Action::Command(Invocation::with_arg("media.seek", "1.000")));
+    }
+
+    #[test]
+    fn leaving_actions_close() {
+        assert!(keeps_open(&Action::command("bit.clock.next_month")));
+        assert!(keeps_open(&Action::command("media.next")));
+        assert!(keeps_open(&Action::command("blob.tab")));
+        assert!(keeps_open(&Action::command("bit.window.refresh")));
+        assert!(!keeps_open(&Action::command("power.lock")));
+        assert!(!keeps_open(&Action::command("window.close")));
+        assert!(!keeps_open(&Action::Open("ms-settings:".into())));
+        assert!(!keeps_open(&Action::Run("notepad".into())));
+    }
+}

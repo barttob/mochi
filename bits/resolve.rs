@@ -1,4 +1,5 @@
-//! Turns mochi.toml's Bars and `[bit.<id>]` tables into Bit specs, checking every Bit's options before any is used.
+//! Turns mochi.toml's Bars, Blob and `[bit.<id>]` tables into Bit specs, checking every Bit's options before any is
+//! used.
 
 use std::collections::BTreeMap;
 
@@ -53,7 +54,7 @@ fn kind_names() -> String {
     KINDS.iter().map(|k| k.name).collect::<Vec<_>>().join(", ")
 }
 
-/// Specs for every Bit placed on a Bar or configured in a `[bit.<id>]` table, keyed by id.
+/// Specs for every Bit placed on a Bar, used by the Blob, or configured in a `[bit.<id>]` table, keyed by id.
 pub fn resolve(config: &Config, text: &str, locale: &LocaleNames) -> Result<BTreeMap<String, Spec>, ConfigError> {
     let mut specs = BTreeMap::new();
     for (id, table) in &config.bit {
@@ -87,23 +88,22 @@ pub fn resolve(config: &Config, text: &str, locale: &LocaleNames) -> Result<BTre
         specs.insert(id.clone(), spec);
     }
 
-    for bar in config.bar.values() {
-        for id in bar.bit_ids() {
-            let name = id.get_ref();
-            if specs.contains_key(name) {
-                continue;
-            }
-            let kind = kind(name).ok_or_else(|| {
-                ConfigError::at(
-                    text,
-                    id.span().start,
-                    format!("there is no Bit \"{name}\"; use one of {} or add a [bit.{name}] table", kind_names()),
-                )
-            })?;
-            let spec = Spec { id: name.clone(), kind, options: Options::new(), overrides: Overrides::default() };
-            spec.create(locale).map_err(|error| ConfigError::at(text, id.span().start, format!("{name}: {error}")))?;
-            specs.insert(name.clone(), spec);
+    let blob = config.has_blob().then(|| config.blob.bit_ids()).into_iter().flatten();
+    for id in config.bar.values().flat_map(|bar| bar.bit_ids()).chain(blob) {
+        let name = id.get_ref();
+        if specs.contains_key(name) {
+            continue;
         }
+        let kind = kind(name).ok_or_else(|| {
+            ConfigError::at(
+                text,
+                id.span().start,
+                format!("there is no Bit \"{name}\"; use one of {} or add a [bit.{name}] table", kind_names()),
+            )
+        })?;
+        let spec = Spec { id: name.clone(), kind, options: Options::new(), overrides: Overrides::default() };
+        spec.create(locale).map_err(|error| ConfigError::at(text, id.span().start, format!("{name}: {error}")))?;
+        specs.insert(name.clone(), spec);
     }
 
     for (command, shortcut) in &config.keys {
@@ -127,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn default_bar_resolves_to_its_five_bits() {
+    fn default_bar_and_blob_resolve_to_five_bits() {
         let specs = run("").unwrap();
         assert_eq!(
             specs.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -160,5 +160,20 @@ mod tests {
 
         let error = run("[keys]\n\"bit.vpn.refresh\" = \"Win+Alt+V\"\n").unwrap_err();
         assert_eq!(error.line, 2, "{error}");
+
+        let error = run("[blob]\nbits = [\"media\",\n \"weather\"]\n").unwrap_err();
+        assert_eq!(error.line, 3, "{error}");
+        assert!(error.message.contains("no Bit \"weather\""), "{error}");
+    }
+
+    #[test]
+    fn blob_bits_count_only_with_the_blob_on_a_bar() {
+        let specs = run(
+            "[bar.main]\ncentre = [\"blob\"]\nright = []\nleft = []\n[blob]\nbits = [\"system\"]\nrest = \"clock\"\n",
+        )
+        .unwrap();
+        assert_eq!(specs.keys().map(String::as_str).collect::<Vec<_>>(), ["clock", "system"]);
+        let specs = run("[bar.main]\ncentre = []\nright = []\nleft = []\n[blob]\nbits = [\"weather\"]\n").unwrap();
+        assert!(specs.is_empty(), "an unused [blob] creates nothing");
     }
 }

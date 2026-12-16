@@ -46,6 +46,10 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("config.open", "Open mochi.toml in the default editor, creating it first if needed"),
     ("config.reload", "Read mochi.toml again"),
     ("bar.focus", "Move keyboard focus to the Bar; arrows move, Enter clicks, Esc leaves"),
+    ("blob.open", "Open the Blob, or close it when open; argument: the Bit id of the tab to show"),
+    ("blob.close", "Close the Blob"),
+    ("blob.tab", "Show another tab of the open Blob: a Bit id, next or previous"),
+    ("blob.peek", "Show the argument's text in the Blob for a moment"),
     ("power.lock", "Lock the PC"),
     ("power.sleep", "Sleep"),
     ("power.hibernate", "Hibernate"),
@@ -77,6 +81,15 @@ pub fn is_command(name: &str) -> bool {
         }
         None => false,
     }
+}
+
+/// Something a surface asks the app to do. Surfaces never call the app directly: they queue these and wake it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outgoing {
+    Action(Action),
+    /// What is on screen moved or changed (a Bar was shown, hidden or placed again): ask for needs and the Blob's
+    /// slot again.
+    Rearranged,
 }
 
 /// What a click, wheel step or key does.

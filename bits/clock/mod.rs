@@ -65,6 +65,10 @@ impl Clock {
 }
 
 impl Bit for Clock {
+    fn title(&self) -> String {
+        "Calendar".into()
+    }
+
     fn needs(&self) -> Vec<Need> {
         vec![Need::Clock { seconds: self.seconds }]
     }

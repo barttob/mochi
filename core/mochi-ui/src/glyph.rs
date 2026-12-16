@@ -34,6 +34,7 @@ pub const CHEVRON_RIGHT: char = '\u{E76C}';
 pub const MORE: char = '\u{E712}';
 pub const GLOBE: char = '\u{E774}';
 pub const TERMINAL: char = '\u{E756}';
+pub const INFO: char = '\u{E946}';
 
 /// Reads an icon written in mochi.toml: a hex code point (`E705`) or a single character.
 pub fn parse(text: &str) -> Option<char> {

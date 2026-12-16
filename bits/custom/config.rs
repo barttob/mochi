@@ -16,9 +16,16 @@ pub struct Config {
     pub tooltip: Option<String>,
     pub icon: Option<char>,
     pub details: bool,
+    /// Its tab's name in the Blob.
+    pub title: Option<String>,
+    /// Show the text as a Blob activity while it is not empty.
+    pub live: bool,
+    /// Peek in the Blob when the text changes.
+    pub peek: bool,
 }
 
-const KNOWN: &[&str] = &["source", "file", "url", "every", "text", "icon", "tooltip", "details"];
+const KNOWN: &[&str] =
+    &["source", "file", "url", "every", "text", "icon", "tooltip", "details", "title", "live", "peek"];
 
 impl Config {
     pub fn read(options: &Options) -> Result<Self, OptionError> {
@@ -63,6 +70,9 @@ impl Config {
             tooltip: options::string(options, "tooltip")?,
             icon,
             details: options::boolean(options, "details")?.unwrap_or(false),
+            title: options::string(options, "title")?,
+            live: options::boolean(options, "live")?.unwrap_or(false),
+            peek: options::boolean(options, "peek")?.unwrap_or(false),
         })
     }
 }
@@ -87,6 +97,9 @@ mod tests {
         let c = read("url = \"https://x.test/a\"\nevery = \"5m\"\nicon = \"E774\"\ndetails = true").unwrap();
         assert_eq!(c.source, Source::Url("https://x.test/a".into()));
         assert_eq!((c.every_ms, c.icon, c.details), (300_000, Some('\u{E774}'), true));
+        assert_eq!((c.title, c.live, c.peek), (None, false, false));
+        let c = read("source = \"a\"\ntitle = \"VPN\"\nlive = true\npeek = true").unwrap();
+        assert_eq!((c.title.as_deref(), c.live, c.peek), (Some("VPN"), true, true));
         assert_eq!(read("file = \"C:\\\\a.txt\"").unwrap().source, Source::File("C:\\a.txt".into()));
     }
 
@@ -99,6 +112,7 @@ mod tests {
         assert_eq!(key("source = \"a\"\nevery = \"500ms\""), Some("every".into()));
         assert_eq!(key("source = \"a\"\nicon = \"nope\""), Some("icon".into()));
         assert_eq!(key("source = \"a\"\ndetails = \"yes\""), Some("details".into()));
+        assert_eq!(key("source = \"a\"\nlive = 1"), Some("live".into()));
         assert_eq!(key("source = \"a\"\ncolour = \"red\""), Some("colour".into()));
     }
 }

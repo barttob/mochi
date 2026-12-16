@@ -1,8 +1,10 @@
-//! The shell role: the Bar and its Bits, kept in step with mochi.toml, the services Bits need, and Windows' colours.
+//! The shell role: the Bars, the Blob and their Bits, kept in step with mochi.toml, the services Bits need, and
+//! Windows' colours.
 //!
 //! One interface thread runs everything here and never waits: services, the config watcher and the command pipe
-//! report through one channel and wake a hidden controller window, which hands events to the Bar host, runs the
-//! actions the host asks for, and starts or stops services as the Bits on screen need them.
+//! report through one channel and wake a hidden controller window, which hands events to the Bar host and the Blob,
+//! runs the actions they ask for, puts the Blob in the gap a Bar keeps for it, and starts or stops services as the
+//! Bits on screen need them.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -12,12 +14,13 @@ use std::process::{Command, ExitCode};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use mochi_bar::{Host, Outgoing};
+use mochi_bar::Host;
 use mochi_bits::resolve::resolve;
-use mochi_core::command::{Action, Invocation};
+use mochi_blob::Blob;
+use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{Config, TEMPLATE};
 use mochi_core::events::{ConfigFile, Event, Need, ServiceCommand};
-use mochi_core::geometry::Rect;
+use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Rgba, Theme, dominant};
@@ -42,6 +45,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 struct Controller {
     window: Window,
     host: Host,
+    blob: Blob,
+    /// Where the Blob was last put.
+    slot: Option<Slot>,
     services: Services,
     events: Receiver<Event>,
     wallpaper_tx: Sender<Rgba>,
@@ -97,6 +103,8 @@ pub fn run(options: ShellOptions) -> crate::Result {
     let controller = Controller {
         window,
         host: Host::new(compositor.clone(), painter.clone(), window.waker()),
+        blob: Blob::new(compositor.clone(), painter.clone(), window.waker()),
+        slot: None,
         services: Services::new(sink),
         events,
         wallpaper_tx,
@@ -120,6 +128,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
 
     window::run_message_loop();
     if let Some(mut controller) = slot.borrow_mut().take() {
+        controller.blob.close();
         controller.host.close();
         controller.services.reconcile([]);
     }
@@ -153,6 +162,7 @@ impl Controller {
             WindowEvent::Timer(SCREENS_TIMER) => {
                 window.kill_timer(SCREENS_TIMER);
                 self.host.screens_changed();
+                self.place_blob(true);
                 self.wake();
             }
             WindowEvent::Timer(EXIT_TIMER) => window::quit(),
@@ -169,24 +179,30 @@ impl Controller {
                 match event {
                     Event::Config(file) => self.apply_config(file),
                     Event::Command(invocation) => self.command(invocation),
-                    other => self.host.event(&other),
+                    other => {
+                        self.host.event(&other);
+                        self.blob.event(&other);
+                    }
                 }
             }
             while let Ok(colour) = self.wallpaper_rx.try_recv() {
                 self.system.wallpaper = Some(colour);
                 self.retheme(false);
             }
-            for item in self.host.take_outgoing() {
+            let mut outgoing = self.host.take_outgoing();
+            outgoing.extend(self.blob.take_outgoing());
+            for item in outgoing {
                 busy = true;
-                if let Outgoing::Action(action) = item {
-                    self.act(action);
+                match item {
+                    Outgoing::Action(action) => self.act(action),
+                    Outgoing::Rearranged => self.place_blob(false),
                 }
             }
             if !busy {
                 break;
             }
         }
-        let needs: HashSet<Need> = self.host.needs().into_iter().collect();
+        let needs: HashSet<Need> = self.host.needs().into_iter().chain(self.blob.needs()).collect();
         if needs != self.needs {
             self.services.reconcile(needs.iter().cloned());
             self.needs = needs;
@@ -242,8 +258,19 @@ impl Controller {
         }
         self.theme = theme(&config.glaze, &self.system, system::animations_enabled());
         self.register_hotkeys(&config);
+        self.blob.apply(&config, &specs, self.theme.clone(), self.locale.clone());
         self.host.apply(config.clone(), specs, self.theme.clone(), self.locale.clone());
         self.config = Some(config);
+        self.place_blob(true);
+    }
+
+    /// Puts the Blob in the gap a Bar keeps for it; `always` also when the gap has not moved (new Bars cover it).
+    fn place_blob(&mut self, always: bool) {
+        let slot = self.host.blob_slot();
+        if always || slot != self.slot {
+            self.slot = slot;
+            self.blob.place(slot);
+        }
     }
 
     fn update_notice(&self) {
@@ -282,7 +309,9 @@ impl Controller {
         let theme = theme(&config.glaze, &self.system, system::animations_enabled());
         if theme != self.theme {
             self.theme = theme.clone();
-            self.host.set_theme(theme);
+            self.host.set_theme(theme.clone());
+            self.blob.set_theme(theme);
+            self.place_blob(true);
         }
     }
 
@@ -396,13 +425,24 @@ impl Controller {
             }
             name if name.starts_with("bit.") && name.ends_with(".refresh") => {
                 let id = &name["bit.".len()..name.len() - ".refresh".len()];
-                for need in self.host.needs_of(id) {
+                for need in self.host.needs_of(id).into_iter().chain(self.blob.needs_of(id)) {
                     self.services.command(&need, ServiceCommand::Refresh);
                 }
                 Ok(())
             }
-            _ => {
-                if !self.host.command(&invocation) {
+            name if name.starts_with("blob.") => {
+                self.blob.command(&invocation);
+                Ok(())
+            }
+            name => {
+                // `bit.<id>.open` opens a popover when a Bar shows the Bit, else the Blob's tab; other Bit commands
+                // go to every copy of the Bit.
+                let handled = if name.starts_with("bit.") && name.ends_with(".open") {
+                    self.host.command(&invocation) || self.blob.command(&invocation)
+                } else {
+                    self.host.command(&invocation) | self.blob.command(&invocation)
+                };
+                if !handled {
                     eprintln!("mochi: unknown command {invocation}");
                 }
                 Ok(())

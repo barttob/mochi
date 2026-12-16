@@ -1,6 +1,5 @@
 //! The roles mochi.exe can play; each module runs one of them to completion.
 
-pub mod blob;
 pub mod bounce;
 pub mod crash_test;
 pub mod dummy;

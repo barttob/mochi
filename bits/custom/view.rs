@@ -12,6 +12,15 @@ pub fn closed(icon: Option<char>, text: &str) -> Node {
     }
 }
 
+/// The text as a Blob activity or peek: narrower than on the Bar.
+pub fn compact(icon: Option<char>, text: &str) -> Node {
+    let text = Node::text(text).max_width(180.0).into();
+    match icon {
+        Some(g) => Node::row([Node::icon_sized(g, TextSize::Body, Tone::Accent), text]),
+        None => text,
+    }
+}
+
 pub fn waiting(icon: Option<char>) -> Node {
     let dots = Node::text("…").tone(Tone::Muted).into();
     match icon {

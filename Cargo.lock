@@ -30,6 +30,7 @@ version = "0.0.1"
 dependencies = [
  "mochi-bar",
  "mochi-bits",
+ "mochi-blob",
  "mochi-core",
  "mochi-glaze",
  "mochi-services",
@@ -56,6 +57,17 @@ dependencies = [
  "mochi-glaze",
  "mochi-ui",
  "toml",
+]
+
+[[package]]
+name = "mochi-blob"
+version = "0.0.1"
+dependencies = [
+ "mochi-bits",
+ "mochi-core",
+ "mochi-glaze",
+ "mochi-ui",
+ "mochi-windows",
 ]
 
 [[package]]

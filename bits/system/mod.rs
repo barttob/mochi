@@ -38,6 +38,10 @@ struct System {
 }
 
 impl Bit for System {
+    fn title(&self) -> String {
+        "System".into()
+    }
+
     fn needs(&self) -> Vec<Need> {
         vec![Need::System { every_ms: self.config.every_ms }]
     }

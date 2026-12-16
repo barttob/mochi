@@ -88,6 +88,75 @@ pub enum Surface {
     Transparent,
 }
 
+/// The id a Bar zone uses for the Blob's place; it cannot name a Bit.
+pub const BLOB: &str = "blob";
+
+/// How the Blob looks when nothing is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BlobStyle {
+    /// A floating pill in the Bar's gap.
+    #[default]
+    Pill,
+    /// Attached to the screen edge.
+    Notch,
+    /// Out of sight until the pointer touches the edge, a peek arrives or it is opened.
+    Hidden,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct BlobConfig {
+    pub style: BlobStyle,
+    /// Bits shown as tabs when the Blob is open, in order; their activities and peeks show too.
+    pub bits: Vec<Spanned<String>>,
+    /// What shows at rest: `line`, or the id of a Bit whose Bar look the Blob shows.
+    pub rest: Spanned<String>,
+    /// Width at rest, and of the gap the Bar keeps, in DIPs.
+    pub width: Spanned<f32>,
+    /// Bit ids whose activities win over others, first first; the rest follow by how much each matters.
+    pub priority: Vec<Spanned<String>>,
+    /// Bit ids whose activities and peeks never show.
+    pub mute: Vec<Spanned<String>>,
+    /// How long a peek stays, e.g. `"4s"`.
+    pub peek: Spanned<String>,
+    /// Open when the pointer rests on the Blob, and close when it leaves, unless clicked.
+    pub open_on_hover: bool,
+}
+
+impl Default for BlobConfig {
+    fn default() -> Self {
+        Self {
+            style: BlobStyle::Pill,
+            bits: vec![spanned("media".into()), spanned("clock".into())],
+            rest: spanned("line".into()),
+            width: spanned(160.0),
+            priority: Vec::new(),
+            mute: Vec::new(),
+            peek: spanned("4s".into()),
+            open_on_hover: false,
+        }
+    }
+}
+
+impl BlobConfig {
+    /// How long a peek stays, in milliseconds; `Config::parse` has checked the text.
+    pub fn peek_ms(&self) -> u32 {
+        crate::time::parse_duration(self.peek.get_ref()).map_or(4000, |d| d.as_millis() as u32)
+    }
+
+    /// The Bit shown at rest, or None for the line.
+    pub fn rest_bit(&self) -> Option<&str> {
+        Some(self.rest.get_ref().as_str()).filter(|id| *id != "line")
+    }
+
+    /// Every Bit id the Blob uses: its tabs, then the one at rest if it is not a tab.
+    pub fn bit_ids(&self) -> impl Iterator<Item = &Spanned<String>> {
+        let rest = self.rest_bit().filter(|id| !self.bits.iter().any(|b| b.get_ref() == id)).map(|_| &self.rest);
+        self.bits.iter().chain(rest)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct BarConfig {
@@ -112,7 +181,7 @@ impl Default for BarConfig {
             edge: Edge::Top,
             screens: Screens::All,
             left: ids(&["window"]),
-            centre: ids(&["media"]),
+            centre: ids(&[BLOB]),
             right: ids(&["system", "clock", "power"]),
             rail: Rail::Transparent,
             reserve: true,
@@ -123,9 +192,19 @@ impl Default for BarConfig {
 }
 
 impl BarConfig {
-    /// Every Bit id on this Bar, in zone order.
+    /// Every Bit id on this Bar, in zone order, without the Blob's place.
     pub fn bit_ids(&self) -> impl Iterator<Item = &Spanned<String>> {
+        self.zone_ids().filter(|id| id.get_ref() != BLOB)
+    }
+
+    /// Every id in the zones, the Blob's place included.
+    fn zone_ids(&self) -> impl Iterator<Item = &Spanned<String>> {
         self.left.iter().chain(&self.centre).chain(&self.right)
+    }
+
+    /// Whether one of the zones holds the Blob.
+    pub fn has_blob(&self) -> bool {
+        self.zone_ids().any(|id| id.get_ref() == BLOB)
     }
 }
 
@@ -168,6 +247,7 @@ pub struct Config {
     pub bar: BTreeMap<String, BarConfig>,
     /// Options per Bit id; `type` picks the kind when the id is not a kind's own name.
     pub bit: BTreeMap<String, Spanned<toml::Table>>,
+    pub blob: BlobConfig,
     pub glaze: GlazeConfig,
     /// Command name to shortcut, e.g. `"bar.focus" = "Win+Alt+Z"`.
     pub keys: BTreeMap<String, Spanned<String>>,
@@ -177,10 +257,12 @@ impl Default for Config {
     fn default() -> Self {
         let mut keys = BTreeMap::new();
         keys.insert("bar.focus".to_string(), spanned("Win+Alt+Z".to_string()));
+        keys.insert("blob.open".to_string(), spanned("Win+Alt+O".to_string()));
         Self {
             flavour: None,
             bar: BTreeMap::from([("main".to_string(), BarConfig::default())]),
             bit: BTreeMap::new(),
+            blob: BlobConfig::default(),
             glaze: GlazeConfig::default(),
             keys,
         }
@@ -219,6 +301,7 @@ impl Config {
             range(&bar.thickness, "thickness", 24.0, 96.0)?;
             range(&bar.margin, "margin", 0.0, 48.0)?;
         }
+        self.check_blob(text)?;
         let glaze = &self.glaze;
         range(&glaze.radius, "radius", 0.0, 48.0)?;
         range(&glaze.gap, "gap", 0.0, 32.0)?;
@@ -238,6 +321,64 @@ impl Config {
             }
             crate::hotkey::Hotkey::parse(shortcut.get_ref())
                 .map_err(|reason| ConfigError::at(text, shortcut.span().start, reason))?;
+        }
+        Ok(())
+    }
+
+    /// Whether some Bar holds the Blob; without one the `[blob]` table is checked but unused.
+    pub fn has_blob(&self) -> bool {
+        self.bar.values().any(BarConfig::has_blob)
+    }
+
+    fn check_blob(&self, text: &str) -> Result<(), ConfigError> {
+        let at = |value: &Spanned<String>, message: String| ConfigError::at(text, value.span().start, message);
+        let mut placed = 0;
+        for bar in self.bar.values() {
+            for id in bar.zone_ids().filter(|id| id.get_ref() == BLOB) {
+                placed += 1;
+                if placed > 1 {
+                    return Err(at(id, "the Blob can be on only one Bar, once".into()));
+                }
+                if bar.edge.is_vertical() {
+                    return Err(at(id, "the Blob can only be on a top or bottom Bar".into()));
+                }
+            }
+        }
+        if let Some(table) = self.bit.get(BLOB) {
+            return Err(ConfigError::at(
+                text,
+                table.span().start,
+                "\"blob\" is the Blob's place on a Bar; give this Bit another id".to_string(),
+            ));
+        }
+        let blob = &self.blob;
+        let width = *blob.width.get_ref();
+        if !(60.0..=400.0).contains(&width) {
+            return Err(ConfigError::at(
+                text,
+                blob.width.span().start,
+                format!("width must be from 60 to 400, not {width}"),
+            ));
+        }
+        let peek = crate::time::parse_duration(blob.peek.get_ref());
+        if !peek.is_some_and(|d| (1..=60).contains(&d.as_secs())) {
+            return Err(at(
+                &blob.peek,
+                format!("peek must be from \"1s\" to \"60s\", not \"{}\"", blob.peek.get_ref()),
+            ));
+        }
+        if blob.bits.is_empty() {
+            return Err(ConfigError { line: 0, message: "[blob] bits needs at least one Bit".into() });
+        }
+        for (i, id) in blob.bits.iter().enumerate() {
+            if blob.bits[..i].iter().any(|other| other.get_ref() == id.get_ref()) {
+                return Err(at(id, format!("\"{}\" is already a tab", id.get_ref())));
+            }
+        }
+        for id in blob.priority.iter().chain(&blob.mute) {
+            if !blob.bits.iter().any(|tab| tab.get_ref() == id.get_ref()) {
+                return Err(at(id, format!("\"{}\" is not one of the Blob's bits", id.get_ref())));
+            }
         }
         Ok(())
     }
@@ -261,12 +402,22 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # edge = "top"                  # top | bottom | left | right
 # screens = "all"               # all | main
 # left = ["window"]
-# centre = ["media"]
+# centre = ["blob"]             # "blob" keeps the Blob's place; any zone of one top or bottom Bar
 # right = ["system", "clock", "power"]
 # rail = "transparent"          # transparent | solid | glass
 # reserve = true                # keep maximised windows out of the Bar's space
 # thickness = 36
 # margin = 0
+
+# [blob]
+# style = "pill"                # pill | notch | hidden
+# bits = ["media", "clock"]     # tabs when open, in order; their activities and peeks show too
+# rest = "line"                 # line | a Bit id, shown at rest
+# width = 160                   # at rest, and the gap the Bar keeps
+# priority = []                 # Bit ids whose activities win, first first
+# mute = []                     # Bit ids whose activities and peeks never show
+# peek = "4s"                   # how long a peek stays
+# open_on_hover = false
 
 # [glaze]
 # colour = "system"             # system | dark | light | accent | wallpaper | "#rrggbb"
@@ -279,6 +430,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 
 # [keys]
 # "bar.focus" = "Win+Alt+Z"
+# "blob.open" = "Win+Alt+O"
 
 # [bit.clock]
 # format = "HH:mm  ddd d MMM"   # Windows date and time pictures
@@ -347,6 +499,49 @@ radius = 14
         for (text, line, words) in cases {
             let error = Config::parse(text).unwrap_err();
             assert_eq!(error.line, line, "{text:?}: {error}");
+            assert!(error.message.contains(words), "{text:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn blob_options() {
+        let config = Config::parse(
+            "[bar.main]\ncentre = []\nright = [\"blob\"]\n[blob]\nstyle = \"notch\"\nbits = [\"clock\", \"media\"]\nrest = \"clock\"\npriority = [\"media\"]\npeek = \"1500ms\"\n",
+        )
+        .unwrap();
+        assert!(config.has_blob());
+        assert_eq!(config.blob.style, BlobStyle::Notch);
+        assert_eq!(config.blob.peek_ms(), 1500);
+        assert_eq!(config.blob.rest_bit(), Some("clock"));
+        assert_eq!(config.blob.bit_ids().map(|id| id.get_ref().as_str()).collect::<Vec<_>>(), ["clock", "media"]);
+        assert!(!config.bar["main"].bit_ids().any(|id| id.get_ref() == BLOB), "the Blob's place is not a Bit");
+
+        let rest = Config::parse("[blob]\nrest = \"system\"\n").unwrap();
+        assert_eq!(
+            rest.blob.bit_ids().map(|id| id.get_ref().as_str()).collect::<Vec<_>>(),
+            ["media", "clock", "system"]
+        );
+        assert!(!Config::parse("[bar.main]\ncentre = []\n").unwrap().has_blob());
+    }
+
+    #[test]
+    fn blob_errors_name_the_line() {
+        let cases = [
+            ("[bar.main]\nedge = \"left\"\n", 0, "only be on a top or bottom Bar"),
+            ("[bar.a]\n[bar.b]\nleft = [\"blob\"]\n", 3, "only one Bar"),
+            ("[bit.blob]\ntype = \"clock\"\n", 1, "the Blob's place"),
+            ("[blob]\nwidth = 20\n", 2, "width must be from 60"),
+            ("[blob]\npeek = \"2h\"\n", 2, "peek must be from"),
+            ("[blob]\nbits = []\n", 0, "at least one"),
+            ("[blob]\nbits = [\"clock\",\n\"clock\"]\n", 3, "already a tab"),
+            ("[blob]\nmute = [\"system\"]\n", 2, "not one of the Blob's bits"),
+            ("[blob]\nstyle = \"bubble\"\n", 2, "bubble"),
+        ];
+        for (text, line, words) in cases {
+            let error = Config::parse(text).unwrap_err();
+            if line > 0 {
+                assert_eq!(error.line, line, "{text:?}: {error}");
+            }
             assert!(error.message.contains(words), "{text:?}: {error}");
         }
     }

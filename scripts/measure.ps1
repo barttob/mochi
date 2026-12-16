@@ -9,11 +9,11 @@ Exits with code 1 when a budget is broken. Works in Windows PowerShell 5.1 and P
 
 .EXAMPLE
 scripts/measure.ps1
-Measures the default shell (Blob and keyboard hook) against the Phase 0 limit of 25 MB.
+Measures the shell with mochi.toml as it is (the Bar and the Blob by default) against the Phase 0 limit of 25 MB.
 
 .EXAMPLE
-scripts/measure.ps1 -Arguments blob -SampleSeconds 10 -Record
-Measures the Blob alone and appends the result to docs/footprint.md.
+scripts/measure.ps1 -Arguments @('--config', 'C:\empty.toml') -MemoryBudgetMB 45 -Record
+Measures the shell with every default and appends the result to docs/footprint.md.
 #>
 param(
     # Role and options passed to mochi.exe; the default runs the shell.

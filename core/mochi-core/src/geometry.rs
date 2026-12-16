@@ -22,3 +22,18 @@ impl Rect {
         self.y + self.height
     }
 }
+
+/// The gap a Bar keeps for the Blob, which the Blob grows out of. Physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slot {
+    /// The whole screen the Bar is on.
+    pub screen: Rect,
+    /// The Bar's window.
+    pub bar: Rect,
+    /// The gap itself, as tall as a pill.
+    pub gap: Rect,
+    /// `Top` or `Bottom`: the Blob grows away from this edge.
+    pub edge: crate::config::Edge,
+    /// Physical pixels per DIP on that screen.
+    pub scale: f32,
+}

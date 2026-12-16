@@ -2,24 +2,25 @@
 
 ## Project Overview
 
-Mochi Shell is a lightweight native Rust desktop shell for Windows 11. It will replace the taskbar, Start, Alt+Tab, tray and quick settings, and add a launcher and a central island (the Blob). Phase 0 (proof of concept) is done; Phase 1 built the Bar and the first Bits (Clock, Window, Media, System, Power, Custom), configured by `mochi.toml`. See `ROADMAP.md` for what is next and `docs/decisions/` for why things are the way they are.
+Mochi Shell is a lightweight native Rust desktop shell for Windows 11. It will replace the taskbar, Start, Alt+Tab, tray and quick settings, and add a launcher and a central island (the Blob). Phase 0 (proof of concept) is done; Phase 1 built the Bar and the first Bits (Clock, Window, Media, System, Power, Custom), configured by `mochi.toml`; Phase 2 has the Blob (styles, four states, activities, peeks, tabs). See `ROADMAP.md` for what is next and `docs/decisions/` for why things are the way they are.
 
 ## Architecture & Data Flow
 
 ```
 services (threads) ─Event─▶ channel ─wake─▶ controller window (app/src/roles/shell.rs)
-config watch, command pipe ───────────────▶        │ events, commands        ▲ Outgoing (actions)
-                                                   ▼                         │
-                                     Host (surfaces/bar) ──▶ Bits (pure) ────┘
+config watch, command pipe ───────────────▶        │ events, commands, Slot       ▲ Outgoing (actions, Rearranged)
+                                                   ▼                              │
+                         Host (surfaces/bar) + Blob (surfaces/blob) ──▶ Bits (pure) ┘
 ```
 
-- **One interface thread that never waits.** It owns the controller window, `mochi_bar::Host`, every Bar and popover window, and every Bit. Blocking work runs on service threads that send `mochi_core::events::Event`s through a `mochi_services::Sink` (channel plus `Waker`). The controller drains them on `WindowEvent::Wake`.
-- **Bits are pure** (`bits/`): `update(&Event) -> bool`, `closed()`/`open()` return `mochi_ui::Node` trees, and clicks return `Response`/`Action`. They declare `Need`s. After each wake, the controller reconciles the needs of visible Bars with `Services::reconcile`, so a service runs only while a visible Bit needs it.
-- **The Host never calls the app.** Clicks and keys become `Outgoing` items collected by `take_outgoing()`. Window events that arrive while the Host is borrowed are queued and handled afterwards; keep this pattern and never call back into the app from a window handler.
+- **One interface thread that never waits.** It owns the controller window, `mochi_bar::Host`, `mochi_blob::Blob`, every Bar, popover and Blob window, and every Bit. Blocking work runs on service threads that send `mochi_core::events::Event`s through a `mochi_services::Sink` (channel plus `Waker`). The controller drains them on `WindowEvent::Wake`.
+- **Bits are pure** (`bits/`): `update(&Event) -> bool`, `closed()`/`open()` return `mochi_ui::Node` trees, and clicks return `Response`/`Action`. For the Blob they also give a `title()` (tab name), `live()` (an `Activity` while something runs) and `take_peek()` (a one-off `Activity`), each with a `Level`. They declare `Need`s. After each wake, the controller reconciles the needs of visible Bars and the placed Blob with `Services::reconcile`, so a service runs only while a visible Bit needs it.
+- **Surfaces never call the app or each other.** Clicks and keys become `mochi_core::command::Outgoing` items collected by `take_outgoing()`. Window events that arrive while a surface is borrowed are queued and handled afterwards; keep this pattern and never call back into the app from a window handler.
+- **The Blob sits in a Bar's gap.** A Bar zone listing `"blob"` keeps a gap; `Host::blob_slot()` reports it as a `mochi_core::geometry::Slot`, and the controller calls `Blob::place` when it changes (`Outgoing::Rearranged`). No slot means no Blob window. State choice and activity ranking are pure (`surfaces/blob/logic.rs`); the shape is a `composition::Morph` that Windows springs, inside a fixed 560×560 DIP window whose input region follows the shape.
 - **Drawing:** `Node` → `mochi_ui::layout` (pure, DIPs) → `DrawOp`s and `Hit`s → `mochi_windows::paint::Painter` (Direct2D/DirectWrite onto composition surfaces) or `render_png` (WIC, no GPU). Panels (glass or solid rounded rects) come from `composition::Layer`.
-- **Commands:** every action has a name (`mochi_core::command::BUILT_IN`, plus `bit.<id>.<name>`). Clicks, `[keys]` hotkeys and `mochi run` (named pipe) all go through `Controller::command`. `Action::parse` reads a command, a URI (`ms-settings:`, `https:`) or a command line.
+- **Commands:** every action has a name (`mochi_core::command::BUILT_IN`, plus `bit.<id>.<name>`). Clicks, `[keys]` hotkeys and `mochi run` (named pipe) all go through `Controller::command`. `blob.*` goes to the Blob; `bit.<id>.open` goes to the Bars first, then the Blob's tab; other Bit commands go to every copy of the Bit. `Action::parse` reads a command, a URI (`ms-settings:`, `https:`) or a command line.
 - **Config:** `mochi_core::config::Config::parse` (serde + toml with `Spanned` values) then `mochi_bits::resolve::resolve`. Errors are `ConfigError { line, message }`; a broken file keeps the last good settings and shows a warning pill.
-- **Phase 0 experiments** remain as roles (`blob`, `keys`, `taskbar`, `crash-test`, `previews`, `elevated`), and Bounce restores the taskbar if Mochi dies while hiding it.
+- **Phase 0 experiments** remain as roles (`keys`, `taskbar`, `crash-test`, `previews`, `elevated`), and Bounce restores the taskbar if Mochi dies while hiding it.
 
 ## Key Directories
 
@@ -29,10 +30,11 @@ config watch, command pipe ───────────────▶     
 | `core/mochi-core/` | Platform-free: events/needs, commands/actions, config schema, hotkey parsing, time/locale types, key state machine |
 | `core/mochi-windows/` | Every Windows call and all `unsafe`: windows, composition, paint, appbar, monitors, hotkeys, media, sysinfo, power, pipe, filewatch, http |
 | `core/mochi-glaze/` | `Theme`, `Palette` (dark, light, tinted, wallpaper `dominant`), text sizes, springs |
-| `core/mochi-ui/` | `Node`, `layout`, `DrawOp`/`Hit`/`Laid`, `Measure` trait, `glyph` constants |
+|`core/mochi-ui/`|`Node`, `layout`, `DrawOp`/`Hit`/`Laid`, `Measure` trait, `glyph` constants, `controls` (focus, hover, slider and keep-open rules shared by popovers and the Blob)|
 | `services/` | One folder per service (`clock/`, `foreground/`, `media/`, `system/`, `power/`, `output/`, `config/`, `commands/`) |
 | `bits/` | One folder per Bit with `mod.rs`, `config.rs`, `logic.rs`, `view.rs`; `KINDS` in `lib.rs`; `resolve.rs`, `options.rs` |
-| `surfaces/bar/` | `Host`, `Bar` (window, app bar, pills, focus), `Popover`, `Tooltip`, pure `geometry.rs` |
+|`surfaces/bar/`|`Host`, `Bar` (window, app bar, pills, focus, Blob gap), `Popover`, `Tooltip`, pure `geometry.rs`|
+|`surfaces/blob/`|`Blob` (commands, events, tabs, peeks), `island.rs` (window, `Morph`, input region), pure `logic.rs`, `geometry.rs`, `view.rs`|
 | `scripts/`, `docs/` | `measure.ps1`, `uiaccess.ps1`; `config.md` (every option), `footprint.md`, `decisions/` |
 
 ## Development Commands
@@ -46,6 +48,8 @@ cargo run -- --config my.toml --exit-after-ms 10000
 cargo run -- run bit.clock.open             # send a command to the running shell
 cargo run -- commands                       # every command and Bit kind
 cargo run -- render [clock] [--open] --scale 150   # PNGs of Bits with sample data in target\render
+cargo run -- render blob --scale 150               # the Blob's rest, live, peek and open looks
+cargo run -- run blob.peek Build finished          # drive the Blob: blob.open [id], blob.tab next, blob.close
 scripts/measure.ps1 -MemoryBudgetMB 45 [-Record]
 ```
 
@@ -55,18 +59,19 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 
 - Every file opens with a one-sentence `//!` doc stating its purpose. rustfmt: `max_width = 120`, `use_small_heuristics = "Max"`.
 - `unsafe_code = "forbid"` everywhere except `mochi-windows`, which denies `unsafe_op_in_unsafe_fn`; give each unsafe call its own block and add `// SAFETY:` notes on pointer dereferences. WinRT calls count as system calls: they belong in `mochi-windows`.
-- **Adding a Bit:** create `bits/<name>/` (`mod.rs` with `pub const KIND: Kind`, `config.rs` using `options::only/string/duration`, `logic.rs` with tests, `view.rs`), then add one entry to `KINDS`. Keep it pure: no I/O, threads or Windows calls. Return `true` from `update` only when a visible value changed. Give `sample()` events for `mochi render`, and document its options in `docs/config.md`.
+- **Adding a Bit:** create `bits/<name>/` (`mod.rs` with `pub const KIND: Kind`, `config.rs` using `options::only/string/duration`, `logic.rs` with tests, `view.rs`), then add one entry to `KINDS`. Keep it pure: no I/O, threads or Windows calls. Return `true` from `update` only when a visible value changed. Give it a `title()` for its Blob tab; add `live()` for something running and `take_peek()` (hand each peek out once) when it has news. Give `sample()` events for `mochi render`, and document its options in `docs/config.md`.
 - **Adding a service:** add a `Need` variant if needed, a folder in `services/`, and a branch in `start()`. Run on a named thread, send the current state at once, and stop and join promptly on drop. Never block in WinRT event handlers; forward the event to the service thread.
 - **Adding a setting:** give it a default, a range or value check with a `Spanned` line, a test in `config.rs`, and a line in `docs/config.md` and `TEMPLATE`.
 - Sizes are DIPs; multiply by `Monitor::scale()` or `dpi / 96` for pixels. Respect `Theme::motion`, which combines `glaze.motion` and Windows' animation setting.
 - Off means off: an unused Bit or service creates no window, thread, timer or hook; hidden Bars need no services.
+- Shared rules go in one place: keyboard focus, slider and keep-open behaviour live in `mochi_ui::controls`; the latest-state cache key is `Event::state_key`; durations parse with `mochi_core::time::parse_duration`.
 
 ## Important Files
 
 - `ROADMAP.md`: phases, rules for every change, budgets; checkboxes show what is verified.
 - `docs/config.md`: every mochi.toml option; `core/mochi-core/src/config.rs` `TEMPLATE` mirrors it.
-- `docs/decisions/0009-bar-and-bits.md`: architecture, measurements and known limits of Phase 1.
-- `app/src/roles/shell.rs` (controller), `surfaces/bar/lib.rs` (Host), `bits/lib.rs` (`KINDS`), `services/lib.rs` (`Services`).
+- `docs/decisions/0009-bar-and-bits.md` and `0010-blob.md`: architecture, measurements and known limits of Phase 1 and the Blob.
+- `app/src/roles/shell.rs` (controller), `surfaces/bar/lib.rs` (Host), `surfaces/blob/lib.rs` (Blob), `bits/bit.rs` (the `Bit` trait), `bits/lib.rs` (`KINDS`), `services/lib.rs` (`Services`).
 
 ## Runtime/Tooling Preferences
 
@@ -77,7 +82,7 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 
 ## Testing & QA
 
-- `cargo test --workspace` covers pure logic (config, commands, layout, geometry, Bits), services with temp files and pipes, painting to PNG, and visual tests in `app/src/roles/render.rs` (every closed look fits a 36-DIP Bar; open-look controls stay inside their bounds; every Bit renders at 100/150/200%).
+- `cargo test --workspace` covers pure logic (config, commands, layout, geometry, Bits, Blob states and ranking), services with temp files and pipes, painting to PNG, and visual tests in `app/src/roles/render.rs` (every closed look fits a 36-DIP Bar; open-look controls stay inside their bounds; Blob looks fit their boxes; everything renders at 100/150/200%).
 - Check behaviour on the real desktop: run the shell, drive it with `mochi run …` or the `[keys]` shortcuts, and screenshot. Elevated foreground windows (e.g. Task Manager) block injected input, so close them first.
 - Budgets: idle memory 45 MB (default) / 80 MB (everything on), idle processor 0.1%, exe 10 MB, Pop 50 ms, Flip 30 ms. Measure with `scripts/measure.ps1`, record with `-Record`, and write limits into `docs/decisions/`.
 - Rules for every change (ROADMAP): 100/150/200% and mixed-DPI screens, keyboard-only use, animations off.

@@ -8,7 +8,7 @@ use mochi_core::command::Action;
 use mochi_core::events::{Event, MediaState, Need};
 use mochi_ui::Node;
 
-use crate::bit::{Bit, BitContext, Click, Kind, Response};
+use crate::bit::{Activity, Bit, BitContext, Click, Kind, Level, Response};
 use crate::options::{OptionError, Options};
 
 pub const KIND: Kind = Kind {
@@ -42,8 +42,17 @@ struct Media {
 }
 
 impl Bit for Media {
+    fn title(&self) -> String {
+        "Media".into()
+    }
+
     fn needs(&self) -> Vec<Need> {
         vec![Need::Media]
+    }
+
+    fn live(&self) -> Option<Activity> {
+        let state = self.state.as_ref().filter(|s| s.playing)?;
+        Some(Activity { look: view::live(state), level: Level::Ambient })
     }
 
     fn update(&mut self, event: &Event) -> bool {
@@ -112,6 +121,19 @@ mod tests {
             .collect();
         assert_eq!(actions, names);
         assert_eq!(bit.click(Click::Middle), Response::Do(Action::command("media.play_pause")));
+    }
+
+    #[test]
+    fn live_only_while_playing() {
+        let mut bit = bit();
+        assert_eq!(bit.live(), None);
+        let Event::Media(Some(mut state)) = (KIND.sample)().remove(0) else { unreachable!() };
+        bit.update(&Event::Media(Some(state.clone())));
+        let live = bit.live().unwrap();
+        assert_eq!((live.look.texts(), live.level), (vec!["Teardrop — Massive Attack"], Level::Ambient));
+        state.playing = false;
+        bit.update(&Event::Media(Some(state)));
+        assert_eq!(bit.live(), None);
     }
 
     #[test]

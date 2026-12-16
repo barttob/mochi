@@ -1,26 +1,25 @@
 //! A Bit's open look in a popover next to its pill: focusable, keyboard-driven, closed by Escape or by clicking
 //! elsewhere.
 
-use mochi_core::command::{Action, Invocation};
+use mochi_core::command::{Action, Outgoing};
 use mochi_core::config::Edge;
 use mochi_core::geometry::Rect;
 use mochi_glaze::{Material, Theme};
-use mochi_ui::{DrawOp, Hit, HitTarget, Laid, Node, RectF, layout};
+use mochi_ui::controls::{self, SLIDER_STEP};
+use mochi_ui::{DrawOp, HitTarget, Laid, Node, RectF, layout};
 use mochi_windows::composition::{Fill, Layer, Panel};
 use mochi_windows::monitors::Monitor;
 use mochi_windows::paint::Surface;
 use mochi_windows::window::{MouseButton, Window, WindowEvent, WindowKind, WindowSpec};
 
 use crate::geometry;
-use crate::{Env, Outgoing, Target};
+use crate::{Env, Target};
 
 /// Space between the popover's edge and its content, DIPs.
 const PAD: f32 = 14.0;
 const MAX_WIDTH: f32 = 380.0;
 /// Space between the Bar and the popover, DIPs.
 const GAP: f32 = 8.0;
-/// How far a slider moves per arrow key.
-const SLIDER_STEP: f32 = 0.05;
 
 const VK_TAB: u16 = 0x09;
 const VK_RETURN: u16 = 0x0D;
@@ -42,7 +41,6 @@ pub(crate) struct Popover {
     pub pill: usize,
     /// Reopen the Bar's keyboard focus when this closes.
     pub return_to_bar: bool,
-    bit_id: String,
     window: Window,
     layer: Layer,
     surface: Surface,
@@ -62,7 +60,6 @@ impl Popover {
         id: u32,
         bar: u32,
         pill: usize,
-        bit_id: String,
         content: &Node,
         anchor: Rect,
         monitor: &Monitor,
@@ -79,7 +76,6 @@ impl Popover {
             bar,
             pill,
             return_to_bar: false,
-            bit_id,
             window,
             layer,
             surface,
@@ -143,21 +139,7 @@ impl Popover {
         let p = &theme.palette;
         let bounds = RectF::new(0.0, 0.0, w as f32 / s, h as f32 / s);
         let radius = (theme.radius * 0.6).round();
-        let mut ops = Vec::new();
-        for (i, hit) in self.laid.hits.iter().enumerate() {
-            if (self.hover == Some(i) || self.focus == Some(i)) && matches!(hit.target, HitTarget::Action(_)) {
-                ops.push(DrawOp::Fill { rect: hit.rect.offset(PAD, PAD), radius, colour: p.raised });
-            }
-        }
-        ops.extend(self.laid.ops.iter().cloned().map(|op| op.offset(PAD, PAD)));
-        if let Some(hit) = self.focus.and_then(|f| self.laid.hits.get(f)) {
-            ops.push(DrawOp::Stroke {
-                rect: hit.rect.offset(PAD, PAD).inset(-1.0),
-                radius,
-                colour: p.focus,
-                width: 2.0,
-            });
-        }
+        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, PAD), radius, p);
         ops.push(DrawOp::Stroke { rect: bounds.inset(0.5), radius: theme.radius, colour: p.border, width: 1.0 });
         env.painter.draw(&self.surface, &ops, s)
     }
@@ -167,39 +149,18 @@ impl Popover {
         self.laid.hit_at(x as f32 / s - PAD, y as f32 / s - PAD).map(|(i, _)| i)
     }
 
-    /// Actions that leave the Bit's own world close the popover; ones that change what it shows keep it open.
-    fn keeps_open(&self, action: &Action) -> bool {
-        match action {
-            Action::Command(invocation) => {
-                let own = invocation.name.starts_with(&format!("bit.{}.", self.bit_id));
-                own || !(invocation.name.starts_with("power.") || invocation.name.starts_with("window."))
-            }
-            Action::Open(_) | Action::Run(_) => false,
-        }
-    }
-
     fn run(&self, env: &Env, action: Action) -> Request {
-        let keep = self.keeps_open(&action);
+        let keep = controls::keeps_open(&action);
         env.emit(Outgoing::Action(action));
         if keep { Request::Nothing } else { Request::Close { lost_focus: false } }
     }
 
-    fn slider_action(command: &str, value: f32) -> Action {
-        Action::Command(Invocation::with_arg(command, format!("{:.3}", value.clamp(0.0, 1.0))))
-    }
-
-    fn activate(&mut self, env: &Env, index: usize, at_x: Option<f32>) -> Request {
-        let Some(Hit { target, .. }) = self.laid.hits.get(index).cloned() else { return Request::Nothing };
-        match target {
-            HitTarget::Action(action) => self.run(env, action),
-            HitTarget::Slider { track, command, value } => {
-                let value = match at_x {
-                    Some(x) => (x - PAD - track.x) / track.w.max(1.0),
-                    None => value,
-                };
-                self.run(env, Self::slider_action(&command, value))
-            }
-        }
+    /// Activates control `index`, clicked at `at_x` DIPs from the popover's left or, from the keyboard, with a
+    /// slider moved by `step`.
+    fn activate(&mut self, env: &Env, index: usize, at_x: Option<f32>, step: f32) -> Request {
+        let Some(hit) = self.laid.hits.get(index) else { return Request::Nothing };
+        let action = controls::action(hit, at_x.map(|x| x - PAD), step);
+        self.run(env, action)
     }
 
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
@@ -220,7 +181,7 @@ impl Popover {
                 Request::Nothing
             }
             WindowEvent::Click { button: MouseButton::Left, x, y } => match self.hit_at(x, y) {
-                Some(i) => self.activate(env, i, Some(x as f32 / self.scale())),
+                Some(i) => self.activate(env, i, Some(x as f32 / self.scale()), 0.0),
                 None => Request::Nothing,
             },
             WindowEvent::Key { vk, modifiers } => {
@@ -232,24 +193,26 @@ impl Popover {
                     _ => 0,
                 };
                 if step != 0 {
-                    self.focus = geometry::step_focus(self.focus, step, count);
+                    self.focus = controls::step_focus(self.focus, step, count);
                     let _ = self.paint(env, theme);
                     return Request::Nothing;
                 }
                 match vk {
                     VK_ESCAPE => Request::Close { lost_focus: false },
                     VK_RETURN | VK_SPACE => match self.focus {
-                        Some(i) => self.activate(env, i, None),
+                        Some(i) => self.activate(env, i, None, 0.0),
                         None => Request::Nothing,
                     },
                     VK_LEFT | VK_RIGHT => {
                         let delta = if vk == VK_LEFT { -SLIDER_STEP } else { SLIDER_STEP };
-                        match self.focus.and_then(|i| self.laid.hits.get(i)).map(|h| h.target.clone()) {
-                            Some(HitTarget::Slider { command, value, .. }) => {
-                                self.run(env, Self::slider_action(&command, value + delta))
-                            }
+                        let on_slider = self
+                            .focus
+                            .and_then(|i| self.laid.hits.get(i))
+                            .is_some_and(|h| matches!(h.target, HitTarget::Slider { .. }));
+                        match self.focus {
+                            Some(i) if on_slider => self.activate(env, i, None, delta),
                             _ => {
-                                self.focus = geometry::step_focus(self.focus, delta.signum() as i32, count);
+                                self.focus = controls::step_focus(self.focus, delta.signum() as i32, count);
                                 let _ = self.paint(env, theme);
                                 Request::Nothing
                             }

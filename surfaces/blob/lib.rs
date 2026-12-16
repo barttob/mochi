@@ -1,0 +1,735 @@
+//! Mochi Blob: one shape in a Bar's gap that rests, shows what is running, peeks at what just happened, and opens
+//! into tabs of Bits.
+//!
+//! Like the Bar's `Host`, `Blob` runs on the interface thread, takes events and commands through its methods, and
+//! hands what users ask for to the app as `Outgoing` items; its window handler never calls back into the app. The
+//! Blob is placed by the app from the `Slot` a Bar keeps for it, and has no window while it has no slot.
+
+pub mod geometry;
+pub mod logic;
+pub mod view;
+
+mod island;
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::rc::{Rc, Weak};
+use std::time::Instant;
+
+use mochi_bits::resolve::Spec;
+use mochi_bits::{Bit, Click, Response};
+use mochi_core::command::{Invocation, Outgoing};
+use mochi_core::config::{BlobConfig, BlobStyle, Config};
+use mochi_core::events::{Event, Need};
+use mochi_core::geometry::Slot;
+use mochi_core::time::LocaleNames;
+use mochi_glaze::Theme;
+use mochi_ui::controls::{self, SLIDER_STEP};
+use mochi_ui::{HitTarget, Laid, Node, layout};
+use mochi_windows::composition::Compositor;
+use mochi_windows::paint::Painter;
+use mochi_windows::toplevel::{self, WindowId};
+use mochi_windows::window::{MouseButton, Waker, WindowEvent};
+
+use geometry::Placement;
+use island::{Island, Look, REGION_TIMER};
+use logic::{Mode, Peeks, Sourced};
+
+const PEEK_TIMER: usize = 1;
+/// Hides a revealed hidden-style Blob a moment after the pointer leaves.
+const LEAVE_TIMER: usize = 2;
+const LEAVE_MS: u32 = 500;
+
+const VK_TAB: u16 = 0x09;
+const VK_RETURN: u16 = 0x0D;
+const VK_ESCAPE: u16 = 0x1B;
+const VK_SPACE: u16 = 0x20;
+const VK_LEFT: u16 = 0x25;
+const VK_UP: u16 = 0x26;
+const VK_RIGHT: u16 = 0x27;
+const VK_DOWN: u16 = 0x28;
+
+struct Entry {
+    id: String,
+    bit: Box<dyn Bit>,
+    /// A tab when open; false for the Bit shown only at rest.
+    tab: bool,
+}
+
+/// What was drawn last, to skip drawing it again.
+#[derive(Clone, PartialEq)]
+struct Drawn {
+    node: Node,
+    mode: Mode,
+    tab: usize,
+    shown: bool,
+    hover: Option<usize>,
+    focus: Option<usize>,
+}
+
+struct Shared {
+    inner: RefCell<Inner>,
+    /// Window events that arrived while `inner` was busy, with the window generation they are for.
+    pending: RefCell<VecDeque<(u32, WindowEvent)>>,
+    out: RefCell<Vec<Outgoing>>,
+    waker: Waker,
+}
+
+struct Inner {
+    compositor: Rc<Compositor>,
+    painter: Rc<Painter>,
+    shared: Weak<Shared>,
+    /// None when no Bar holds the Blob.
+    config: Option<BlobConfig>,
+    theme: Theme,
+    locale: LocaleNames,
+    entries: Vec<Entry>,
+    /// The entry shown at rest, or None for the line.
+    rest: Option<usize>,
+    /// The last event of each kind, replayed to Bits created later.
+    latest: HashMap<String, Event>,
+    island: Option<Island>,
+    /// Counts windows, so events for one already closed are dropped.
+    generation: u32,
+    open: bool,
+    /// Opened by resting the pointer on it: closes when the pointer leaves, and has no keyboard focus.
+    by_hover: bool,
+    /// The tab shown when open, as an index among the tabs.
+    tab: usize,
+    peeks: Peeks,
+    /// A hidden Blob the pointer has found.
+    revealed: bool,
+    /// The window that had focus before the Blob took it, to give it back on Escape.
+    previous: Option<WindowId>,
+    laid: Laid,
+    /// Where `laid` sits in the visible box, DIPs.
+    offset: (f32, f32),
+    hover: Option<usize>,
+    focus: Option<usize>,
+    drawn: Option<Drawn>,
+    start: Instant,
+}
+
+/// The Blob. Cheap to clone.
+#[derive(Clone)]
+pub struct Blob {
+    shared: Rc<Shared>,
+}
+
+impl Blob {
+    pub fn new(compositor: Rc<Compositor>, painter: Rc<Painter>, waker: Waker) -> Self {
+        let shared = Rc::new_cyclic(|weak: &Weak<Shared>| Shared {
+            inner: RefCell::new(Inner {
+                compositor,
+                painter,
+                shared: weak.clone(),
+                config: None,
+                theme: Theme::default(),
+                locale: LocaleNames::english(),
+                entries: Vec::new(),
+                rest: None,
+                latest: HashMap::new(),
+                island: None,
+                generation: 0,
+                open: false,
+                by_hover: false,
+                tab: 0,
+                peeks: Peeks::default(),
+                revealed: false,
+                previous: None,
+                laid: Laid::default(),
+                offset: (0.0, 0.0),
+                hover: None,
+                focus: None,
+                drawn: None,
+                start: Instant::now(),
+            }),
+            pending: RefCell::new(VecDeque::new()),
+            out: RefCell::new(Vec::new()),
+            waker,
+        });
+        Self { shared }
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
+        let result = f(&mut self.shared.inner.borrow_mut());
+        Shared::drain(&self.shared);
+        result
+    }
+
+    /// Takes the `[blob]` settings and creates its Bits from `specs`; the Blob shows once `place` gives it a slot.
+    pub fn apply(&self, config: &Config, specs: &BTreeMap<String, Spec>, theme: Theme, locale: LocaleNames) {
+        self.with(|inner| inner.apply(config, specs, theme, locale));
+    }
+
+    /// Puts the Blob in a Bar's gap and above the Bars, or removes its window when there is no gap.
+    pub fn place(&self, slot: Option<Slot>) {
+        self.with(|inner| inner.place(slot));
+    }
+
+    pub fn set_theme(&self, theme: Theme) {
+        self.with(|inner| {
+            inner.theme = theme;
+            if let Some(island) = &inner.island
+                && let Err(error) = island.set_theme(&inner.theme)
+            {
+                eprintln!("mochi: blob: {error}");
+            }
+            inner.drawn = None;
+            inner.refresh();
+        });
+    }
+
+    /// Gives an event to every Bit in the Blob and shows what changed.
+    pub fn event(&self, event: &Event) {
+        self.with(|inner| inner.event(event));
+    }
+
+    /// Handles `blob.*`, and `bit.<id>.*` for the Blob's Bits; returns false when it has nothing to do with them.
+    pub fn command(&self, invocation: &Invocation) -> bool {
+        self.with(|inner| inner.command(invocation))
+    }
+
+    /// Every service the Blob's Bits need while it is on screen.
+    pub fn needs(&self) -> Vec<Need> {
+        self.with(|inner| {
+            if inner.island.is_none() {
+                return Vec::new();
+            }
+            inner.entries.iter().flat_map(|e| e.bit.needs()).collect()
+        })
+    }
+
+    /// The services Bit `id` in the Blob needs.
+    pub fn needs_of(&self, id: &str) -> Vec<Need> {
+        self.with(|inner| inner.entries.iter().filter(|e| e.id == id).flat_map(|e| e.bit.needs()).collect())
+    }
+
+    pub fn take_outgoing(&self) -> Vec<Outgoing> {
+        std::mem::take(&mut self.shared.out.borrow_mut())
+    }
+
+    /// Closes the window.
+    pub fn close(&self) {
+        self.with(|inner| inner.place(None));
+    }
+}
+
+impl Shared {
+    fn window_event(shared: &Rc<Shared>, generation: u32, event: WindowEvent) {
+        match shared.inner.try_borrow_mut() {
+            Ok(mut inner) => inner.window_event(generation, event),
+            Err(_) => {
+                shared.pending.borrow_mut().push_back((generation, event));
+                return;
+            }
+        }
+        Shared::drain(shared);
+    }
+
+    fn drain(shared: &Rc<Shared>) {
+        loop {
+            let Some((generation, event)) = shared.pending.borrow_mut().pop_front() else { break };
+            let Ok(mut inner) = shared.inner.try_borrow_mut() else { break };
+            inner.window_event(generation, event);
+        }
+    }
+}
+
+impl Inner {
+    fn emit(&self, item: Outgoing) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared.out.borrow_mut().push(item);
+            shared.waker.wake();
+        }
+    }
+
+    fn now(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+
+    fn apply(&mut self, config: &Config, specs: &BTreeMap<String, Spec>, theme: Theme, locale: LocaleNames) {
+        self.close(false);
+        self.theme = theme;
+        self.locale = locale;
+        self.entries.clear();
+        self.rest = None;
+        self.peeks.clear();
+        self.drawn = None;
+        if !config.has_blob() {
+            self.config = None;
+            return;
+        }
+        let blob = config.blob.clone();
+        for id in blob.bit_ids() {
+            let Some(spec) = specs.get(id.get_ref()) else { continue };
+            match spec.create(&self.locale) {
+                Ok(mut bit) => {
+                    for event in self.latest.values() {
+                        bit.update(event);
+                    }
+                    // What happened before the Bit existed is not news.
+                    bit.take_peek();
+                    let tab = blob.bits.iter().any(|b| b == id);
+                    self.entries.push(Entry { id: spec.id.clone(), bit, tab });
+                }
+                Err(error) => eprintln!("mochi: bit {}: {error}", spec.id),
+            }
+        }
+        self.rest = blob.rest_bit().and_then(|id| self.entries.iter().position(|e| e.id == id));
+        self.tab = self.tab.min(self.tabs().len().saturating_sub(1));
+        self.config = Some(blob);
+        if let Some(island) = &self.island
+            && let Err(error) = island.set_theme(&self.theme)
+        {
+            eprintln!("mochi: blob: {error}");
+        }
+    }
+
+    fn place(&mut self, slot: Option<Slot>) {
+        let placement = slot.zip(self.config.as_ref()).map(|(slot, config)| geometry::place(&slot, config.style));
+        let Some(placement) = placement else {
+            self.close(false);
+            self.island = None;
+            self.revealed = false;
+            self.peeks.clear();
+            return;
+        };
+        let same_edge = self.island.as_ref().is_some_and(|i| i.placement.from_bottom == placement.from_bottom);
+        if same_edge {
+            if let Some(island) = self.island.as_mut().filter(|i| i.placement != placement)
+                && let Err(error) = island.move_to(placement)
+            {
+                eprintln!("mochi: blob: {error}");
+            }
+        } else {
+            // The shape grows from its edge for good: a Blob that changes edge gets a new window.
+            self.close(false);
+            self.island = None;
+            self.generation += 1;
+            let shared = self.shared.clone();
+            let generation = self.generation;
+            let handler = move |_, event| {
+                if let Some(shared) = shared.upgrade() {
+                    Shared::window_event(&shared, generation, event);
+                }
+            };
+            match Island::new(&self.compositor, &self.painter, placement, &self.theme, handler) {
+                Ok(island) => self.island = Some(island),
+                Err(error) => eprintln!("mochi: blob: {error}"),
+            }
+        }
+        if let Some(island) = &self.island {
+            // Bars made after the Blob would cover it.
+            island.window.raise();
+        }
+        self.drawn = None;
+        self.refresh();
+    }
+
+    fn tabs(&self) -> Vec<usize> {
+        (0..self.entries.len()).filter(|&i| self.entries[i].tab).collect()
+    }
+
+    fn muted(&self, id: &str) -> bool {
+        self.config.as_ref().is_some_and(|c| c.mute.iter().any(|m| m.get_ref() == id))
+    }
+
+    fn event(&mut self, event: &Event) {
+        if let Some(key) = event.state_key() {
+            self.latest.insert(key, event.clone());
+        }
+        let mut changed = false;
+        let mut peeks = Vec::new();
+        for entry in &mut self.entries {
+            if entry.bit.update(event) {
+                changed = true;
+                if let Some(peek) = entry.bit.take_peek()
+                    && entry.tab
+                {
+                    peeks.push(Sourced { id: Some(entry.id.clone()), activity: peek });
+                }
+            }
+        }
+        for peek in peeks {
+            if !peek.id.as_deref().is_some_and(|id| self.muted(id)) {
+                self.peek(peek);
+            }
+        }
+        if changed {
+            self.refresh();
+        }
+    }
+
+    /// Shows `peek` now or after the ones before it; dropped while the Blob is open or off screen.
+    fn peek(&mut self, peek: Sourced) {
+        let Some(config) = &self.config else { return };
+        if self.open || self.island.is_none() {
+            return;
+        }
+        let stay = u64::from(config.peek_ms());
+        let now = self.now();
+        self.peeks.push(peek, now, stay);
+        self.schedule_peek();
+        self.refresh();
+    }
+
+    fn schedule_peek(&self) {
+        let Some(island) = &self.island else { return };
+        island.window.kill_timer(PEEK_TIMER);
+        if let Some(deadline) = self.peeks.deadline() {
+            let wait = deadline.saturating_sub(self.now()).clamp(1, u64::from(u32::MAX));
+            island.window.set_timer(PEEK_TIMER, wait as u32);
+        }
+    }
+
+    fn command(&mut self, invocation: &Invocation) -> bool {
+        let arg = invocation.arg.as_deref();
+        let name = invocation.name.as_str();
+        if name.starts_with("blob.") && self.island.is_none() {
+            eprintln!("mochi: {name}: the Blob is not on screen; put \"blob\" in a zone of a top or bottom Bar");
+            return true;
+        }
+        match name {
+            "blob.open" => {
+                let tab = match arg.map(|id| self.tab_of(id)) {
+                    None => None,
+                    Some(Some(tab)) => Some(tab),
+                    Some(None) => {
+                        eprintln!("mochi: blob.open: no tab \"{}\"", arg.unwrap_or_default());
+                        return true;
+                    }
+                };
+                if self.open && !self.by_hover && tab.is_none_or(|t| t == self.tab) {
+                    self.close(true);
+                } else {
+                    self.open_at(tab, false);
+                }
+                true
+            }
+            "blob.close" => {
+                self.close(true);
+                true
+            }
+            "blob.tab" => {
+                let count = self.tabs().len().max(1);
+                let tab = match arg {
+                    Some("next") => Some((self.tab + 1) % count),
+                    Some("previous") => Some((self.tab + count - 1) % count),
+                    Some(id) => self.tab_of(id),
+                    None => None,
+                };
+                match tab {
+                    Some(tab) if self.open => self.switch_tab(tab),
+                    Some(tab) => self.open_at(Some(tab), false),
+                    None => eprintln!("mochi: blob.tab needs a tab's Bit id, next or previous"),
+                }
+                true
+            }
+            "blob.peek" => {
+                match arg.map(str::trim).filter(|text| !text.is_empty()) {
+                    Some(text) => self.peek(Sourced { id: None, activity: view::text_peek(text) }),
+                    None => eprintln!("mochi: blob.peek needs text to show"),
+                }
+                true
+            }
+            _ => {
+                let Some((id, name)) = name.strip_prefix("bit.").and_then(|rest| rest.rsplit_once('.')) else {
+                    return false;
+                };
+                if !self.entries.iter().any(|e| e.id == id) {
+                    return false;
+                }
+                match name {
+                    "open" => match self.tab_of(id) {
+                        Some(tab) if self.open && !self.by_hover && tab == self.tab => {
+                            self.close(true);
+                            true
+                        }
+                        Some(tab) => {
+                            self.open_at(Some(tab), false);
+                            true
+                        }
+                        None => false,
+                    },
+                    "refresh" => false,
+                    _ => {
+                        let mut changed = false;
+                        for entry in self.entries.iter_mut().filter(|e| e.id == id) {
+                            changed |= entry.bit.command(name, arg);
+                        }
+                        if changed {
+                            self.refresh();
+                        }
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    /// The tab index of Bit `id`.
+    fn tab_of(&self, id: &str) -> Option<usize> {
+        self.tabs().iter().position(|&i| self.entries[i].id == id)
+    }
+
+    /// Tells the shown tab's Bit its open look is being opened, so it can reset what it shows.
+    fn opening(&mut self) {
+        let Some(&index) = self.tabs().get(self.tab) else { return };
+        let entry = &mut self.entries[index];
+        let event = Event::Command(Invocation::new(format!("bit.{}.open", entry.id)));
+        entry.bit.update(&event);
+    }
+
+    /// Opens on `tab` (or the last one shown); `by_hover` opens without taking keyboard focus.
+    fn open_at(&mut self, tab: Option<usize>, by_hover: bool) {
+        let Some(island) = &self.island else { return };
+        if !by_hover && (!self.open || self.by_hover) {
+            self.previous = toplevel::foreground().filter(|w| *w != island.window.id());
+            island.window.set_activatable(true);
+            island.window.activate();
+        }
+        let switching = tab.is_some_and(|t| t != self.tab);
+        if let Some(tab) = tab {
+            self.tab = tab;
+        }
+        if !self.open || switching {
+            self.opening();
+            self.focus = None;
+        }
+        self.open = true;
+        self.by_hover = by_hover;
+        self.peeks.clear();
+        self.schedule_peek();
+        self.refresh();
+    }
+
+    fn switch_tab(&mut self, tab: usize) {
+        if tab != self.tab {
+            self.tab = tab;
+            self.opening();
+            self.focus = None;
+            self.refresh();
+        }
+    }
+
+    /// Closes the open Blob; `give_back` returns keyboard focus to the window that had it.
+    fn close(&mut self, give_back: bool) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        self.by_hover = false;
+        self.focus = None;
+        if let Some(island) = &self.island {
+            island.window.set_activatable(false);
+        }
+        if let Some(previous) = self.previous.take()
+            && give_back
+        {
+            toplevel::activate(previous);
+        }
+        self.refresh();
+    }
+
+    /// The activities that get the room.
+    fn lives(&self) -> Vec<Sourced> {
+        let Some(config) = &self.config else { return Vec::new() };
+        let candidates = self
+            .entries
+            .iter()
+            .filter(|e| e.tab)
+            .filter_map(|e| e.bit.live().map(|activity| Sourced { id: Some(e.id.clone()), activity }))
+            .collect();
+        let priority: Vec<String> = config.priority.iter().map(|s| s.get_ref().clone()).collect();
+        let mute: Vec<String> = config.mute.iter().map(|s| s.get_ref().clone()).collect();
+        logic::rank(candidates, &priority, &mute)
+    }
+
+    /// Works out the look for the current state and shows it if it changed.
+    fn refresh(&mut self) {
+        let (Some(config), Some(island)) = (&self.config, &self.island) else { return };
+        let placement: Placement = island.placement;
+        let lives = self.lives();
+        let peek = self.peeks.current().cloned();
+        let mode = logic::mode(self.open, peek.is_some(), lives.len());
+        let shown = logic::shown(config.style, mode, self.revealed);
+        let tabs = self.tabs();
+        let node = match (mode, peek) {
+            (Mode::Open, _) => {
+                let titles: Vec<(String, String)> =
+                    tabs.iter().map(|&i| (self.entries[i].id.clone(), self.entries[i].bit.title())).collect();
+                let content = match tabs.get(self.tab).map(|&i| &self.entries[i].bit) {
+                    Some(bit) => bit.open().unwrap_or_else(|| view::without_open_look(bit.closed(), bit.tooltip())),
+                    None => Node::text("No Bits to show").into(),
+                };
+                view::open(&titles, self.tab, content)
+            }
+            (Mode::Peek, Some(peek)) => view::peek(&peek),
+            (Mode::Live, _) => view::live(&lives),
+            _ => match self.rest {
+                Some(index) => self.entries[index].bit.closed(),
+                None => view::line(),
+            },
+        };
+        let drawn = Drawn { node, mode, tab: self.tab, shown, hover: self.hover, focus: self.focus };
+        if self.drawn.as_ref() == Some(&drawn) {
+            return;
+        }
+        let fade = self.drawn.as_ref().is_some_and(|d| d.mode != mode || d.tab != self.tab || d.shown != shown);
+        let room = placement.room();
+        let s = placement.scale;
+        let laid = layout(&drawn.node, geometry::content_room(mode, room), &self.theme, self.painter.measurer());
+        let boxed = geometry::boxed(mode, (laid.width, laid.height), placement.base / s, *config.width.get_ref(), room);
+        // Whole, even pixel widths keep the content on whole pixels in a shape centred on the gap.
+        let width = ((boxed.width * s / 2.0).round() * 2.0).max(2.0);
+        let height = (boxed.height * s).round().max(1.0);
+        let radius = boxed.radius * s;
+        let ops = controls::draw(
+            &laid,
+            self.hover,
+            self.focus,
+            boxed.offset,
+            (self.theme.radius * 0.6).round(),
+            &self.theme.palette,
+        );
+        let strip = (config.style == BlobStyle::Hidden).then(|| *config.width.get_ref() * s);
+        let look = Look { width, height, radius, shown, ops, strip };
+        let previous = self.drawn.as_ref().map(|d| d.shown);
+        let grows = matches!(mode, Mode::Open | Mode::Peek) || (shown && previous != Some(true));
+        let springs = self.theme.springs;
+        let spring = self.theme.motion.then_some(if grows { springs.open } else { springs.close });
+        let painter = self.painter.clone();
+        let Some(island) = &mut self.island else { return };
+        if let Err(error) = island.show(&painter, &look, spring, fade && self.theme.motion) {
+            eprintln!("mochi: blob: {error}");
+        }
+        self.laid = laid;
+        self.offset = boxed.offset;
+        self.drawn = Some(drawn);
+    }
+
+    fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
+        let island = self.island.as_ref()?;
+        let s = island.placement.scale;
+        let (bx, by) = (island.boxed.x as f32, island.boxed.y as f32);
+        self.laid.hit_at((x as f32 - bx) / s - self.offset.0, (y as f32 - by) / s - self.offset.1).map(|(i, _)| i)
+    }
+
+    /// Does control `index`: clicked at window x `at_x`, or from the keyboard with a slider moved by `step`.
+    fn activate(&mut self, index: usize, at_x: Option<i32>, step: f32) {
+        let Some(island) = &self.island else { return };
+        let Some(hit) = self.laid.hits.get(index) else { return };
+        let s = island.placement.scale;
+        let x = at_x.map(|x| (x as f32 - island.boxed.x as f32) / s - self.offset.0);
+        let action = controls::action(hit, x, step);
+        if self.open && !controls::keeps_open(&action) {
+            self.close(false);
+        }
+        self.emit(Outgoing::Action(action));
+    }
+
+    fn window_event(&mut self, generation: u32, event: WindowEvent) {
+        if generation != self.generation || self.island.is_none() {
+            return;
+        }
+        let hidden_style = self.config.as_ref().is_some_and(|c| c.style == BlobStyle::Hidden);
+        let open_on_hover = self.config.as_ref().is_some_and(|c| c.open_on_hover);
+        let window = self.island.as_ref().map(|i| i.window).expect("checked above");
+        match event {
+            WindowEvent::MouseMove { x, y } => {
+                window.kill_timer(LEAVE_TIMER);
+                let hover = self.hit_at(x, y);
+                let reveal = hidden_style && !self.revealed;
+                if reveal || hover != self.hover {
+                    self.revealed |= hidden_style;
+                    self.hover = hover;
+                    self.refresh();
+                }
+            }
+            WindowEvent::Hover { .. } if open_on_hover && !self.open => self.open_at(None, true),
+            WindowEvent::MouseLeave => {
+                self.hover = None;
+                if self.open && self.by_hover {
+                    self.close(false);
+                }
+                if self.revealed && !self.open {
+                    window.set_timer(LEAVE_TIMER, LEAVE_MS);
+                }
+                self.refresh();
+            }
+            WindowEvent::Timer(LEAVE_TIMER) => {
+                window.kill_timer(LEAVE_TIMER);
+                if !self.open {
+                    self.revealed = false;
+                    self.refresh();
+                }
+            }
+            WindowEvent::Timer(PEEK_TIMER) => {
+                let stay = self.config.as_ref().map_or(4000, |c| u64::from(c.peek_ms()));
+                if self.peeks.tick(self.now(), stay) {
+                    self.refresh();
+                }
+                self.schedule_peek();
+            }
+            WindowEvent::Timer(REGION_TIMER) => {
+                if let Some(island) = &self.island {
+                    island.settle();
+                }
+            }
+            WindowEvent::Click { button: MouseButton::Left, x, y } => match self.hit_at(x, y) {
+                Some(index) => self.activate(index, Some(x), 0.0),
+                // Clicking the open Blob keeps it open; one opened by hover now stays.
+                None if !self.open || self.by_hover => self.open_at(None, false),
+                None => {}
+            },
+            WindowEvent::Click { button: MouseButton::Middle, x, y } if !self.open => {
+                // An activity's own middle click, such as play/pause for a song.
+                let Some(id) = self.hit_at(x, y).map(|i| self.laid.hits[i].label.clone()) else { return };
+                if let Some(entry) = self.entries.iter().find(|e| e.id == id)
+                    && let Response::Do(action) = entry.bit.click(Click::Middle)
+                {
+                    self.emit(Outgoing::Action(action));
+                }
+            }
+            WindowEvent::Activated(false) if self.open && !self.by_hover => self.close(false),
+            WindowEvent::Key { vk, modifiers } if self.open => {
+                let count = self.laid.hits.len();
+                let tabs = self.tabs().len();
+                match vk {
+                    VK_TAB if modifiers.ctrl && tabs > 0 => {
+                        let tab = if modifiers.shift { (self.tab + tabs - 1) % tabs } else { (self.tab + 1) % tabs };
+                        self.switch_tab(tab);
+                    }
+                    VK_TAB | VK_DOWN | VK_UP => {
+                        let step = if vk == VK_UP || modifiers.shift { -1 } else { 1 };
+                        self.focus = controls::step_focus(self.focus, step, count);
+                        self.refresh();
+                    }
+                    VK_ESCAPE => self.close(true),
+                    VK_RETURN | VK_SPACE => {
+                        if let Some(focus) = self.focus {
+                            self.activate(focus, None, 0.0);
+                        }
+                    }
+                    VK_LEFT | VK_RIGHT => {
+                        let delta = if vk == VK_LEFT { -SLIDER_STEP } else { SLIDER_STEP };
+                        let on_slider = self
+                            .focus
+                            .and_then(|i| self.laid.hits.get(i))
+                            .is_some_and(|h| matches!(h.target, HitTarget::Slider { .. }));
+                        match self.focus {
+                            Some(focus) if on_slider => self.activate(focus, None, delta),
+                            _ => {
+                                self.focus = controls::step_focus(self.focus, delta.signum() as i32, count);
+                                self.refresh();
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}

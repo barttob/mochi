@@ -1,4 +1,5 @@
-//! The interface every Bit implements: a closed look for the Bar, an optional open look, and what clicks do.
+//! The interface every Bit implements: a closed look for the Bar, an optional open look, what clicks do, and what
+//! it shows in the Blob while something runs or happens.
 
 use mochi_core::command::Action;
 use mochi_core::events::{Event, Need};
@@ -30,11 +31,33 @@ pub enum Response {
     Nothing,
 }
 
+/// How much an activity or a peek matters; when the Blob has no room for all of them, higher wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// Background things, such as a song.
+    Ambient,
+    /// Things the user started and is waiting on, such as a timer.
+    Running,
+    /// Things that need attention now, such as a reminder.
+    Alert,
+}
+
+/// A compact look for the Blob: something running (an activity) or something that just happened (a peek).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Activity {
+    /// One row, at most about 200 DIPs wide: the Blob shows two activities side by side.
+    pub look: Node,
+    pub level: Level,
+}
+
 /// A widget. Bits hold only plain data and never call Windows: services feed them `Event`s, and the host turns
 /// their `Node`s into pixels and their `Action`s into effects.
 pub trait Bit: Send {
     /// Services this Bit needs while it is on screen. Asked again after every `update`.
     fn needs(&self) -> Vec<Need>;
+
+    /// The name of its tab in the Blob, e.g. `Media`.
+    fn title(&self) -> String;
 
     /// Takes in an event (every event goes to every Bit); returns true when a look changed.
     fn update(&mut self, event: &Event) -> bool;
@@ -69,6 +92,17 @@ pub trait Bit: Send {
     /// What `steps` wheel notches do (positive is away from the user) when mochi.toml does not say.
     fn wheel(&self, steps: i32) -> Option<Action> {
         let _ = steps;
+        None
+    }
+
+    /// What the Blob shows while something of this Bit runs (a song plays, a timer counts), or None.
+    fn live(&self) -> Option<Activity> {
+        None
+    }
+
+    /// Something that just happened, for the Blob to show for a moment. Asked once after each `update` that
+    /// returned true; a Bit hands each peek out only once.
+    fn take_peek(&mut self) -> Option<Activity> {
         None
     }
 }

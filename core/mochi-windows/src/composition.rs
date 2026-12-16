@@ -1,4 +1,5 @@
-//! Windows.UI.Composition on a Win32 window: a blurred, tinted, rounded glass shape that Windows animates by itself.
+//! Windows.UI.Composition on a Win32 window: rounded glass or solid panels, and a shape that Windows springs between
+//! sizes by itself.
 //!
 //! Springs and the clip that follows the shape run inside the system compositor, so Mochi does no work per frame.
 
@@ -41,24 +42,30 @@ impl Compositor {
     }
 }
 
-/// Size and corner radius of a `Glass` shape, in physical pixels.
+/// Where a `Morph` is and how big, in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
+    /// The x of the centre of its anchored side, in the window.
+    pub centre: f32,
     pub width: f32,
     pub height: f32,
     pub radius: f32,
 }
 
-/// A rounded shape filled with the blurred desktop behind the window and a tint, anchored at its top centre.
-pub struct Glass {
+/// A rounded shape that Windows springs between sizes, filled with glass or a colour, with one painted surface in
+/// it. The shape grows from its anchored side: down from its top edge, or up from its bottom edge. The surface stays
+/// centred across the shape, `inset` pixels from the anchored side, and is clipped by the shape.
+pub struct Morph {
     compositor: windows::UI::Composition::Compositor,
     shape: ContainerVisual,
+    fill: ContainerVisual,
     props: CompositionPropertySet,
+    from_bottom: bool,
     _target: DesktopWindowTarget,
 }
 
-impl Glass {
-    pub fn new(compositor: &Compositor, window: &Window, tint: Rgba) -> crate::Result<Self> {
+impl Morph {
+    pub fn new(compositor: &Compositor, window: &Window, fill: Fill, from_bottom: bool) -> crate::Result<Self> {
         let c = &compositor.inner;
         let hwnd = window.hwnd();
         let on = TRUE;
@@ -68,52 +75,102 @@ impl Glass {
         let interop: ICompositorDesktopInterop = c.cast()?;
         let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
 
-        let fill = Vector2 { X: 1.0, Y: 1.0 };
+        let one = Vector2 { X: 1.0, Y: 1.0 };
         let root = c.CreateContainerVisual()?;
-        root.SetRelativeSizeAdjustment(fill)?;
+        root.SetRelativeSizeAdjustment(one)?;
         target.SetRoot(&root)?;
 
         let shape = c.CreateContainerVisual()?;
-        shape.SetAnchorPoint(Vector2 { X: 0.5, Y: 0.0 })?;
-        let backdrop = c.CreateSpriteVisual()?;
-        backdrop.SetBrush(&c.CreateHostBackdropBrush()?)?;
-        backdrop.SetRelativeSizeAdjustment(fill)?;
-        let tinted = c.CreateSpriteVisual()?;
-        tinted.SetBrush(&c.CreateColorBrushWithColor(Color { A: tint.a, R: tint.r, G: tint.g, B: tint.b })?)?;
-        tinted.SetRelativeSizeAdjustment(fill)?;
-        shape.Children()?.InsertAtBottom(&backdrop)?;
-        shape.Children()?.InsertAtTop(&tinted)?;
+        shape.SetAnchorPoint(Vector2 { X: 0.5, Y: if from_bottom { 1.0 } else { 0.0 } })?;
+        let fill_visual = c.CreateContainerVisual()?;
+        fill_visual.SetRelativeSizeAdjustment(one)?;
+        shape.Children()?.InsertAtBottom(&fill_visual)?;
         root.Children()?.InsertAtTop(&shape)?;
 
-        // The clip follows the shape's size, and its radius never exceeds half the height, so the shape morphs
+        // The clip follows the shape's size, and its radius never exceeds half the shorter side, so the shape morphs
         // between pill and rounded panel with only Size and radius being animated.
         let props = c.CreatePropertySet()?;
         props.InsertScalar(h!("radius"), 0.0)?;
+        props.InsertScalar(h!("inset"), 0.0)?;
         let geometry = c.CreateRoundedRectangleGeometry()?;
         let size = c.CreateExpressionAnimationWithExpression(h!("shape.Size"))?;
         size.SetReferenceParameter(h!("shape"), &shape)?;
         geometry.StartAnimation(h!("Size"), &size)?;
         let corner = c.CreateExpressionAnimationWithExpression(h!(
-            "Vector2(Min(props.radius, shape.Size.Y / 2), Min(props.radius, shape.Size.Y / 2))"
+            "Vector2(Min(props.radius, Min(shape.Size.X, shape.Size.Y) / 2), Min(props.radius, Min(shape.Size.X, shape.Size.Y) / 2))"
         ))?;
         corner.SetReferenceParameter(h!("shape"), &shape)?;
         corner.SetReferenceParameter(h!("props"), &props)?;
         geometry.StartAnimation(h!("CornerRadius"), &corner)?;
         shape.SetClip(&c.CreateGeometricClipWithGeometry(&geometry)?)?;
 
-        Ok(Self { compositor: c.clone(), shape, props, _target: target })
+        let morph = Self { compositor: c.clone(), shape, fill: fill_visual, props, from_bottom, _target: target };
+        morph.set_fill(fill)?;
+        Ok(morph)
     }
 
-    /// Places the shape's top centre at this point of the window, in physical pixels.
-    pub fn set_anchor(&self, x: f32, y: f32) -> crate::Result<()> {
+    pub fn set_fill(&self, fill: Fill) -> crate::Result<()> {
+        let c = &self.compositor;
+        let one = Vector2 { X: 1.0, Y: 1.0 };
+        let children = self.fill.Children()?;
+        children.RemoveAll()?;
+        let colour = match fill {
+            Fill::Glass(tint) => {
+                let backdrop = c.CreateSpriteVisual()?;
+                backdrop.SetBrush(&c.CreateHostBackdropBrush()?)?;
+                backdrop.SetRelativeSizeAdjustment(one)?;
+                children.InsertAtTop(&backdrop)?;
+                tint
+            }
+            Fill::Solid(colour) => colour,
+        };
+        let sprite = c.CreateSpriteVisual()?;
+        sprite.SetBrush(&c.CreateColorBrushWithColor(color(colour))?)?;
+        sprite.SetRelativeSizeAdjustment(one)?;
+        children.InsertAtTop(&sprite)
+    }
+
+    /// Puts the shape's anchored side at `y` in the window, and keeps the surface `inset` pixels in from that side.
+    /// Physical pixels.
+    pub fn set_anchor(&self, y: f32, inset: f32) -> crate::Result<()> {
+        self.props.InsertScalar(h!("inset"), inset)?;
+        self.shape.StopAnimation(h!("Offset.Y"))?;
+        let x = self.shape.Offset()?.X;
         self.shape.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })
+    }
+
+    /// Puts `surface` in the shape, above the fill. Call once per surface.
+    pub fn attach(&self, surface: &crate::paint::Surface) -> crate::Result<()> {
+        let expression = if self.from_bottom {
+            h!("Vector3((shape.Size.X - this.Target.Size.X) / 2, shape.Size.Y - props.inset - this.Target.Size.Y, 0)")
+        } else {
+            h!("Vector3((shape.Size.X - this.Target.Size.X) / 2, props.inset, 0)")
+        };
+        let offset = self.compositor.CreateExpressionAnimationWithExpression(expression)?;
+        offset.SetReferenceParameter(h!("shape"), &self.shape)?;
+        offset.SetReferenceParameter(h!("props"), &self.props)?;
+        let visual = surface.visual();
+        visual.StartAnimation(h!("Offset"), &offset)?;
+        self.shape.Children()?.InsertAtTop(visual)
+    }
+
+    /// Fades an attached surface in from transparent.
+    pub fn fade_in(&self, surface: &crate::paint::Surface) -> crate::Result<()> {
+        let animation = self.compositor.CreateScalarKeyFrameAnimation()?;
+        animation.InsertKeyFrame(0.0, 0.0)?;
+        animation.InsertKeyFrame(1.0, 1.0)?;
+        animation.SetDuration(TimeSpan { Duration: 140 * 10_000 })?;
+        surface.visual().StartAnimation(h!("Opacity"), &animation)
     }
 
     /// Jumps to `shape` with no animation.
     pub fn set(&self, shape: Shape) -> crate::Result<()> {
-        self.shape.StopAnimation(h!("Size.X"))?;
-        self.shape.StopAnimation(h!("Size.Y"))?;
+        for channel in [h!("Size.X"), h!("Size.Y"), h!("Offset.X")] {
+            self.shape.StopAnimation(channel)?;
+        }
         self.props.StopAnimation(h!("radius"))?;
+        let y = self.shape.Offset()?.Y;
+        self.shape.SetOffset(Vector3 { X: shape.centre, Y: y, Z: 0.0 })?;
         self.shape.SetSize(Vector2 { X: shape.width, Y: shape.height })?;
         self.props.InsertScalar(h!("radius"), shape.radius)
     }
@@ -121,6 +178,7 @@ impl Glass {
     /// Springs from wherever the shape is now to `shape`; Windows runs the animation.
     pub fn spring_to(&self, shape: Shape, spring: Spring) -> crate::Result<()> {
         // Each channel gets its own scalar spring; together they move like one.
+        self.shape.StartAnimation(h!("Offset.X"), &self.spring(shape.centre, spring)?)?;
         self.shape.StartAnimation(h!("Size.X"), &self.spring(shape.width, spring)?)?;
         self.shape.StartAnimation(h!("Size.Y"), &self.spring(shape.height, spring)?)?;
         self.props.StartAnimation(h!("radius"), &self.spring(shape.radius, spring)?)

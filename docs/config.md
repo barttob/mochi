@@ -13,13 +13,48 @@ One table per Bar. Without any, there is one Bar called `main` with the defaults
 | --- | --- | --- |
 | `edge` | `"top"` | `top`, `bottom`, `left`, `right` |
 | `screens` | `"all"` | `all`, `main` |
-| `left`, `centre`, `right` | `["window"]`, `["media"]`, `["system", "clock", "power"]` | Bit ids |
+| `left`, `centre`, `right` | `["window"]`, `["blob"]`, `["system", "clock", "power"]` | Bit ids, and `blob` for the Blob's place |
 | `rail` | `"transparent"` | `transparent`, `solid`, `glass`: what is drawn behind the whole Bar |
 | `reserve` | `true` | `true` keeps maximised windows out of the Bar's space; `false` lets them go under it |
 | `thickness` | `36` | 24 to 96 DIPs |
 | `margin` | `0` | 0 to 48 DIPs between the Bar and the screen edge |
 
 On a left or right Bar, a pill's content is stacked instead of laid out in a row.
+
+## `[blob]`
+
+The Blob is the shape in the gap a Bar keeps where one of its zones says `"blob"`. It can be on one top or bottom
+Bar, on the main screen; leave `blob` out of every zone to switch it off. It rests (the line, or a Bit's Bar look),
+shows up to two activities side by side while something runs (a song playing, a Custom Bit with `live`), peeks for a
+moment when something happens, and opens into its Bits as tabs.
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `style` | `"pill"` | `pill` floats in the gap; `notch` hangs from the screen edge; `hidden` stays out of sight until the pointer touches the edge, a peek arrives or it is opened |
+| `bits` | `["media", "clock"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
+| `rest` | `"line"` | `line`, or a Bit id whose Bar look shows at rest |
+| `width` | `160` | 60 to 400 DIPs: the Blob at rest, and the gap the Bar keeps |
+| `priority` | `[]` | Bit ids from `bits` whose activities win, first first; the rest go by how much each matters (an alert, then something running, then a song), then tab order |
+| `mute` | `[]` | Bit ids from `bits` whose activities and peeks never show |
+| `peek` | `"4s"` | how long a peek stays, `1s` to `60s` |
+| `open_on_hover` | `false` | `true` opens the Blob when the pointer rests on it and closes it when the pointer leaves, unless clicked |
+
+Click the Blob, or press the `blob.open` shortcut (Win+Alt+O), to open it; click an activity or a peek to open its
+Bit's tab. Open, Ctrl+Tab and Ctrl+Shift+Tab switch tabs, Tab and the arrows move between controls, Enter or Space
+clicks, and Escape or a click elsewhere closes it. Middle click on a song plays or pauses it. Peeks that arrive
+while the Blob is open are dropped.
+
+```toml
+[bar.main]
+centre = ["blob"]
+
+[blob]
+style = "notch"
+bits = ["media", "build", "clock"]
+priority = ["build"]
+```
+
+`mochi run blob.peek Download finished` shows text in the Blob for a moment, from any script.
 
 ## `[glaze]`
 
@@ -41,6 +76,7 @@ letter, digit, `F1`–`F24` or a key name (`Space`, `Enter`, `Tab`, `Escape`, `L
 ```toml
 [keys]
 "bar.focus" = "Win+Alt+Z"     # default
+"blob.open" = "Win+Alt+O"     # default
 "power.lock" = "Ctrl+Alt+L"
 "bit.clock.open" = "Win+Alt+C"
 ```
@@ -70,7 +106,7 @@ An action is a command (`power.lock`, `bit.clock.open`, `media.seek 0.5`), a lin
 `format` uses Windows date and time pictures: `d dd ddd dddd M MM MMM MMMM yy yyyy h hh H HH m mm s ss t tt`, with
 text in single quotes kept as written. With `s` or `ss` the clock ticks every second. Left click opens a calendar
 (`bit.<id>.previous_month`, `bit.<id>.next_month`, `bit.<id>.today`); right click opens Windows' date and time
-settings.
+settings. In the Blob its tab is called Calendar.
 
 ### window
 
@@ -80,7 +116,7 @@ closes it.
 ### media
 
 No options. Shows what is playing; left click opens controls and a position slider; middle click plays or
-pauses.
+pauses. In the Blob, a playing song is an activity.
 
 ### system
 
@@ -106,6 +142,9 @@ sign out; right click opens Windows' power settings.
 | `icon` | none | an icon: a Segoe Fluent Icons code point (`"E705"`) or a character |
 | `tooltip` | the first 10 lines | a template, like `text` |
 | `details` | `false` | `true` makes left click list the output's lines |
+| `title` | the id, capitalised | its tab's name in the Blob |
+| `live` | `false` | `true` shows the text as a Blob activity while it is not empty |
+| `peek` | `false` | `true` peeks in the Blob when the text changes |
 
 Templates take `{output}`, `{line1}`, `{line2}` …, and fields: from a JSON object (nested as `{a.b}`, arrays as
 `{list.0}`) or from `key=value` / `key: value` lines. Left click fetches again (`bit.<id>.refresh`).
@@ -117,4 +156,11 @@ source = "pwsh -NoProfile -File vpn-status.ps1"
 every = "30s"
 text = "{name}"
 icon = "E705"
+
+[bit.build]                   # in [blob] bits: shows while building, peeks when it ends
+type = "custom"
+file = "C:\\builds\\status.txt"
+every = "2s"
+live = true
+peek = true
 ```

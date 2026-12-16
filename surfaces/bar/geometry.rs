@@ -70,20 +70,6 @@ pub fn popover_rect(anchor: Rect, size: (i32, i32), edge: Edge, screen: Rect, ga
     }
 }
 
-/// The focus index after moving `step` places among `count` items, wrapping around.
-pub fn step_focus(current: Option<usize>, step: i32, count: usize) -> Option<usize> {
-    if count == 0 {
-        return None;
-    }
-    let count = count as i32;
-    let next = match current {
-        Some(i) => (i as i32 + step).rem_euclid(count),
-        None if step < 0 => count - 1,
-        None => 0,
-    };
-    Some(next as usize)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,14 +118,5 @@ mod tests {
         assert_eq!((r.x, r.bottom()), (900, 1400));
         let r = popover_rect(Rect::new(4, 700, 40, 40), (300, 200), Edge::Left, SCREEN, 8);
         assert_eq!((r.x, r.y), (52, 620));
-    }
-
-    #[test]
-    fn focus_wraps() {
-        assert_eq!(step_focus(None, 1, 3), Some(0));
-        assert_eq!(step_focus(None, -1, 3), Some(2));
-        assert_eq!(step_focus(Some(2), 1, 3), Some(0));
-        assert_eq!(step_focus(Some(0), -1, 3), Some(2));
-        assert_eq!(step_focus(Some(0), 1, 0), None);
     }
 }

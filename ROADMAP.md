@@ -127,11 +127,11 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 **Goal:** the first version that other people can install.
 
 ### Blob
-- [ ] Pill, notch and hidden styles
-- [ ] Four states: rest, live, peek and open
-- [ ] Priorities, so a reminder outranks a song
-- [ ] Two live activities side by side
-- [ ] Tabs that can be reordered and switched off
+- [x] Pill, notch and hidden styles
+- [x] Four states: rest, live, peek and open
+- [x] Priorities, so a reminder outranks a song
+- [x] Two live activities side by side
+- [x] Tabs that can be reordered and switched off
 
 ### Bits for the Blob
 - [ ] Media: seek bar, output device and synced lyrics

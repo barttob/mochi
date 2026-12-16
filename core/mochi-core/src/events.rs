@@ -124,3 +124,19 @@ pub enum Event {
     /// A command from a hotkey, `mochi run`, or another thread.
     Command(Invocation),
 }
+
+impl Event {
+    /// Which kind of state this event carries, so surfaces can keep the latest of each and hand it to Bits they
+    /// create later; None for events that are not state.
+    pub fn state_key(&self) -> Option<String> {
+        Some(match self {
+            Event::Time(_) => "time".into(),
+            Event::Foreground(_) => "foreground".into(),
+            Event::Media(_) => "media".into(),
+            Event::System(_) => "system".into(),
+            Event::Power(_) => "power".into(),
+            Event::Output { key, .. } => format!("output:{key}"),
+            Event::Config(_) | Event::Command(_) => return None,
+        })
+    }
+}

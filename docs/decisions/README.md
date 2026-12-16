@@ -14,6 +14,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0007](0007-phase-0-outcome.md) | Phase 0 outcome: go on as planned | Accepted |
 | [0008](0008-config.md) | mochi.toml read with `toml` and `serde`, errors with line numbers, live reload | Accepted, amends 0001 |
 | [0009](0009-bar-and-bits.md) | Bar, Bits and services: one interface thread, pure Bits, services by need | Accepted |
+| [0010](0010-blob.md) | The Blob as its own surface in a gap a Bar keeps, sprung by Windows | Accepted |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.
