@@ -18,7 +18,7 @@ use mochi_bar::Host;
 use mochi_bits::resolve::resolve;
 use mochi_blob::Blob;
 use mochi_core::command::{Action, Invocation, Outgoing};
-use mochi_core::config::{Config, TEMPLATE};
+use mochi_core::config::{Config, TEMPLATE, UpdateCheck};
 use mochi_core::drag::{Carried, Effect};
 use mochi_core::events::{ConfigFile, Event, Need, PuffNews, ServiceCommand};
 use mochi_core::geometry::{Rect, Slot};
@@ -42,6 +42,9 @@ const EXIT_TIMER: usize = 1;
 /// Screens settle for a moment after a change; place the Bars once they have.
 const SCREENS_TIMER: usize = 2;
 const RETHEME_TIMER: usize = 3;
+/// Looks again whether a daily update check is due.
+const FRESH_TIMER: usize = 4;
+const FRESH_EVERY_MS: u32 = 3 * 60 * 60 * 1000;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct Controller {
@@ -52,6 +55,8 @@ struct Controller {
     /// Where the Blob was last put.
     slot: Option<Slot>,
     services: Services,
+    /// Hands results of background work (update checks) back to this thread as events.
+    sink: mochi_services::Sink,
     events: Receiver<Event>,
     wallpaper_tx: Sender<Rgba>,
     wallpaper_rx: Receiver<Rgba>,
@@ -70,6 +75,7 @@ struct Controller {
 }
 
 pub fn run(options: ShellOptions) -> crate::Result {
+    mochi_fresh::crash::install("shell");
     system::quit_on_console_close(window::current_thread_id());
     let config_path = match options.config {
         Some(path) => PathBuf::from(path),
@@ -109,7 +115,8 @@ pub fn run(options: ShellOptions) -> crate::Result {
         blob: Blob::new(compositor.clone(), painter.clone(), window.waker()),
         puff: Puff::new(compositor.clone(), painter.clone()),
         slot: None,
-        services: Services::new(sink),
+        services: Services::new(sink.clone()),
+        sink,
         events,
         wallpaper_tx,
         wallpaper_rx,
@@ -171,6 +178,7 @@ impl Controller {
                 self.wake();
             }
             WindowEvent::Timer(EXIT_TIMER) => window::quit(),
+            WindowEvent::Timer(FRESH_TIMER) => self.check_updates(false),
             _ => {}
         }
     }
@@ -259,6 +267,9 @@ impl Controller {
             self.ready = true;
             let _ = composition::wait_for_frame();
             println!("ready startup_ms={}", process::uptime_ms());
+            self.tell_about_crashes();
+            self.window.set_timer(FRESH_TIMER, FRESH_EVERY_MS);
+            self.check_updates(false);
         }
     }
 
@@ -383,6 +394,14 @@ impl Controller {
             }
             "config.open" => {
                 self.open_config();
+                Ok(())
+            }
+            "tune.open" => {
+                self.open_tune();
+                Ok(())
+            }
+            "fresh.check" => {
+                self.check_updates(true);
                 Ok(())
             }
             "config.reload" => {
@@ -525,6 +544,51 @@ impl Controller {
             }
             None => eprintln!("mochi: no Bit on screen uses that service"),
         }
+    }
+
+    /// Starts Tune in its own process (a second one only brings the first to the front).
+    fn open_tune(&self) {
+        let started = std::env::current_exe().and_then(|exe| Command::new(exe).arg("tune").spawn());
+        if let Err(error) = started {
+            eprintln!("mochi: cannot start Tune: {error}");
+        }
+    }
+
+    /// Looks for a newer Mochi off this thread: when `asked`, or when daily checks are on and one is due. Says what it
+    /// found in the Blob; installing is only ever done from Tune, after a click.
+    fn check_updates(&self, asked: bool) {
+        let daily = self.config.as_ref().is_some_and(|c| c.fresh.check == UpdateCheck::Daily);
+        if !asked && !(daily && mochi_fresh::update::due()) {
+            return;
+        }
+        let sink = self.sink.clone();
+        std::thread::spawn(move || {
+            let result = mochi_fresh::update::check();
+            mochi_fresh::update::record_check();
+            let text = match result {
+                Ok(Some(manifest)) => format!("Mochi {} is ready: install it from Tune, Updates", manifest.version),
+                Ok(None) if asked => format!("Mochi {} is up to date", mochi_fresh::VERSION),
+                Ok(None) => return,
+                Err(error) => {
+                    eprintln!("mochi: update check: {error}");
+                    if !asked {
+                        return;
+                    }
+                    format!("Could not check for updates: {error}")
+                }
+            };
+            sink.send(Event::Command(Invocation::with_arg("blob.peek", text)));
+        });
+    }
+
+    /// After a crash, says once that a report was saved; Tune shows it and offers to send it.
+    fn tell_about_crashes(&self) {
+        if mochi_fresh::crash::unseen().is_empty() {
+            return;
+        }
+        mochi_fresh::crash::mark_seen();
+        let text = "Mochi stopped unexpectedly last time: the report is in Tune, Crash reports";
+        self.blob.command(&Invocation::with_arg("blob.peek", text));
     }
 
     fn open_config(&self) {

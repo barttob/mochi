@@ -18,6 +18,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0011](0011-blob-bits.md) | Bits for the Blob: text fields, services owning their data, `IPolicyConfig`, `windows-core` | Accepted, amends 0001 |
 | [0012](0012-pocket.md) | Pocket: OLE drag and drop through the shell, references instead of copies | Accepted |
 | [0013](0013-puff.md) | Puff: one news service, Blob peek or click-through bubble, volume keys taken from Windows | Accepted |
+| [0014](0014-tune-and-fresh.md) | Tune and Fresh: settings in their own process, per-user installer, signed updates, local crash reports | Accepted |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.

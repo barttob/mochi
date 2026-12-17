@@ -3,14 +3,15 @@
 use mochi_core::events::PowerState;
 use mochi_ui::glyph;
 
-/// Glyph, label and command of every power menu entry, in menu order.
-pub const ENTRIES: [(char, &str, &str); 6] = [
+/// Glyph, label and command of every power menu entry, in menu order; the last opens Tune.
+pub const ENTRIES: [(char, &str, &str); 7] = [
     (glyph::LOCK, "Lock", "power.lock"),
     (glyph::SLEEP, "Sleep", "power.sleep"),
     (glyph::HIBERNATE, "Hibernate", "power.hibernate"),
     (glyph::RESTART, "Restart", "power.restart"),
     (glyph::POWER, "Shut down", "power.shutdown"),
     (glyph::SIGN_OUT, "Sign out", "power.signout"),
+    (glyph::SETTINGS, "Mochi settings", "tune.open"),
 ];
 
 /// `76%`, with `⚡` while charging; None without a battery.

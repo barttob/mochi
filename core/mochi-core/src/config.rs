@@ -287,6 +287,24 @@ impl PuffConfig {
     }
 }
 
+/// When Mochi Fresh looks for a newer Mochi.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateCheck {
+    /// Only when asked (Tune's Check for updates, or `fresh.check`).
+    #[default]
+    Manual,
+    /// Once a day while the shell runs, and at start when a day has passed.
+    Daily,
+}
+
+/// Mochi Fresh, the updater. Updates are only ever installed after a click.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FreshConfig {
+    pub check: UpdateCheck,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct GlazeConfig {
@@ -328,6 +346,7 @@ pub struct Config {
     pub bit: BTreeMap<String, Spanned<toml::Table>>,
     pub blob: BlobConfig,
     pub puff: PuffConfig,
+    pub fresh: FreshConfig,
     pub glaze: GlazeConfig,
     /// Command name to shortcut, e.g. `"bar.focus" = "Win+Alt+Z"`.
     pub keys: BTreeMap<String, Spanned<String>>,
@@ -344,6 +363,7 @@ impl Default for Config {
             bit: BTreeMap::new(),
             blob: BlobConfig::default(),
             puff: PuffConfig::default(),
+            fresh: FreshConfig::default(),
             glaze: GlazeConfig::default(),
             keys,
         }
@@ -539,6 +559,9 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # stay = "2s"
 # hide_windows = true           # take the volume keys, so Windows' own volume pop-up stays hidden
 
+# [fresh]
+# check = "manual"              # manual | daily: look for a newer Mochi on GitHub once a day
+
 # [glaze]
 # colour = "system"             # system | dark | light | accent | wallpaper | "#rrggbb"
 # surface = "glass"             # glass | solid | transparent
@@ -660,6 +683,14 @@ radius = 14
             ["media", "calendar", "timers", "clipboard", "pocket", "system"]
         );
         assert!(!Config::parse("[bar.main]\ncentre = []\n").unwrap().has_blob());
+    }
+
+    #[test]
+    fn fresh_options() {
+        assert_eq!(Config::default().fresh.check, UpdateCheck::Manual);
+        assert_eq!(Config::parse("[fresh]\ncheck = \"daily\"\n").unwrap().fresh.check, UpdateCheck::Daily);
+        let error = Config::parse("\n[fresh]\ncheck = \"hourly\"\n").unwrap_err();
+        assert_eq!(error.line, 3);
     }
 
     #[test]

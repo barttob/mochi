@@ -1,0 +1,19 @@
+[package]
+name = "mochi-fresh"
+description = "Mochi Fresh: signed updates, the installer and uninstaller, and crash reports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+mochi-core.workspace = true
+mochi-windows.workspace = true
+mochi-services.workspace = true
+
+[lints]
+workspace = true

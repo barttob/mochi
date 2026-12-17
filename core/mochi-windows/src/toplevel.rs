@@ -13,15 +13,15 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND,
-    EVENT_SYSTEM_MINIMIZESTART, EnumWindows, FindWindowExW, GA_ROOTOWNER, GCLP_HICON, GCLP_HICONSM, GW_OWNER,
-    GWL_EXSTYLE, GetAncestor, GetClassLongPtrW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
-    ICON_SMALL2, IsWindow, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW,
-    SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE,
-    WM_GETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    EVENT_SYSTEM_MINIMIZESTART, EnumWindows, FindWindowExW, FindWindowW, GA_ROOTOWNER, GCLP_HICON, GCLP_HICONSM,
+    GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassLongPtrW, GetClassNameW, GetForegroundWindow, GetWindow,
+    GetWindowLongW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST,
+    ICON_BIG, ICON_SMALL, ICON_SMALL2, IsIconic, IsWindow, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW,
+    SMTO_ABORTIFHUNG, SMTO_BLOCK, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_GETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
-use windows::core::{BOOL, Owned, PWSTR, w};
+use windows::core::{BOOL, HSTRING, Owned, PWSTR, w};
 
 /// Names a top-level window of any process. Plain data: safe to keep after the window closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -106,6 +106,21 @@ pub fn foreground() -> Option<WindowId> {
 /// Brings a window to the front. Windows may refuse; returns whether it agreed.
 pub fn activate(id: WindowId) -> bool {
     unsafe { SetForegroundWindow(id.hwnd()) }.as_bool()
+}
+
+/// The first top-level window, of any process, whose title is exactly `title`.
+pub fn find_by_title(title: &str) -> Option<WindowId> {
+    let found = unsafe { FindWindowW(None, &HSTRING::from(title)) }.ok()?;
+    Some(WindowId::from_hwnd(found))
+}
+
+/// Restores a window if it is minimised and brings it to the front. Windows may refuse the second part; returns
+/// whether it agreed.
+pub fn bring_to_front(id: WindowId) -> bool {
+    if unsafe { IsIconic(id.hwnd()) }.as_bool() {
+        let _ = unsafe { ShowWindowAsync(id.hwnd(), SW_RESTORE) };
+    }
+    activate(id)
 }
 
 type ForegroundCallback = Box<dyn FnMut(WindowId)>;

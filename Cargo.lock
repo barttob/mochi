@@ -32,9 +32,11 @@ dependencies = [
  "mochi-bits",
  "mochi-blob",
  "mochi-core",
+ "mochi-fresh",
  "mochi-glaze",
  "mochi-puff",
  "mochi-services",
+ "mochi-tune",
  "mochi-ui",
  "mochi-windows",
 ]
@@ -80,6 +82,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mochi-fresh"
+version = "0.0.1"
+dependencies = [
+ "mochi-core",
+ "mochi-services",
+ "mochi-windows",
+]
+
+[[package]]
 name = "mochi-glaze"
 version = "0.0.1"
 
@@ -99,6 +110,18 @@ version = "0.0.1"
 dependencies = [
  "mochi-core",
  "mochi-windows",
+]
+
+[[package]]
+name = "mochi-tune"
+version = "0.0.1"
+dependencies = [
+ "mochi-core",
+ "mochi-fresh",
+ "mochi-glaze",
+ "mochi-ui",
+ "mochi-windows",
+ "toml",
 ]
 
 [[package]]

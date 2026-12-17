@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Mochi Shell is a lightweight native Rust desktop shell for Windows 11. It will replace the taskbar, Start, Alt+Tab, tray and quick settings, and add a launcher and a central island (the Blob). Phase 0 (proof of concept) is done; Phase 1 built the Bar and the first Bits (Clock, Window, Media, System, Power, Custom), configured by `mochi.toml`; Phase 2 has the Blob (styles, four states, activities, peeks, tabs) and its Bits (Media with output devices and lyrics, Calendar with reminders and ICS links, Timers, Clipboard, Pocket with drag and drop in and out) and Puff (volume, microphone, brightness, Caps Lock, battery and device pop-ups). See `ROADMAP.md` for what is next and `docs/decisions/` for why things are the way they are.
+Mochi Shell is a lightweight native Rust desktop shell for Windows 11. It will replace the taskbar, Start, Alt+Tab, tray and quick settings, and add a launcher and a central island (the Blob). Phase 0 (proof of concept) is done; Phase 1 built the Bar and the first Bits (Clock, Window, Media, System, Power, Custom), configured by `mochi.toml`; Phase 2 has the Blob (styles, four states, activities, peeks, tabs) and its Bits (Media with output devices and lyrics, Calendar with reminders and ICS links, Timers, Clipboard, Pocket with drag and drop in and out) and Puff (volume, microphone, brightness, Caps Lock, battery and device pop-ups), Tune (the settings window, its own process) and Fresh (per-user installer and uninstaller, signed updates after a click, local crash reports). See `ROADMAP.md` for what is next and `docs/decisions/` for why things are the way they are.
 
 ## Architecture & Data Flow
 
@@ -22,6 +22,7 @@ config watch, command pipe ───────────────▶     
 - **Drawing:** `Node` → `mochi_ui::layout` (pure, DIPs) → `DrawOp`s and `Hit`s → `mochi_windows::paint::Painter` (Direct2D/DirectWrite onto composition surfaces) or `render_png` (WIC, no GPU). Panels (glass or solid rounded rects) come from `composition::Layer`.
 - **Commands:** every action has a name (`mochi_core::command::BUILT_IN`, plus `bit.<id>.<name>`). Clicks, `[keys]` hotkeys and `mochi run` (named pipe) all go through `Controller::command`. `blob.*` goes to the Blob; `bit.<id>.open` goes to the Bars first, then the Blob's tab; other Bit commands go to every copy of the Bit. `Action::parse` reads a command, a URI (`ms-settings:`, `https:`) or a command line.
 - **Config:** `mochi_core::config::Config::parse` (serde + toml with `Spanned` values) then `mochi_bits::resolve::resolve`. Errors are `ConfigError { line, message }`; a broken file keeps the last good settings and shows a warning pill.
+- **Tune and Fresh** (`tools/tune/`, `tools/fresh/`) are roles of the same `mochi.exe` (`tune`, `install [--update]`, `uninstall`, `release keygen|sign`); an executable named `*setup` installs when started without arguments. Tune never talks to the shell: each change re-reads mochi.toml, edits it with `mochi_core::edit` (comments kept), and writes it only if `Config::parse` accepts the result; the shell's file watch applies it. Its windows use `tools/tune/kit.rs` (`WindowKind::App`, a solid panel, `mochi_ui` layout and `controls`; blocking work on a thread that wakes the window).
 - **Phase 0 experiments** remain as roles (`keys`, `taskbar`, `crash-test`, `previews`, `elevated`), and Bounce restores the taskbar if Mochi dies while hiding it.
 
 ## Key Directories
@@ -30,7 +31,7 @@ config watch, command pipe ───────────────▶     
 | --- | --- |
 | `app/` | `mochi.exe`: argument parsing (`src/args.rs`), roles (`src/roles/*.rs`), theme building (`src/theme.rs`), taskbar guard |
 | `core/mochi-core/` | Platform-free: events/needs, commands/actions, config schema, hotkey parsing, time/locale types, key state machine |
-| `core/mochi-windows/` | Every Windows call and all `unsafe`: windows, composition, paint, appbar, monitors, hotkeys, media, sysinfo, power, pipe, filewatch, http, clipboard, audio, volume, dragdrop |
+| `core/mochi-windows/` | Every Windows call and all `unsafe`: windows, composition, paint, appbar, monitors, hotkeys, media, sysinfo, power, pipe, filewatch, http, clipboard, audio, volume, dragdrop, crypto (CNG SHA-256, ECDSA P-256), registry (HKCU), shortcut (.lnk), crash (native crash filter) |
 | `core/mochi-glaze/` | `Theme`, `Palette` (dark, light, tinted, wallpaper `dominant`), text sizes, springs |
 |`core/mochi-ui/`|`Node`, `layout`, `DrawOp`/`Hit`/`Laid`, `Measure` trait, `glyph` constants, `controls` (focus, hover, slider and keep-open rules shared by popovers and the Blob)|
 |`services/`|One folder per service (`clock/`, `foreground/`, `media/`, `system/`, `power/`, `output/`, `config/`, `commands/`, `audio/`, `clipboard/`, `reminders/`, `pocket/`, `puff/`); `store.rs` for files in `%LOCALAPPDATA%\MochiShell`|
@@ -39,7 +40,9 @@ config watch, command pipe ───────────────▶     
 |`surfaces/puff/`|`Puff` (click-through bubble window, placement in `geometry.rs`, `view::look` shared with the Blob's peek)|
 |`surfaces/blob/`|`Blob` (commands, events, tabs, peeks), `island.rs` (window, `Morph`, input region), pure `logic.rs`, `geometry.rs`, `view.rs`|
 |`bits/{media,calendar,timers,clipboard,pocket}/`|The Blob's Bits; `bits/json.rs` reads JSON for Custom and lyrics; `calendar/ics.rs` reads ICS feeds|
-| `scripts/`, `docs/` | `measure.ps1`, `uiaccess.ps1`; `config.md` (every option), `footprint.md`, `decisions/` |
+|`tools/tune/`|Tune, setup and uninstall windows: `kit.rs` (app window), `edits.rs` (pure mochi.toml changes, tested), `settings.rs` (sections), `setup.rs`|
+|`tools/fresh/`|`install.rs` (per-user install, Run value, uninstall), `update.rs` (signed manifest, download checks), `crash.rs` (reports, issue URL), `release.rs` (key and signing)|
+| `scripts/`, `docs/` | `measure.ps1`, `uiaccess.ps1`, `release.ps1` (release build, manifest, signature); `config.md` (every option), `footprint.md`, `decisions/` |
 
 ## Development Commands
 
@@ -55,6 +58,9 @@ cargo run -- render [clock] [--open] --scale 150   # PNGs of Bits with sample da
 cargo run -- render blob --scale 150               # the Blob's rest, live, peek and open looks
 cargo run -- render puff                           # Puff's pop-ups, one per kind
 cargo run -- run blob.peek Build finished          # drive the Blob: blob.open [id], blob.tab next, blob.close
+cargo run -- tune                                  # the settings window; edits %APPDATA%\MochiShell\mochi.toml
+cargo run -- install | uninstall                   # REAL per-user install/uninstall of this build (HKCU, Start menu)
+scripts/release.ps1 -Notes "..."                   # dist\v<version>\: setup, mochi-update.txt and its .sig
 scripts/measure.ps1 -MemoryBudgetMB 45 [-Record]
 ```
 
@@ -74,12 +80,15 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 - **State that outlives a run belongs to a service** (reminders, clipboard, pocket): it owns its file through `mochi_services::store` and sends the list as an event; Bits change it with named commands routed in `Controller::command`. Web fetches go through `Need::Output` with a URL, not a new service.
 - **Text fields:** `Node::input(value, placeholder, "bit.<id>.<cmd>", width).on_submit(cmd)`. The Bit keeps the text: typing runs the change command with the whole new text; surfaces handle focus, caret and keys.
 - **Online:** anything a Bit sends over the network must be off by default or follow from an address the user typed, and be listed in `docs/config.md` and the decision record.
+- **App windows (`tools/tune/kit.rs`):** implement `kit::App` (`view`, optional `sidebar`, `act` on button/field commands, `woke` for thread results). A window handler never hears events its own synchronous calls send (`WM_DESTROY` from `destroy`), so call `window::quit()` right after `destroy()`. Keep the logic that decides a mochi.toml change in pure functions with tests (`edits.rs`), and keep every section inside the window's smallest size (layout tests).
+- **Installing touches the real account.** `mochi install` writes `%LOCALAPPDATA%\Programs\MochiShell`, Start menu shortcuts and HKCU keys; test install logic against a temp folder and a test registry key, and uninstall after any desktop check.
 
 ## Important Files
 
 - `ROADMAP.md`: phases, rules for every change, budgets; checkboxes show what is verified.
 - `docs/config.md`: every mochi.toml option; `core/mochi-core/src/config.rs` `TEMPLATE` mirrors it.
-- `docs/decisions/0009-bar-and-bits.md`, `0010-blob.md`, `0011-blob-bits.md`, `0012-pocket.md`, `0013-puff.md`: architecture, measurements and known limits of Phase 1, the Blob, its Bits, Pocket and Puff.
+- `docs/decisions/0009-bar-and-bits.md`, `0010-blob.md`, `0011-blob-bits.md`, `0012-pocket.md`, `0013-puff.md`, `0014-tune-and-fresh.md`: architecture, measurements and known limits of Phase 1, the Blob, its Bits, Pocket, Puff, Tune and Fresh.
+- `tools/fresh/update.rs` `PUBLIC_KEY`: the update signing key Mochi trusts; the private half lives only in `%USERPROFILE%\.mochi-release`.
 - `app/src/roles/shell.rs` (controller), `surfaces/bar/lib.rs` (Host), `surfaces/blob/lib.rs` (Blob), `bits/bit.rs` (the `Bit` trait), `bits/lib.rs` (`KINDS`), `services/lib.rs` (`Services`).
 
 ## Runtime/Tooling Preferences

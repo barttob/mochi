@@ -41,6 +41,9 @@ pub enum WindowKind {
     Popup,
     /// A normal captioned window with a plain background.
     Normal,
+    /// A normal captioned, resizable application window drawn only through composition (Mochi Tune, setup). It
+    /// receives `WindowEvent::Resized` and honours `Window::set_min_size`.
+    App,
     /// Never shown; exists to receive timers and broadcasts such as TaskbarCreated.
     Hidden,
 }
@@ -139,6 +142,8 @@ pub enum WindowEvent {
     Destroyed,
     /// A registered (system-wide) window message, such as the one Explorer sends when the taskbar is created.
     Broadcast(u32),
+    /// An `App` window's client area changed size (not sent while it is minimised).
+    Resized,
 }
 
 type Handler = Box<dyn FnMut(Window, WindowEvent)>;
@@ -152,6 +157,10 @@ struct Slot {
     pressed: Cell<Option<MouseButton>>,
     /// The first half of a character outside the Basic Multilingual Plane, waiting for its second half.
     surrogate: Cell<Option<u16>>,
+    /// Whether this is an `App` window, which hears about size changes.
+    app: bool,
+    /// The smallest outer size, in DIPs, the user may drag the window to.
+    min_size: Cell<Option<(f32, f32)>>,
 }
 
 /// A window owned by the thread that created it. Copyable; using it after the window is destroyed is harmless.
@@ -179,6 +188,7 @@ impl Window {
             }
             WindowKind::Popup => (CLASS_BARE, WS_POPUP, WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW),
             WindowKind::Normal => (CLASS_PLAIN, WS_OVERLAPPEDWINDOW, WINDOW_EX_STYLE(0)),
+            WindowKind::App => (CLASS_BARE, WS_OVERLAPPEDWINDOW, WS_EX_NOREDIRECTIONBITMAP),
             WindowKind::Hidden => (CLASS_BARE, WS_POPUP, WS_EX_TOOLWINDOW),
         };
         let slot = Rc::new(Slot {
@@ -187,6 +197,8 @@ impl Window {
             tracking: Cell::new(false),
             pressed: Cell::new(None),
             surrogate: Cell::new(None),
+            app: spec.kind == WindowKind::App,
+            min_size: Cell::new(None),
         });
         let raw = Rc::into_raw(slot.clone());
         let r = spec.rect;
@@ -275,6 +287,33 @@ impl Window {
         unsafe { SetWindowLongPtrW(self.0, GWL_EXSTYLE, style.0 as isize) };
         // A layered window shows nothing until it has attributes; fully opaque keeps composition content as drawn.
         let _ = unsafe { SetLayeredWindowAttributes(self.0, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA) };
+    }
+
+    /// Keeps the user from dragging the window smaller than `width` × `height` DIPs (its outer size, frame
+    /// included), at whatever scale its screen has.
+    pub fn set_min_size(&self, width: f32, height: f32) {
+        let raw = unsafe { GetWindowLongPtrW(self.0, GWLP_USERDATA) } as *const Slot;
+        if raw.is_null() {
+            return;
+        }
+        // SAFETY: a non-null GWLP_USERDATA is this window's live slot, released only at WM_NCDESTROY, and this
+        // runs on the window's own thread.
+        unsafe { (*raw).min_size.set(Some((width, height))) };
+    }
+
+    /// Draws the caption and frame dark (true) or light, to match the content of an `App` window.
+    pub fn set_dark_caption(&self, dark: bool) {
+        use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+        let value = windows::core::BOOL::from(dark);
+        // Older Windows builds without the attribute keep their light caption.
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                self.0,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&raw const value).cast(),
+                size_of_val(&value) as u32,
+            )
+        };
     }
 
     pub fn is_visible(&self) -> bool {
@@ -433,6 +472,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     if raw.is_null() {
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
+    if msg == WM_GETMINMAXINFO {
+        // SAFETY: `raw` is the live slot of this window (checked above).
+        if let Some((width, height)) = unsafe { (*raw).min_size.get() } {
+            let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+            // SAFETY: lparam of WM_GETMINMAXINFO points to a MINMAXINFO the window may change.
+            let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+            info.ptMinTrackSize = POINT { x: (width * scale).round() as i32, y: (height * scale).round() as i32 };
+            return LRESULT(0);
+        }
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
     if msg == WM_NCDESTROY {
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -545,6 +595,7 @@ fn input_event(raw: *const Slot, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             let units: Vec<u16> = slot.surrogate.take().into_iter().chain([unit]).collect();
             WindowEvent::Char(char::decode_utf16(units).next()?.ok()?)
         }
+        WM_SIZE if slot.app && wparam.0 != SIZE_MINIMIZED as usize => WindowEvent::Resized,
         WM_ACTIVATE => WindowEvent::Activated(wparam.0 & 0xFFFF != WA_INACTIVE as usize),
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => WindowEvent::SettingChanged,
         WM_POWERBROADCAST if wparam.0 == PBT_APMPOWERSTATUSCHANGE as usize => WindowEvent::PowerStatusChanged,

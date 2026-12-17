@@ -149,8 +149,8 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] Choice of position, and Windows' own pop-ups hidden while Puff is on
 
 ### Tune and Fresh
-- [ ] Simple settings window in its own process: switch elements, pick a style, change shortcuts
-- [ ] Installer and uninstaller that need no administrator rights
+- [x] Simple settings window in its own process: switch elements, pick a style, change shortcuts
+- [x] Installer and uninstaller that need no administrator rights
 - [ ] Signed updates, installed only after a click
 - [ ] Crash reports saved locally, sent only if the user chooses to
 

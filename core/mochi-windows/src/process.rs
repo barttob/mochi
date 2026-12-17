@@ -1,6 +1,6 @@
 //! Processes: telling them apart, waiting for one to end, and the resource numbers Mochi's budgets are measured in.
 
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -9,9 +9,11 @@ use windows::Win32::System::ProcessStatus::{
 };
 use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 use windows::Win32::System::Threading::{
-    GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetExitCodeProcess, GetGuiResources, GetProcessTimes, INFINITE,
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, GetGuiResources,
+    GetProcessTimes, INFINITE, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    QueryFullProcessImageNameW, WaitForSingleObject,
 };
+use windows::core::PWSTR;
 
 /// A process handle closed on drop.
 pub(crate) struct Process(HANDLE);
@@ -119,6 +121,68 @@ fn usage_of(process: &Process) -> crate::Result<Usage> {
     })
 }
 
+/// Waits until no process runs the executable at `path` (compared without case), at most `timeout`; true when none
+/// is left.
+pub fn wait_for_exit_of(path: &std::path::Path, timeout: std::time::Duration) -> bool {
+    let wanted = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let Some(name) = wanted.file_name().map(|name| name.to_string_lossy().to_lowercase()) else { return true };
+    let wanted = comparable(&wanted.to_string_lossy());
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let running = running_image(&name, &wanted);
+        if running.is_empty() {
+            return true;
+        }
+        for process in &running {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let ms = u32::try_from(left.as_millis()).unwrap_or(INFINITE - 1);
+            if unsafe { WaitForSingleObject(process.0, ms) } != WAIT_OBJECT_0 {
+                return false;
+            }
+        }
+        // Every one found has ended; look again for any started meanwhile.
+    }
+}
+
+/// A path as `wait_for_exit_of` compares it: without the `\\?\` prefix, in lower case.
+fn comparable(path: &str) -> String {
+    path.strip_prefix(r"\\?\").unwrap_or(path).to_lowercase()
+}
+
+/// Other processes whose executable is at `wanted` (as `comparable` gives it, with the file name `name` in lower
+/// case), opened so their end can be waited for.
+fn running_image(name: &str, wanted: &str) -> Vec<Process> {
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return Vec::new() };
+    let snapshot = Process(snapshot);
+    let me = unsafe { GetCurrentProcessId() };
+    let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut found = Vec::new();
+    let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) }.is_ok();
+    while more {
+        let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+        // Processes this one may not open (another user's, protected ones) cannot be ours to wait for; one that has
+        // ended but is still held open by someone is already gone.
+        if entry.th32ProcessID != me
+            && String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase() == name
+            && let Ok(process) = Process::open(entry.th32ProcessID)
+            && unsafe { WaitForSingleObject(process.0, 0) } == WAIT_TIMEOUT
+            && image_path(&process).is_some_and(|image| comparable(&image) == wanted)
+        {
+            found.push(process);
+        }
+        more = unsafe { Process32NextW(snapshot.0, &mut entry) }.is_ok();
+    }
+    found
+}
+
+/// The full path of a process's executable.
+fn image_path(process: &Process) -> Option<String> {
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    unsafe { QueryFullProcessImageNameW(process.0, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len) }.ok()?;
+    Some(String::from_utf16_lossy(&path[..len as usize]))
+}
+
 /// Ids of running processes whose executable has this file name, compared without case.
 pub fn find_by_name(exe: &str) -> Vec<u32> {
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return Vec::new() };
@@ -134,4 +198,38 @@ pub fn find_by_name(exe: &str) -> Vec<u32> {
         more = unsafe { Process32NextW(snapshot.0, &mut entry) }.is_ok();
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn nothing_running_a_path_needs_no_wait() {
+        let start = Instant::now();
+        assert!(wait_for_exit_of(std::path::Path::new(r"C:\Nowhere\mochi-not-running.exe"), Duration::from_secs(5)));
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn waits_for_every_process_running_a_path() {
+        let folder = std::env::temp_dir().join(format!("mochi-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let exe = folder.join("Mochi-Wait.exe");
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        std::fs::copy(std::path::Path::new(&system).join(r"System32\cmd.exe"), &exe).unwrap();
+        // cmd reads commands from its input until it ends.
+        let mut child =
+            Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+
+        let shouted = std::path::PathBuf::from(format!(r"\\?\{}", exe.display()).to_uppercase());
+        assert!(!wait_for_exit_of(&shouted, Duration::from_millis(100)));
+        drop(child.stdin.take());
+        assert!(wait_for_exit_of(&exe, Duration::from_secs(10)));
+        assert!(child.try_wait().unwrap().is_some());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

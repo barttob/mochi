@@ -45,6 +45,8 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("mochi.quit", "Quit Mochi"),
     ("config.open", "Open mochi.toml in the default editor, creating it first if needed"),
     ("config.reload", "Read mochi.toml again"),
+    ("tune.open", "Open Mochi Tune, the settings window"),
+    ("fresh.check", "Look for a newer Mochi now (it is installed only from Tune, after a click)"),
     ("bar.focus", "Move keyboard focus to the Bar; arrows move, Enter clicks, Esc leaves"),
     ("blob.open", "Open the Blob, or close it when open; argument: the Bit id of the tab to show"),
     ("blob.close", "Close the Blob"),

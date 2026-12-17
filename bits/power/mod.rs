@@ -83,8 +83,9 @@ mod tests {
         assert!(!bit.update(&sample[0]));
         assert_eq!(bit.closed().texts(), ["76%"]);
         let actions = bit.open().unwrap().actions();
-        assert_eq!(actions.len(), 6);
+        assert_eq!(actions.len(), 7);
         assert_eq!(actions[0], Action::command("power.lock"));
         assert_eq!(actions[4], Action::command("power.shutdown"));
+        assert_eq!(actions[6], Action::command("tune.open"));
     }
 }

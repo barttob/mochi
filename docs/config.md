@@ -94,6 +94,46 @@ show = ["volume", "caps_lock", "battery"]
 position = "bottom-right"
 ```
 
+## `[fresh]`
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `check` | `"manual"` | `manual` looks for a newer Mochi only when you click Check for updates in Tune (or run `fresh.check`); `daily` also looks once a day while the shell runs |
+
+Updates come from the latest release on github.com/barttob/mochi. Mochi downloads `mochi-update.txt` and its
+signature, and checks the signature against the key built into Mochi. A newer version is only announced (a peek in
+the Blob); it is installed from Tune, Updates, after you click Install. The setup program is checked against the
+size and SHA-256 the signed manifest gives before it runs.
+
+## Tune, setup and uninstall
+
+`mochi tune`, the Start menu's Mochi Tune, the power menu's Mochi settings and the `tune.open` command open Tune, a
+settings window in its own process. It has these sections:
+
+- **General:** start at sign-in, daily update checks, and Edit mochi.toml.
+- **Elements:** the Blob, its tabs, Puff and the Bar's Bits on or off.
+- **Style:** colour, surface, Blob style, Bar edge, Puff position, motion.
+- **Shortcuts:** `[keys]`.
+- **Updates.**
+- **Crash reports.**
+
+Tune changes only the line it needs in mochi.toml, keeps your comments, and writes nothing the shell would reject;
+the shell applies each change at once.
+
+`MochiShellSetup.exe` installs for the current user, without administrator rights:
+
+- the program goes to `%LOCALAPPDATA%\Programs\MochiShell`;
+- Start menu shortcuts for Mochi Shell and Mochi Tune;
+- an entry in Settings, Apps;
+- optionally, start at sign-in (`HKCU\...\Run`).
+
+Uninstalling from Settings, Apps (or `mochi uninstall`) removes all of that, and also your settings and state
+unless you keep them.
+
+When Mochi crashes, it saves a report in `%LOCALAPPDATA%\MochiShell\crashes` and says so once at the next start.
+Tune, Crash reports lists them; Send opens a GitHub issue with the report filled in, for you to read and submit.
+Nothing is sent otherwise.
+
 ## `[glaze]`
 
 | Option | Default | Values |

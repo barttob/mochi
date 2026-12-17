@@ -3,15 +3,20 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use mochi_core::geometry::Rect;
-use windows::Win32::Foundation::{MAX_PATH, POINT};
+use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, MAX_PATH, POINT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint};
-use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
-use windows::Win32::System::Console::SetConsoleCtrlHandler;
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetVolumeInformationW, OPEN_EXISTING,
+};
+use windows::Win32::System::Console::{
+    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
+    SetStdHandle,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL};
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
-use windows::core::{BOOL, HSTRING};
+use windows::core::{BOOL, HSTRING, w};
 
 use crate::window::{from_rect, quit_thread};
 
@@ -56,6 +61,30 @@ pub fn caps_lock_on() -> bool {
     // The low bit is the toggle; the high bit only says the key is held down.
     let state = unsafe { GetKeyState(VK_CAPITAL.0 as i32) };
     state & 1 != 0
+}
+
+/// Sends this process's output to the console it was started from, when it was started from one without its output
+/// being redirected (mochi.exe is a windowed program, which gets no console of its own).
+pub fn attach_parent_console() {
+    let missing = |which| !unsafe { GetStdHandle(which) }.is_ok_and(|handle| !handle.is_invalid());
+    // Pipes and files given by whoever started this process stay as they are.
+    let (output, error) = (missing(STD_OUTPUT_HANDLE), missing(STD_ERROR_HANDLE));
+    if !(output || error) || unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_err() {
+        return;
+    }
+    let access = (GENERIC_READ | GENERIC_WRITE).0;
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    // The handle stays open for the life of the process, as standard handles do.
+    let Ok(console) =
+        (unsafe { CreateFileW(w!("CONOUT$"), access, share, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) })
+    else {
+        return;
+    };
+    for (which, missing) in [(STD_OUTPUT_HANDLE, output), (STD_ERROR_HANDLE, error)] {
+        if missing {
+            let _ = unsafe { SetStdHandle(which, console) };
+        }
+    }
 }
 
 static QUIT_THREAD: AtomicU32 = AtomicU32::new(0);

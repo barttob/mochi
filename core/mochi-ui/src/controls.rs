@@ -152,7 +152,9 @@ pub fn keeps_open(action: &Action) -> bool {
             !(name.starts_with("power.")
                 || name.starts_with("window.")
                 || name == "clipboard.copy"
-                || name == "pocket.copy")
+                || name == "pocket.copy"
+                || name == "tune.open"
+                || name == "config.open")
         }
         Action::Open(_) | Action::Run(_) => false,
     }
@@ -236,5 +238,6 @@ mod tests {
         assert!(keeps_open(&Action::command("clipboard.pin")));
         assert!(!keeps_open(&Action::command("pocket.copy")), "copying closes, to paste elsewhere");
         assert!(keeps_open(&Action::command("pocket.remove")));
+        assert!(!keeps_open(&Action::command("tune.open")), "Tune is another window");
     }
 }

@@ -1,4 +1,9 @@
 //! mochi.exe: reads the command line and runs the chosen role in this process.
+//!
+//! A windowed program, so the shell, Tune and setup never show a console; started from a terminal, its output
+//! goes back to that terminal.
+
+#![windows_subsystem = "windows"]
 
 mod args;
 mod paths;
@@ -13,7 +18,14 @@ use args::Role;
 pub type Result<T = ExitCode> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> ExitCode {
-    let role = match args::parse(std::env::args().skip(1)) {
+    mochi_windows::system::attach_parent_console();
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    // MochiShellSetup.exe, double-clicked: install.
+    let stem = std::env::current_exe().ok().and_then(|exe| exe.file_stem().map(|s| s.to_string_lossy().into_owned()));
+    if arguments.is_empty() && stem.is_some_and(|stem| roles::fresh::is_setup_name(&stem)) {
+        arguments.push("install".into());
+    }
+    let role = match args::parse(arguments) {
         Ok(role) => role,
         Err(error) => {
             eprintln!("mochi: {error}\n\n{}", args::USAGE);
@@ -22,6 +34,10 @@ fn main() -> ExitCode {
     };
     let result = match role {
         Role::Shell(options) => roles::shell::run(options),
+        Role::Tune => roles::fresh::tune(),
+        Role::Install { update } => roles::fresh::install(update),
+        Role::Uninstall => roles::fresh::uninstall(),
+        Role::Release(command) => roles::fresh::release(command),
         Role::Run(line) => roles::run::run(&line),
         Role::Commands => roles::run::list(),
         Role::Render(options) => roles::render::run(options),

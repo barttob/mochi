@@ -11,6 +11,8 @@ members = [
     "surfaces/bar",
     "surfaces/blob",
     "surfaces/puff",
+    "tools/fresh",
+    "tools/tune",
 ]
 
 [workspace.package]
@@ -30,6 +32,8 @@ mochi-bits = { path = "bits" }
 mochi-bar = { path = "surfaces/bar" }
 mochi-blob = { path = "surfaces/blob" }
 mochi-puff = { path = "surfaces/puff" }
+mochi-fresh = { path = "tools/fresh" }
+mochi-tune = { path = "tools/tune" }
 # Microsoft's own bindings for every system call (docs/decisions/0001-workspace-and-dependencies.md).
 windows = "0.62"
 windows-numerics = "0.3"

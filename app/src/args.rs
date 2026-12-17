@@ -10,6 +10,13 @@ roles:
       --config PATH      use this mochi.toml instead of %APPDATA%\\MochiShell\\mochi.toml
       --hide-taskbar     hide the Windows taskbar while running, with Bounce watching
       --exit-after-ms N  quit after N ms
+  tune               the settings window
+  install            install Mochi for this user (no administrator rights); also what
+                     MochiShellSetup.exe does when started without arguments
+      --update           install at once and start the shell again (after Tune's Install)
+  uninstall          remove Mochi, keeping or removing the settings
+  release keygen     maintainer: make the update signing key, print its public half
+  release sign FILE  maintainer: sign an update manifest, writing FILE.sig
   run COMMAND [ARG]  send a command to the running shell, e.g. `mochi run power.lock`
   commands           list every command and every kind of Bit
   render [BIT]       draw Bits with sample data into PNG files (all of them by default);
@@ -83,8 +90,18 @@ pub struct ElevatedOptions {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReleaseCommand {
+    Keygen,
+    Sign(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
     Shell(ShellOptions),
+    Tune,
+    Install { update: bool },
+    Uninstall,
+    Release(ReleaseCommand),
     Run(String),
     Commands,
     Render(RenderOptions),
@@ -155,6 +172,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             let first = args.next().unwrap_or_default();
             match first.as_str() {
                 "shell" => "shell",
+                "tune" => "tune",
+                "install" => "install",
+                "uninstall" => "uninstall",
+                "release" => "release",
                 "run" => "run",
                 "commands" => "commands",
                 "render" => "render",
@@ -184,6 +205,27 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             }
             Ok(Role::Shell(opts))
         }
+        "tune" | "uninstall" => match o.next() {
+            Some(option) => Err(o.unknown(option)),
+            None if role == "tune" => Ok(Role::Tune),
+            None => Ok(Role::Uninstall),
+        },
+        "install" => {
+            let mut update = false;
+            while let Some(option) = o.next() {
+                match option.as_str() {
+                    "--update" => update = true,
+                    _ => return Err(o.unknown(option)),
+                }
+            }
+            Ok(Role::Install { update })
+        }
+        "release" => match o.next().as_deref() {
+            Some("keygen") => Ok(Role::Release(ReleaseCommand::Keygen)),
+            Some("sign") => Ok(Role::Release(ReleaseCommand::Sign(o.text("sign")?))),
+            Some(other) => Err(o.unknown(other.to_string())),
+            None => Err(ArgError::Missing("keygen, or sign FILE")),
+        },
         "run" => {
             let words: Vec<String> = o.args.collect();
             if words.is_empty() {
@@ -318,6 +360,19 @@ mod tests {
     #[test]
     fn no_arguments_runs_the_shell() {
         assert_eq!(parse_str(""), Ok(Role::Shell(ShellOptions::default())));
+    }
+
+    #[test]
+    fn tune_and_fresh_roles() {
+        assert_eq!(parse_str("tune"), Ok(Role::Tune));
+        assert_eq!(parse_str("install"), Ok(Role::Install { update: false }));
+        assert_eq!(parse_str("install --update"), Ok(Role::Install { update: true }));
+        assert_eq!(parse_str("uninstall"), Ok(Role::Uninstall));
+        assert_eq!(parse_str("release keygen"), Ok(Role::Release(ReleaseCommand::Keygen)));
+        assert_eq!(parse_str("release sign m.txt"), Ok(Role::Release(ReleaseCommand::Sign("m.txt".into()))));
+        assert!(parse_str("release").is_err());
+        assert!(parse_str("release sign").is_err());
+        assert!(parse_str("tune --x").is_err());
     }
 
     #[test]
