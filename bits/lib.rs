@@ -14,7 +14,9 @@ pub mod media;
 pub mod pocket;
 pub mod power;
 pub mod system;
+pub mod tasks;
 pub mod timers;
+pub mod tray;
 pub mod window;
 
 pub use bit::{Activity, Bit, BitContext, Click, Kind, Level, Response};
@@ -31,4 +33,6 @@ pub const KINDS: &[Kind] = &[
     clipboard::KIND,
     pocket::KIND,
     calendar::KIND,
+    tasks::KIND,
+    tray::KIND,
 ];

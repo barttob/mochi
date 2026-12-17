@@ -24,9 +24,9 @@ pub fn open(shown: &Shown) -> Node {
     };
     Node::column([
         line(glyph::PROCESSOR, "CPU", format!("{}%", shown.cpu)),
-        Node::Progress { value: f32::from(shown.cpu) / 100.0, width: 220.0 },
+        Node::progress(f32::from(shown.cpu) / 100.0, 220.0),
         line(glyph::MEMORY, "Memory", format!("{} / {} GB", shown.memory_used, shown.memory_total)),
-        Node::Progress { value: f32::from(shown.memory) / 100.0, width: 220.0 },
+        Node::progress(f32::from(shown.memory) / 100.0, 220.0),
         line(glyph::DOWNLOAD, "Down", shown.down.clone()),
         line(glyph::UPLOAD, "Up", shown.up.clone()),
         Node::button(Node::text("Task Manager").into(), "Task Manager", Action::Open("taskmgr.exe".into())),

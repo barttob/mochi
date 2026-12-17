@@ -24,7 +24,7 @@ pub fn look(news: &PuffNews) -> Node {
     };
     let mut children = vec![Node::icon_sized(icon(news), TextSize::Subtitle, icon_tone)];
     if let Some(level) = level {
-        children.push(Node::Progress { value: level, width: PROGRESS_WIDTH });
+        children.push(Node::progress(level, PROGRESS_WIDTH));
         children.push(Node::text(format!("{}%", (level * 100.0).round())).tone(tone).into());
     }
     if !news.text.is_empty() {

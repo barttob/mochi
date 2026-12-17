@@ -360,15 +360,17 @@ fn draw_ops(
                     };
                 }
             }
+            // The surface shows a live preview there itself.
+            DrawOp::Thumbnail { .. } => {}
         }
     }
     Ok(())
 }
 
-/// Application icons turned into Direct2D bitmaps, keyed by HICON value.
+/// Application icons turned into Direct2D bitmaps, keyed by HICON value and serial.
 struct Icons {
     wic: IWICImagingFactory,
-    bitmaps: HashMap<isize, ID2D1Bitmap>,
+    bitmaps: HashMap<IconRef, ID2D1Bitmap>,
 }
 
 impl Icons {
@@ -379,10 +381,10 @@ impl Icons {
 
     /// The bitmap for `icon`, or `None` when the handle no longer names an icon (its window closed meanwhile).
     fn bitmap(&mut self, target: &ID2D1RenderTarget, icon: IconRef) -> crate::Result<Option<ID2D1Bitmap>> {
-        if let Some(bitmap) = self.bitmaps.get(&icon.0) {
+        if let Some(bitmap) = self.bitmaps.get(&icon) {
             return Ok(Some(bitmap.clone()));
         }
-        let Ok(source) = (unsafe { self.wic.CreateBitmapFromHICON(HICON(icon.0 as *mut _)) }) else {
+        let Ok(source) = (unsafe { self.wic.CreateBitmapFromHICON(HICON(icon.handle as *mut _)) }) else {
             return Ok(None);
         };
         let premultiplied = convert(&self.wic, &source, &GUID_WICPixelFormat32bppPBGRA)?;
@@ -390,7 +392,7 @@ impl Icons {
         if self.bitmaps.len() >= ICON_CACHE {
             self.bitmaps.clear();
         }
-        self.bitmaps.insert(icon.0, bitmap.clone());
+        self.bitmaps.insert(icon, bitmap.clone());
         Ok(Some(bitmap))
     }
 }
@@ -514,7 +516,7 @@ mod tests {
                 colour: white,
                 centre: false,
             },
-            DrawOp::AppIcon { rect: RectF::new(104.0, 0.0, 32.0, 32.0), icon: IconRef(icon.0 as isize) },
+            DrawOp::AppIcon { rect: RectF::new(104.0, 0.0, 32.0, 32.0), icon: IconRef::borrowed(icon.0 as isize) },
         ];
         let scale = 1.5;
         let path = std::env::temp_dir().join(format!(

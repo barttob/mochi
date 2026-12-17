@@ -20,7 +20,7 @@ use mochi_blob::Blob;
 use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{Config, TEMPLATE, UpdateCheck};
 use mochi_core::drag::{Carried, Effect};
-use mochi_core::events::{ConfigFile, Event, Need, PuffNews, ServiceCommand};
+use mochi_core::events::{ConfigFile, Event, Need, PuffNews, ServiceCommand, TrayClick, TrayRule};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
 use mochi_core::time::LocaleNames;
@@ -49,6 +49,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct Controller {
     window: Window,
+    /// Hides Windows' taskbar while it lives (`--hide-taskbar`); dropped by `tray.windows`, which shows it again.
+    taskbar: Option<TaskbarGuard>,
     host: Host,
     blob: Blob,
     puff: Puff,
@@ -111,6 +113,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
     let system = SystemColours { dark: colours::dark_mode(), accent: colours::accent(), wallpaper: None };
     let controller = Controller {
         window,
+        taskbar,
         host: Host::new(compositor.clone(), painter.clone(), window.waker()),
         blob: Blob::new(compositor.clone(), painter.clone(), window.waker()),
         puff: Puff::new(compositor.clone(), painter.clone()),
@@ -143,10 +146,11 @@ pub fn run(options: ShellOptions) -> crate::Result {
         controller.blob.close();
         controller.host.close();
         controller.services.reconcile([]);
+        // The taskbar comes back last, after Mochi's tray has gone.
+        drop(controller);
     }
     drop(watch);
     drop(commands);
-    drop(taskbar);
     Ok(ExitCode::SUCCESS)
 }
 
@@ -483,6 +487,40 @@ impl Controller {
                 }
                 Ok(())
             }
+            "tasks.activate" => {
+                match arg.and_then(|a| a.trim().parse::<isize>().ok()) {
+                    Some(raw) => {
+                        let id = WindowId::from_raw(raw);
+                        if toplevel::foreground() == Some(id) {
+                            toplevel::minimise(id);
+                        } else {
+                            toplevel::bring_to_front(id);
+                        }
+                    }
+                    None => eprintln!("mochi: tasks.activate needs a window id"),
+                }
+                Ok(())
+            }
+            name if name.starts_with("tasks.") => {
+                match tasks_command(name, arg) {
+                    Ok(command) => self.to_service(|n| matches!(n, Need::Tasks { .. }), command),
+                    Err(problem) => eprintln!("mochi: {invocation}: {problem}"),
+                }
+                Ok(())
+            }
+            name if name.starts_with("tray.") => {
+                match tray_command(name, arg) {
+                    Ok(command) => {
+                        if command == ServiceCommand::TrayMochi(false) {
+                            // The way back: Windows' tray lives on its taskbar, so show that too.
+                            self.taskbar = None;
+                        }
+                        self.to_service(|n| *n == Need::Tray, command);
+                    }
+                    Err(problem) => eprintln!("mochi: {invocation}: {problem}"),
+                }
+                Ok(())
+            }
             "window.minimise" | "window.maximise" | "window.pin" | "window.close" => {
                 let Some(id) = window_target() else { return };
                 match invocation.name.as_str() {
@@ -611,6 +649,83 @@ impl Controller {
     }
 }
 
+/// Splits `<word> <key>` arguments: the key comes last because it may contain spaces.
+fn word_and_key(arg: Option<&str>) -> Option<(&str, &str)> {
+    let (word, key) = arg?.trim().split_once(char::is_whitespace)?;
+    let key = key.trim();
+    (!key.is_empty()).then_some((word, key))
+}
+
+/// Reads a `tasks.*` command (other than `tasks.activate`) into the request for the Tasks service.
+fn tasks_command(name: &str, arg: Option<&str>) -> Result<ServiceCommand, &'static str> {
+    let text = arg.map(str::trim).filter(|a| !a.is_empty());
+    let key = || text.map(str::to_string).ok_or("needs an app's key");
+    Ok(match name {
+        "tasks.launch" => ServiceCommand::TaskLaunch(key()?),
+        "tasks.pin" => ServiceCommand::TaskPin(key()?, true),
+        "tasks.unpin" => ServiceCommand::TaskPin(key()?, false),
+        "tasks.close" => ServiceCommand::TaskClose(key()?),
+        "tasks.jumplist" => ServiceCommand::TaskJumpList(key()?),
+        "tasks.move" => {
+            let (position, key) = word_and_key(text).ok_or("needs a position, then an app's key")?;
+            let position = position.parse::<usize>().ok().filter(|p| *p >= 1).ok_or("needs a position from 1")?;
+            ServiceCommand::TaskMove(key.to_string(), position - 1)
+        }
+        "tasks.number" => {
+            let (new, number) = match text.and_then(|t| t.strip_prefix("new")) {
+                Some(rest) => (true, rest.trim()),
+                None => (false, text.unwrap_or_default()),
+            };
+            let number = number.parse::<u8>().ok().filter(|n| (1..=10).contains(n)).ok_or("needs 1 to 10")?;
+            ServiceCommand::TaskNumber { number, new }
+        }
+        "tasks.jump" => ServiceCommand::TaskJump(text.and_then(|t| t.parse().ok()).ok_or("needs an entry id")?),
+        _ => return Err("is not a Tasks command"),
+    })
+}
+
+/// Reads a `tray.*` command into the request for the Tray service.
+fn tray_command(name: &str, arg: Option<&str>) -> Result<ServiceCommand, &'static str> {
+    let parts = word_and_key(arg);
+    Ok(match name {
+        "tray.click" => {
+            let (click, key) = parts.ok_or("needs left, right, middle, double or key, then the icon's key")?;
+            let click = match click {
+                "left" => TrayClick::Left,
+                "right" => TrayClick::Right,
+                "middle" => TrayClick::Middle,
+                "double" => TrayClick::Double,
+                "key" => TrayClick::Key,
+                _ => return Err("needs left, right, middle, double or key"),
+            };
+            ServiceCommand::TrayClick(key.to_string(), click)
+        }
+        "tray.hover" => match parts.ok_or("needs on or off, then the icon's key")? {
+            ("on", key) => ServiceCommand::TrayHover(key.to_string(), true),
+            ("off", key) => ServiceCommand::TrayHover(key.to_string(), false),
+            _ => return Err("needs on or off"),
+        },
+        "tray.rule" => {
+            let (rule, key) = parts.ok_or("needs always, active or never, then the icon's key")?;
+            let rule = match rule {
+                "always" => TrayRule::Always,
+                "active" => TrayRule::Active,
+                "never" => TrayRule::Never,
+                _ => return Err("needs always, active or never"),
+            };
+            ServiceCommand::TrayRule(key.to_string(), rule)
+        }
+        "tray.move" => {
+            let (position, key) = parts.ok_or("needs a position, then the icon's key")?;
+            let position = position.parse::<usize>().ok().filter(|p| *p >= 1).ok_or("needs a position from 1")?;
+            ServiceCommand::TrayMove(key.to_string(), position - 1)
+        }
+        "tray.windows" => ServiceCommand::TrayMochi(false),
+        "tray.mochi" => ServiceCommand::TrayMochi(true),
+        _ => return Err("is not a Tray command"),
+    })
+}
+
 /// Reads a `pocket.*` command into the request for the Pocket service, or says what its argument lacks.
 fn pocket_command(name: &str, arg: Option<&str>) -> Result<ServiceCommand, &'static str> {
     let text = arg.map(str::trim).filter(|a| !a.is_empty());
@@ -672,6 +787,48 @@ mod tests {
             ("pocket.dance", None),
         ] {
             assert!(pocket_command(name, arg).is_err(), "{name} {arg:?}");
+        }
+    }
+
+    #[test]
+    fn tasks_and_tray_commands_take_the_key_last_with_its_spaces() {
+        let code = r"c:\program files\microsoft vs code\code.exe";
+        assert_eq!(tasks_command("tasks.launch", Some(code)), Ok(ServiceCommand::TaskLaunch(code.into())));
+        assert_eq!(
+            tasks_command("tasks.move", Some(&format!("2 {code}"))),
+            Ok(ServiceCommand::TaskMove(code.into(), 1))
+        );
+        assert_eq!(
+            tasks_command("tasks.number", Some("10")),
+            Ok(ServiceCommand::TaskNumber { number: 10, new: false })
+        );
+        assert_eq!(
+            tasks_command("tasks.number", Some("new 3")),
+            Ok(ServiceCommand::TaskNumber { number: 3, new: true })
+        );
+        assert_eq!(tasks_command("tasks.jump", Some("7")), Ok(ServiceCommand::TaskJump(7)));
+        let icon = r"c:\program files\discord\discord.exe|1";
+        assert_eq!(
+            tray_command("tray.click", Some(&format!("right {icon}"))),
+            Ok(ServiceCommand::TrayClick(icon.into(), TrayClick::Right))
+        );
+        assert_eq!(
+            tray_command("tray.rule", Some("always {7A5B-1}")),
+            Ok(ServiceCommand::TrayRule("{7A5B-1}".into(), TrayRule::Always))
+        );
+        assert_eq!(tray_command("tray.hover", Some("off x")), Ok(ServiceCommand::TrayHover("x".into(), false)));
+        assert_eq!(tray_command("tray.windows", None), Ok(ServiceCommand::TrayMochi(false)));
+        for (name, arg) in [
+            ("tasks.move", Some("0 key")),
+            ("tasks.move", Some("2")),
+            ("tasks.number", Some("11")),
+            ("tasks.launch", None),
+            ("tray.click", Some("twice key")),
+            ("tray.rule", Some("always")),
+            ("tray.move", Some("first key")),
+        ] {
+            let parsed = if name.starts_with("tasks.") { tasks_command(name, arg) } else { tray_command(name, arg) };
+            assert!(parsed.is_err(), "{name} {arg:?}");
         }
     }
 }

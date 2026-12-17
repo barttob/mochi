@@ -1,4 +1,5 @@
-//! Bar geometry: where a Bar sits on its screen, where its pills go, and where a popover opens. Pure and tested.
+//! Bar geometry: where a Bar sits on its screen, where its pills go, where a popover or peek opens, keyboard stops
+//! and where a dragged item lands. Pure and tested.
 
 use mochi_core::config::Edge;
 use mochi_core::geometry::Rect;
@@ -9,6 +10,8 @@ pub const PILL_PAD: f32 = 10.0;
 pub const PILL_INSET: f32 = 4.0;
 /// Space before the first and after the last pill, DIPs.
 pub const END_PAD: f32 = 6.0;
+/// How far the pointer moves along the Bar, DIPs, from where it pressed an item before the item is dragged.
+pub const DRAG_START: f32 = 6.0;
 
 /// The strip a Bar takes from `area` (a screen or its work area): `depth` pixels along `edge`.
 pub fn strip(area: Rect, edge: Edge, depth: i32) -> Rect {
@@ -70,6 +73,56 @@ pub fn popover_rect(anchor: Rect, size: (i32, i32), edge: Edge, screen: Rect, ga
     }
 }
 
+/// Where a peek `size` pixels big opens beside `owner` (a popover, screen pixels) for an item at `anchor`: to its
+/// right when there is room on `screen`, else to its left, level with the item and kept on the screen.
+pub fn beside(anchor: Rect, owner: Rect, size: (i32, i32), screen: Rect, gap: i32) -> Rect {
+    let (w, h) = size;
+    let y = (anchor.y + (anchor.height - h) / 2).min(screen.bottom() - gap - h).max(screen.y + gap);
+    let x = if owner.right() + gap + w <= screen.right() { owner.right() + gap } else { owner.x - gap - w };
+    Rect::new(x, y, w, h)
+}
+
+/// Where keyboard focus stops on a Bar, in order: `(pill, None)` for a pill, or `(pill, Some(n))` for each item of
+/// a pill with items. `pills` holds each pill's item count, or None for a pill focus passes over.
+pub fn focus_stops(pills: &[Option<usize>]) -> Vec<(usize, Option<usize>)> {
+    let mut stops = Vec::with_capacity(pills.len());
+    for (pill, items) in pills.iter().enumerate() {
+        match items {
+            None => {}
+            Some(0) => stops.push((pill, None)),
+            Some(n) => stops.extend((0..*n).map(|i| (pill, Some(i)))),
+        }
+    }
+    stops
+}
+
+/// The position (0 is first) an item lands at when it is dragged from position `from` to `at` along the Bar, among
+/// items spanning `spans` (start and length along the Bar, in order): after every other item whose middle it
+/// passed.
+pub fn drop_index(spans: &[(f32, f32)], from: usize, at: f32) -> usize {
+    spans.iter().enumerate().filter(|&(i, &(start, length))| i != from && start + length / 2.0 < at).count()
+}
+
+/// Where along the Bar to mark the place an item dragged from position `from` lands at position `to` (see
+/// `drop_index`): between the two items it goes between, or at the end of the row. None when it stays put.
+pub fn drop_marker(spans: &[(f32, f32)], from: usize, to: usize) -> Option<f32> {
+    let end = |i: usize| spans.get(i).map(|&(start, length)| start + length);
+    let start = |i: usize| spans.get(i).map(|&(start, _)| start);
+    let (before, after) = match to.cmp(&from) {
+        std::cmp::Ordering::Equal => return None,
+        // It goes in front of the item now at `to`.
+        std::cmp::Ordering::Less => (to.checked_sub(1).and_then(end), start(to)),
+        // It goes behind the item now at `to`.
+        std::cmp::Ordering::Greater => (end(to), start(to + 1)),
+    };
+    match (before, after) {
+        (Some(a), Some(b)) => Some((a + b) / 2.0),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +171,48 @@ mod tests {
         assert_eq!((r.x, r.bottom()), (900, 1400));
         let r = popover_rect(Rect::new(4, 700, 40, 40), (300, 200), Edge::Left, SCREEN, 8);
         assert_eq!((r.x, r.y), (52, 620));
+    }
+
+    #[test]
+    fn peeks_open_beside_a_popover_level_with_the_item() {
+        let popover = Rect::new(1000, 40, 300, 400);
+        let item = Rect::new(1010, 200, 280, 40);
+        assert_eq!(beside(item, popover, (200, 100), SCREEN, 8), Rect::new(1308, 170, 200, 100));
+        // No room on the right: to the left.
+        let popover = Rect::new(3130, 40, 300, 400);
+        let r = beside(Rect::new(3140, 60, 280, 40), popover, (200, 100), SCREEN, 8);
+        assert_eq!((r.right(), r.y), (3122, 30));
+        // Near the bottom it stays on the screen.
+        let r = beside(Rect::new(1010, 1420, 280, 20), Rect::new(1000, 1000, 300, 440), (200, 100), SCREEN, 8);
+        assert_eq!(r.bottom(), 1432);
+    }
+
+    #[test]
+    fn focus_stops_on_each_item_then_moves_on() {
+        let stops = focus_stops(&[Some(0), None, Some(3), Some(0)]);
+        assert_eq!(stops, [(0, None), (2, Some(0)), (2, Some(1)), (2, Some(2)), (3, None)]);
+        assert!(focus_stops(&[None]).is_empty());
+    }
+
+    #[test]
+    fn dragged_items_land_past_the_middles_they_cross() {
+        // Three 30-DIP items from 100.
+        let spans = [(100.0, 30.0), (130.0, 30.0), (160.0, 30.0)];
+        assert_eq!(drop_index(&spans, 0, 110.0), 0, "barely moved");
+        assert_eq!(drop_index(&spans, 0, 150.0), 1, "past the second's middle");
+        assert_eq!(drop_index(&spans, 0, 400.0), 2, "past the end");
+        assert_eq!(drop_index(&spans, 2, 50.0), 0, "before the start");
+        assert_eq!(drop_index(&spans, 2, 140.0), 1);
+        assert_eq!(drop_index(&spans, 1, 150.0), 1, "over itself");
+    }
+
+    #[test]
+    fn the_marker_shows_where_the_item_goes() {
+        let spans = [(100.0, 30.0), (132.0, 30.0), (164.0, 30.0)];
+        assert_eq!(drop_marker(&spans, 1, 1), None);
+        assert_eq!(drop_marker(&spans, 2, 0), Some(100.0), "in front of the first");
+        assert_eq!(drop_marker(&spans, 2, 1), Some(131.0), "between the first and second");
+        assert_eq!(drop_marker(&spans, 0, 1), Some(163.0), "behind the second");
+        assert_eq!(drop_marker(&spans, 0, 2), Some(194.0), "after the last");
     }
 }

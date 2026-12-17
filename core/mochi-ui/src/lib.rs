@@ -12,4 +12,4 @@ pub mod node;
 
 pub use draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, RectF};
 pub use layout::layout;
-pub use node::{Align, ListItem, Node, Text, Tone};
+pub use node::{Align, ItemState, ListItem, Node, Text, Tone};

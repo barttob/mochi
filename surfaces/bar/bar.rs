@@ -1,5 +1,5 @@
-//! One Bar on one screen: its window, app bar registration, pills, hover and keyboard focus, and the gap it keeps
-//! for the Blob.
+//! One Bar on one screen: its window, app bar registration, pills and their items, hover, keyboard focus,
+//! dragging items to reorder them, and the gap it keeps for the Blob.
 
 use std::collections::BTreeMap;
 
@@ -17,9 +17,9 @@ use mochi_windows::composition::{Fill, Layer, Panel};
 use mochi_windows::monitors::Monitor;
 use mochi_windows::paint::Surface;
 use mochi_windows::toplevel::{self, WindowId};
-use mochi_windows::window::{MouseButton, Window, WindowEvent, WindowKind, WindowSpec};
+use mochi_windows::window::{self, MouseButton, Window, WindowEvent, WindowKind, WindowSpec};
 
-use crate::geometry::{self, PILL_INSET, PILL_PAD};
+use crate::geometry::{self, DRAG_START, PILL_INSET, PILL_PAD};
 use crate::{Env, Target};
 
 /// Widest a pill's content may be on a horizontal Bar, DIPs.
@@ -36,6 +36,10 @@ const VK_DOWN: u16 = 0x28;
 const VK_APPS: u16 = 0x5D;
 const VK_F10: u16 = 0x79;
 
+/// While an item is dragged, how often to look whether Escape is down, ms: the Bar has no keyboard focus then.
+const ESCAPE_TIMER: usize = 1;
+const ESCAPE_MS: u32 = 50;
+
 /// What the Host must do after a window event on this Bar.
 pub(crate) enum Request {
     Nothing,
@@ -45,6 +49,43 @@ pub(crate) enum Request {
     },
     /// Show this text for the pill at this screen rectangle, or hide the tooltip.
     Tooltip(Option<(String, Rect)>),
+    /// Item `key` of a pill, at `anchor` on screen, was clicked or activated from the keyboard.
+    Item {
+        pill: usize,
+        key: String,
+        click: Click,
+        anchor: Rect,
+        from_keyboard: bool,
+    },
+    /// The pointer came to rest on item `key`, at `anchor` on screen.
+    Rest {
+        pill: usize,
+        key: String,
+        anchor: Rect,
+    },
+    /// The pointer moved onto another item (pill, key, where on screen), or off items; the tooltip goes.
+    Pointer(Option<(usize, String, Rect)>),
+    /// An item is being dragged: stop resting on it now.
+    Quiet,
+}
+
+/// A spot on the Bar: a pill, and the index of the item hit in it (in its `laid.hits`) when on an item.
+type Spot = (usize, Option<usize>);
+
+/// An item pressed with the left button, and where (window pixels), until it is released or dragged.
+struct Press {
+    pill: usize,
+    hit: usize,
+    at: (i32, i32),
+}
+
+/// An item being dragged along the Bar: its pill, its hit, and its position among the pill's items before and
+/// where it would land now.
+struct Dragging {
+    pill: usize,
+    hit: usize,
+    from: usize,
+    to: usize,
 }
 
 enum PillKind {
@@ -95,6 +136,34 @@ impl Pill {
     fn is_blob(&self) -> bool {
         matches!(self.kind, PillKind::Blob { .. })
     }
+
+    /// The indexes of its item hits, in order.
+    fn items(&self) -> Vec<usize> {
+        let hits = self.laid.hits.iter().enumerate();
+        hits.filter(|(_, h)| controls::item_key(h).is_some()).map(|(i, _)| i).collect()
+    }
+
+    fn has_items(&self) -> bool {
+        self.laid.hits.iter().any(|h| controls::item_key(h).is_some())
+    }
+
+    /// Where its laid-out content starts on the Bar, DIPs.
+    fn origin(&self, horizontal: bool) -> (f32, f32) {
+        let r = self.rect;
+        let dx = if horizontal { r.x + PILL_PAD } else { r.x + (r.w - self.laid.width) / 2.0 };
+        let dy = r.y + ((r.h - self.laid.height) / 2.0).round();
+        (dx.round(), dy)
+    }
+
+    /// Where hit `hit` is on the Bar, DIPs.
+    fn hit_rect(&self, hit: usize, horizontal: bool) -> Option<RectF> {
+        let (dx, dy) = self.origin(horizontal);
+        self.laid.hits.get(hit).map(|h| h.rect.offset(dx, dy))
+    }
+
+    fn key(&self, hit: usize) -> Option<&str> {
+        self.laid.hits.get(hit).and_then(controls::item_key)
+    }
 }
 
 pub(crate) struct Bar {
@@ -108,8 +177,12 @@ pub(crate) struct Bar {
     panels: Vec<Panel>,
     panel_rects: Vec<RectF>,
     pills: Vec<Pill>,
-    hover: Option<usize>,
-    focus: Option<usize>,
+    hover: Option<Spot>,
+    focus: Option<Spot>,
+    /// Where keyboard focus was when a popover took it, to go back there when the popover closes.
+    resume: Option<Spot>,
+    press: Option<Press>,
+    drag: Option<Dragging>,
     /// The window that had focus before the Bar took it, to give it back on Escape.
     previous: Option<WindowId>,
     hidden: bool,
@@ -178,6 +251,9 @@ impl Bar {
             pills,
             hover: None,
             focus: None,
+            resume: None,
+            press: None,
+            drag: None,
             previous: None,
             hidden: false,
             blob_gap: None,
@@ -242,19 +318,21 @@ impl Bar {
         Some(Slot { screen: self.monitor.rect, bar: self.window.rect(), gap, edge, scale: self.scale() })
     }
 
-    pub fn event(&mut self, env: &Env, theme: &Theme, event: &Event) {
-        let mut changed = false;
-        for pill in &mut self.pills {
+    /// Gives `event` to every Bit; returns the pills whose looks changed.
+    pub fn event(&mut self, env: &Env, theme: &Theme, event: &Event) -> Vec<usize> {
+        let mut changed = Vec::new();
+        for (i, pill) in self.pills.iter_mut().enumerate() {
             if let PillKind::Bit { bit, .. } = &mut pill.kind
                 && bit.update(event)
             {
                 pill.dirty = true;
-                changed = true;
+                changed.push(i);
             }
         }
-        if changed {
+        if !changed.is_empty() {
             self.layout(env, theme);
         }
+        changed
     }
 
     /// Hands `bit.<id>.<name>` to Bit `id`; returns whether this Bar has that Bit.
@@ -303,26 +381,54 @@ impl Bar {
             self.pills.insert(at, pill);
         }
         self.hover = None;
-        self.focus = self.focus.map(|f| f.min(self.pills.len().saturating_sub(1)));
+        self.press = None;
+        self.cancel_drag();
+        // Pills after the notice moved one place; keep focus on a pill near where it was.
+        self.focus = self.focus.map(|(f, _)| (f.min(self.pills.len().saturating_sub(1)), None));
         self.layout(env, theme);
+    }
+
+    /// The Bit of a pill.
+    pub fn bit(&self, pill: usize) -> Option<&dyn Bit> {
+        match &self.pills.get(pill)?.kind {
+            PillKind::Bit { bit, .. } => Some(bit.as_ref()),
+            PillKind::Notice(_) | PillKind::Blob { .. } => None,
+        }
     }
 
     /// The open look of a pill, with what is needed to place a popover for it.
     pub fn open_look(&self, pill: usize) -> Option<(Node, Rect, Monitor, Edge)> {
-        let Pill { kind: PillKind::Bit { bit, .. }, .. } = self.pills.get(pill)? else { return None };
+        let bit = self.bit(pill)?;
         Some((bit.open()?, self.screen_rect(pill), self.monitor.clone(), self.config.edge))
     }
 
+    /// Where item `key` of a pill is on screen, while its closed look shows it.
+    pub fn item_anchor(&self, pill: usize, key: &str) -> Option<Rect> {
+        let p = self.pills.get(pill)?;
+        let hit = p.items().into_iter().find(|&i| p.key(i) == Some(key))?;
+        Some(self.to_screen(p.hit_rect(hit, self.horizontal())?))
+    }
+
+    /// The pill and key of the item under the pointer.
+    pub fn hovered_item(&self) -> Option<(usize, &str)> {
+        let (pill, hit) = self.hover?;
+        Some((pill, self.pills[pill].key(hit?)?))
+    }
+
+    fn horizontal(&self) -> bool {
+        !self.config.edge.is_vertical()
+    }
+
     fn screen_rect(&self, pill: usize) -> Rect {
+        self.to_screen(self.pills[pill].rect)
+    }
+
+    /// A rectangle on the Bar (DIPs) on screen (pixels).
+    fn to_screen(&self, r: RectF) -> Rect {
         let origin = self.window.rect();
         let s = self.scale();
-        let r = self.pills[pill].rect;
-        Rect::new(
-            origin.x + (r.x * s).round() as i32,
-            origin.y + (r.y * s).round() as i32,
-            (r.w * s).round() as i32,
-            (r.h * s).round() as i32,
-        )
+        let (x, y) = ((r.x * s).round() as i32, (r.y * s).round() as i32);
+        Rect::new(origin.x + x, origin.y + y, (r.right() * s).round() as i32 - x, (r.bottom() * s).round() as i32 - y)
     }
 
     /// Lays out changed pills, places all of them, and repaints.
@@ -366,6 +472,13 @@ impl Bar {
             self.window.set_region(Some(&rects));
         } else {
             self.window.set_region(None);
+        }
+        self.fix_focus();
+        if let Some(drag) = &self.drag
+            && self.pills[drag.pill].key(drag.hit).is_none()
+        {
+            // The dragged item went away.
+            self.cancel_drag();
         }
         let blob_gap = self.pills.iter().position(Pill::is_blob).map(|i| self.screen_rect(i));
         if blob_gap != self.blob_gap {
@@ -423,38 +536,176 @@ impl Bar {
         if self.surface.size() != size {
             self.surface.resize(size.0, size.1)?;
         }
-        let horizontal = !self.config.edge.is_vertical();
+        let horizontal = self.horizontal();
         let p = &theme.palette;
+        let item_radius = (theme.radius * 0.6).round();
+        let dragged = self.drag.as_ref().map(|d| (d.pill, Some(d.hit)));
         let mut ops = Vec::new();
         for (i, pill) in self.pills.iter().enumerate().filter(|(_, p)| !p.is_blob()) {
             let r = pill.rect;
             let radius = theme.radius.min(r.h / 2.0).min(r.w / 2.0);
-            if self.hover == Some(i) || self.focus == Some(i) {
+            // An item pill lights up item by item, not as a whole.
+            let hovered = self.hover == Some((i, None)) && !pill.has_items();
+            if hovered || self.focus == Some((i, None)) {
                 ops.push(DrawOp::Fill { rect: r, radius, colour: p.raised });
             }
-            let dx = if horizontal { r.x + PILL_PAD } else { r.x + (r.w - pill.laid.width) / 2.0 };
-            let dy = r.y + ((r.h - pill.laid.height) / 2.0).round();
-            ops.extend(pill.laid.ops.iter().cloned().map(|op| op.offset(dx.round(), dy)));
-            if self.focus == Some(i) {
-                ops.push(DrawOp::Stroke { rect: r.inset(1.0), radius, colour: p.focus, width: 2.0 });
+            for spot in [self.hover, self.focus, dragged] {
+                if let Some((pill_index, Some(hit))) = spot
+                    && pill_index == i
+                    && let Some(rect) = pill.hit_rect(hit, horizontal)
+                {
+                    ops.push(DrawOp::Fill { rect, radius: item_radius, colour: p.raised });
+                }
             }
+            let (dx, dy) = pill.origin(horizontal);
+            ops.extend(pill.laid.ops.iter().cloned().map(|op| op.offset(dx, dy)));
+            match self.focus {
+                Some((f, None)) if f == i => {
+                    ops.push(DrawOp::Stroke { rect: r.inset(1.0), radius, colour: p.focus, width: 2.0 });
+                }
+                Some((f, Some(hit))) if f == i => {
+                    if let Some(rect) = pill.hit_rect(hit, horizontal) {
+                        ops.push(DrawOp::Stroke { rect, radius: item_radius, colour: p.focus, width: 2.0 });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(drag) = &self.drag
+            && let Some(at) = geometry::drop_marker(&self.spans(drag.pill), drag.from, drag.to)
+        {
+            let r = self.pills[drag.pill].rect;
+            let marker = if horizontal {
+                RectF::new(at - 1.0, r.y + 3.0, 2.0, (r.h - 6.0).max(1.0))
+            } else {
+                RectF::new(r.x + 3.0, at - 1.0, (r.w - 6.0).max(1.0), 2.0)
+            };
+            ops.push(DrawOp::Fill { rect: marker, radius: 1.0, colour: p.accent });
         }
         env.painter.draw(&self.surface, &ops, scale)
     }
 
-    /// Pills keyboard focus can rest on: all but the Blob's gap, which the Blob covers (`blob.open` reaches it).
-    fn focusable(&self) -> Vec<usize> {
-        (0..self.pills.len()).filter(|&i| !self.pills[i].is_blob()).collect()
+    /// Where keyboard focus can rest: every item of a pill with items, and every other pill but the Blob's gap,
+    /// which the Blob covers (`blob.open` reaches it).
+    fn stops(&self) -> Vec<Spot> {
+        let pills: Vec<Option<usize>> = self.pills.iter().map(|p| (!p.is_blob()).then(|| p.items().len())).collect();
+        let stops = geometry::focus_stops(&pills);
+        // From item numbers to hit indexes.
+        let items: Vec<Vec<usize>> = self.pills.iter().map(Pill::items).collect();
+        stops.into_iter().map(|(pill, item)| (pill, item.map(|n| items[pill][n]))).collect()
     }
 
-    fn pill_at(&self, x: i32, y: i32) -> Option<usize> {
+    /// Keeps keyboard focus on a stop that still exists after a look changed: the same one, else the pill's first
+    /// item or the pill itself, else the first stop.
+    fn fix_focus(&mut self) {
+        let Some((pill, _)) = self.focus else { return };
+        let stops = self.stops();
+        if self.focus.is_some_and(|f| stops.contains(&f)) {
+            return;
+        }
+        self.focus = stops.iter().find(|s| s.0 == pill).or(stops.first()).copied();
+    }
+
+    /// The spot under a point (window pixels).
+    fn spot_at(&self, x: i32, y: i32) -> Option<Spot> {
         let s = self.scale();
         let (x, y) = (x as f32 / s, y as f32 / s);
-        self.pills.iter().position(|p| p.rect.contains(x, y))
+        let pill = self.pills.iter().position(|p| p.rect.contains(x, y))?;
+        let p = &self.pills[pill];
+        let (dx, dy) = p.origin(self.horizontal());
+        let item = p.items().into_iter().find(|&i| p.laid.hits[i].rect.contains(x - dx, y - dy));
+        Some((pill, item))
     }
 
-    fn click(&mut self, env: &Env, pill: usize, button: MouseButton, from_keyboard: bool) -> Request {
+    /// An item's key and where it is on screen.
+    fn item_at(&self, (pill, hit): Spot) -> Option<(String, Rect)> {
+        let p = self.pills.get(pill)?;
+        let hit = hit?;
+        Some((p.key(hit)?.to_string(), self.to_screen(p.hit_rect(hit, self.horizontal())?)))
+    }
+
+    /// Where each item of a pill is along the Bar: start and length, DIPs.
+    fn spans(&self, pill: usize) -> Vec<(f32, f32)> {
+        let p = &self.pills[pill];
+        let horizontal = self.horizontal();
+        let rects = p.items().into_iter().filter_map(|i| p.hit_rect(i, horizontal));
+        rects.map(|r| if horizontal { (r.x, r.w) } else { (r.y, r.h) }).collect()
+    }
+
+    /// A pointer position along the Bar, DIPs.
+    fn along(&self, x: i32, y: i32) -> f32 {
+        (if self.horizontal() { x } else { y }) as f32 / self.scale()
+    }
+
+    /// The pointer moved with an item pressed: starts dragging it once it went far enough along the Bar.
+    fn maybe_drag(&mut self, x: i32, y: i32) -> bool {
+        let Some(press) = &self.press else { return false };
+        let (px, py) = press.at;
+        if (self.along(x, y) - self.along(px, py)).abs() < DRAG_START {
+            return false;
+        }
+        let Some(press) = self.press.take() else { return false };
+        let Some(from) = self.pills[press.pill].items().iter().position(|&i| i == press.hit) else { return false };
+        self.drag = Some(Dragging { pill: press.pill, hit: press.hit, from, to: from });
+        self.hover = Some((press.pill, Some(press.hit)));
+        self.window.capture();
+        self.window.set_timer(ESCAPE_TIMER, ESCAPE_MS);
+        true
+    }
+
+    /// The dragged item follows the pointer; leaving the Bar cancels the drag.
+    fn drag_to(&mut self, env: &Env, theme: &Theme, x: i32, y: i32) {
+        let Some(drag) = &self.drag else { return };
+        let (w, h) = self.window.client_size();
+        if x < 0 || y < 0 || x >= w || y >= h {
+            self.cancel_drag();
+            self.hover = None;
+            let _ = self.paint(env, theme);
+            return;
+        }
+        let to = geometry::drop_index(&self.spans(drag.pill), drag.from, self.along(x, y));
+        if let Some(drag) = &mut self.drag
+            && drag.to != to
+        {
+            drag.to = to;
+            let _ = self.paint(env, theme);
+        }
+    }
+
+    /// Drops the dragged item where it is and tells its Bit, if it moved.
+    fn finish_drag(&mut self, env: &Env) {
+        let Some(drag) = self.drag.take() else { return };
+        self.release_capture();
+        let pill = &self.pills[drag.pill];
+        if drag.to != drag.from
+            && let (PillKind::Bit { bit, .. }, Some(key)) = (&pill.kind, pill.key(drag.hit))
+            && let Some(action) = bit.item_moved(key, drag.to)
+        {
+            env.emit(Outgoing::Action(action));
+        }
+    }
+
+    fn cancel_drag(&mut self) {
+        if self.drag.take().is_some() {
+            self.release_capture();
+        }
+    }
+
+    fn release_capture(&self) {
+        self.window.kill_timer(ESCAPE_TIMER);
+        self.window.release_capture();
+    }
+
+    fn click(&mut self, env: &Env, (pill, hit): Spot, button: MouseButton, from_keyboard: bool) -> Request {
         let Some(p) = self.pills.get(pill) else { return Request::Nothing };
+        if let Some((key, anchor)) = self.item_at((pill, hit)) {
+            let click = match button {
+                MouseButton::Left => Click::Left,
+                MouseButton::Right => Click::Right,
+                MouseButton::Middle => Click::Middle,
+            };
+            return Request::Item { pill, key, click, anchor, from_keyboard };
+        }
         match &p.kind {
             PillKind::Notice(_) => {
                 env.emit(Outgoing::Action(Action::command("config.open")));
@@ -480,26 +731,30 @@ impl Bar {
                         env.emit(Outgoing::Action(action));
                         Request::Tooltip(None)
                     }
-                    mochi_bits::Response::Nothing => Request::Tooltip(None),
+                    mochi_bits::Response::Nothing | mochi_bits::Response::OpenItem { .. } => Request::Tooltip(None),
                 }
             }
         }
     }
 
     pub fn take_focus(&mut self, env: &Env, theme: &Theme) {
-        let Some(first) = self.focusable().first().copied() else { return };
+        let stops = self.stops();
+        let Some(first) = stops.first().copied() else { return };
+        let resume = self.resume.take().filter(|s| stops.contains(s));
         if self.focus.is_none() {
             self.previous = toplevel::foreground().filter(|w| *w != self.window.id());
         }
         self.window.set_activatable(true);
         self.window.activate();
-        self.focus = Some(self.focus.unwrap_or(first));
+        self.focus = Some(self.focus.or(resume).unwrap_or(first));
         if let Err(error) = self.paint(env, theme) {
             eprintln!("mochi: bar paint: {error}");
         }
     }
 
     fn release_focus(&mut self, env: &Env, theme: &Theme, give_back: bool) {
+        // Escape starts over next time; losing focus (to a popover it opened) comes back to the same place.
+        self.resume = if give_back { None } else { self.focus };
         self.focus = None;
         self.window.set_activatable(false);
         if give_back && let Some(previous) = self.previous.take() {
@@ -512,17 +767,36 @@ impl Bar {
 
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
         match event {
-            WindowEvent::MouseMove { x, y } => {
-                let pill = self.pill_at(x, y);
-                if pill != self.hover {
-                    self.hover = pill;
-                    let _ = self.paint(env, theme);
-                    return Request::Tooltip(None);
-                }
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
+                self.press = match self.spot_at(x, y) {
+                    Some((pill, Some(hit))) => Some(Press { pill, hit, at: (x, y) }),
+                    _ => None,
+                };
                 Request::Nothing
             }
-            WindowEvent::Hover { x, y } => {
-                let Some(pill) = self.pill_at(x, y) else { return Request::Nothing };
+            WindowEvent::MouseMove { x, y } if self.drag.is_some() => {
+                self.drag_to(env, theme, x, y);
+                Request::Nothing
+            }
+            WindowEvent::MouseMove { x, y } if self.maybe_drag(x, y) => {
+                let _ = self.paint(env, theme);
+                Request::Quiet
+            }
+            WindowEvent::MouseMove { x, y } => {
+                let spot = self.spot_at(x, y);
+                if spot == self.hover {
+                    return Request::Nothing;
+                }
+                self.hover = spot;
+                let _ = self.paint(env, theme);
+                Request::Pointer(spot.and_then(|s| self.item_at(s).map(|(key, anchor)| (s.0, key, anchor))))
+            }
+            WindowEvent::Hover { x, y } if self.drag.is_none() => {
+                let Some(spot) = self.spot_at(x, y) else { return Request::Nothing };
+                if let Some((key, anchor)) = self.item_at(spot) {
+                    return Request::Rest { pill: spot.0, key, anchor };
+                }
+                let pill = spot.0;
                 let text = match &self.pills[pill].kind {
                     PillKind::Bit { bit, .. } => bit.tooltip(),
                     PillKind::Notice(message) => Some(format!("{message}\nClick to open mochi.toml")),
@@ -530,17 +804,47 @@ impl Bar {
                 };
                 Request::Tooltip(text.map(|t| (t, self.screen_rect(pill))))
             }
+            // With the capture held, the drag goes on outside the window; moves outside the Bar cancel it.
+            WindowEvent::MouseLeave if self.drag.is_some() => Request::Nothing,
             WindowEvent::MouseLeave => {
                 self.hover = None;
+                self.press = None;
                 let _ = self.paint(env, theme);
-                Request::Tooltip(None)
+                Request::Pointer(None)
             }
-            WindowEvent::Click { button, x, y } => match self.pill_at(x, y) {
-                Some(pill) => self.click(env, pill, button, false),
-                None => Request::Nothing,
-            },
+            WindowEvent::Click { button: MouseButton::Left, .. } if self.drag.is_some() => {
+                self.finish_drag(env);
+                let _ = self.paint(env, theme);
+                Request::Nothing
+            }
+            WindowEvent::Click { button, x, y } => {
+                self.press = None;
+                match self.spot_at(x, y) {
+                    Some(spot) => self.click(env, spot, button, false),
+                    None => Request::Nothing,
+                }
+            }
+            WindowEvent::Timer(ESCAPE_TIMER) => {
+                if self.drag.is_none() {
+                    self.window.kill_timer(ESCAPE_TIMER);
+                } else if window::key_down(VK_ESCAPE) {
+                    self.cancel_drag();
+                    let _ = self.paint(env, theme);
+                }
+                Request::Nothing
+            }
+            WindowEvent::CaptureLost => {
+                self.cancel_drag();
+                let _ = self.paint(env, theme);
+                Request::Nothing
+            }
+            WindowEvent::Key { vk: VK_ESCAPE, .. } if self.drag.is_some() => {
+                self.cancel_drag();
+                let _ = self.paint(env, theme);
+                Request::Nothing
+            }
             WindowEvent::Wheel { delta, x, y } => {
-                let Some(pill) = self.pill_at(x, y) else { return Request::Nothing };
+                let Some((pill, _)) = self.spot_at(x, y) else { return Request::Nothing };
                 if let PillKind::Bit { bit, overrides, .. } = &self.pills[pill].kind {
                     let steps = delta / 120;
                     let overridden = if steps > 0 { &overrides.wheel_up } else { &overrides.wheel_down };
@@ -564,13 +868,13 @@ impl Bar {
                     _ => 0,
                 };
                 if step != 0 {
-                    let focusable = self.focusable();
-                    let at = self.focus.and_then(|f| focusable.iter().position(|&i| i == f));
-                    self.focus = controls::step_focus(at, step, focusable.len()).map(|k| focusable[k]);
+                    let stops = self.stops();
+                    let at = self.focus.and_then(|f| stops.iter().position(|&s| s == f));
+                    self.focus = controls::step_focus(at, step, stops.len()).map(|k| stops[k]);
                     let _ = self.paint(env, theme);
                     return Request::Nothing;
                 }
-                let focus = self.focus.unwrap_or(0);
+                let focus = self.focus.unwrap_or((0, None));
                 match vk {
                     VK_RETURN | VK_SPACE => self.click(env, focus, MouseButton::Left, true),
                     VK_APPS => self.click(env, focus, MouseButton::Right, true),

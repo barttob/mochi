@@ -9,19 +9,18 @@ use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_SHOW, FindWindowExW, FindWindowW, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible,
-    OBJID_WINDOW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS,
+    EVENT_OBJECT_SHOW, FindWindowExW, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, OBJID_WINDOW,
+    RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 use windows::core::{PCWSTR, w};
 
 use crate::window::{Window, WindowEvent, WindowKind, WindowSpec};
 
-const MAIN: PCWSTR = w!("Shell_TrayWnd");
 const SECONDARY: PCWSTR = w!("Shell_SecondaryTrayWnd");
 
+/// Explorer's main taskbar, never Mochi's stand-in for it (`taskband`).
 fn main_bar() -> Option<HWND> {
-    unsafe { FindWindowW(MAIN, PCWSTR::null()) }.ok()
+    crate::taskband::explorer_tray()
 }
 
 /// The taskbar on every screen.

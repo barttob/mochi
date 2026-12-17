@@ -19,7 +19,8 @@ use windows::Win32::System::SystemServices::GUID_VIDEO_CURRENT_MONITOR_BRIGHTNES
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, TME_HOVER, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_MENU, VK_SHIFT,
+    GetAsyncKeyState, GetCapture, GetKeyState, ReleaseCapture, SetCapture, TME_HOVER, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -144,6 +145,9 @@ pub enum WindowEvent {
     Broadcast(u32),
     /// An `App` window's client area changed size (not sent while it is minimised).
     Resized,
+    /// The window held the mouse capture (`Window::capture`) and lost it to something else, such as Alt+Tab. Not
+    /// sent for `Window::release_capture`.
+    CaptureLost,
 }
 
 type Handler = Box<dyn FnMut(Window, WindowEvent)>;
@@ -292,13 +296,9 @@ impl Window {
     /// Keeps the user from dragging the window smaller than `width` × `height` DIPs (its outer size, frame
     /// included), at whatever scale its screen has.
     pub fn set_min_size(&self, width: f32, height: f32) {
-        let raw = unsafe { GetWindowLongPtrW(self.0, GWLP_USERDATA) } as *const Slot;
-        if raw.is_null() {
-            return;
+        if let Some(slot) = self.slot() {
+            slot.min_size.set(Some((width, height)));
         }
-        // SAFETY: a non-null GWLP_USERDATA is this window's live slot, released only at WM_NCDESTROY, and this
-        // runs on the window's own thread.
-        unsafe { (*raw).min_size.set(Some((width, height))) };
     }
 
     /// Draws the caption and frame dark (true) or light, to match the content of an `App` window.
@@ -365,6 +365,31 @@ impl Window {
         from_rect(info.rcMonitor)
     }
 
+    /// Sends every pointer move and the button's release to this window, wherever the pointer goes (positions may
+    /// lie outside the client area), until `release_capture` or something else takes the capture.
+    pub fn capture(&self) {
+        unsafe { SetCapture(self.0) };
+    }
+
+    /// Ends `capture`, if this window still holds it.
+    pub fn release_capture(&self) {
+        if unsafe { GetCapture() } == self.0 {
+            let _ = unsafe { ReleaseCapture() };
+        }
+        // Hover and leave tracking may have stopped while the capture lasted; arm it again on the next move.
+        if let Some(slot) = self.slot() {
+            slot.tracking.set(false);
+        }
+    }
+
+    /// The live slot of this window, when called on its own thread before it is destroyed.
+    fn slot(&self) -> Option<&Slot> {
+        let raw = unsafe { GetWindowLongPtrW(self.0, GWLP_USERDATA) } as *const Slot;
+        // SAFETY: a non-null GWLP_USERDATA is this window's live slot, released only at WM_NCDESTROY; windows are
+        // used on their own thread, so it outlives this borrow.
+        (!raw.is_null()).then(|| unsafe { &*raw })
+    }
+
     /// Starts or restarts a repeating timer; the window receives `WindowEvent::Timer(id)`.
     pub fn set_timer(&self, id: usize, every_ms: u32) {
         unsafe { SetTimer(Some(self.0), id, every_ms, None) };
@@ -400,6 +425,12 @@ impl Drop for BrightnessWatch {
         // Fails only for a handle that was never registered, which `watch_brightness` rules out.
         let _ = unsafe { UnregisterPowerSettingNotification(self.0) };
     }
+}
+
+/// Whether key `vk` (a virtual-key code) is held down right now, whichever window has the keyboard.
+pub fn key_down(vk: u16) -> bool {
+    let state = unsafe { GetAsyncKeyState(i32::from(vk)) };
+    state < 0
 }
 
 /// Runs this thread's message loop until `quit` is called on it.
@@ -576,9 +607,13 @@ fn input_event(raw: *const Slot, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
         }
         WM_MOUSELEAVE => {
             slot.tracking.set(false);
-            slot.pressed.set(None);
+            // While the window holds the capture, the release still comes here and is still a click.
+            if unsafe { GetCapture() } != hwnd {
+                slot.pressed.set(None);
+            }
             WindowEvent::MouseLeave
         }
+        WM_CAPTURECHANGED if lparam.0 != hwnd.0 as isize => WindowEvent::CaptureLost,
         WM_MOUSEWHEEL => {
             let (sx, sy) = point(lparam);
             let mut p = POINT { x: sx, y: sy };

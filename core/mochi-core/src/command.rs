@@ -85,6 +85,21 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("window.maximise", "Maximise or restore a window"),
     ("window.pin", "Keep a window on top, or stop keeping it on top"),
     ("window.close", "Close a window"),
+    ("tasks.activate", "Bring a window to the front, or minimise it when it is in front: argument is its id"),
+    ("tasks.launch", "Start an app on the taskbar (another window when it runs): argument is its key"),
+    ("tasks.pin", "Keep an app on the taskbar: argument is its key"),
+    ("tasks.unpin", "Stop keeping an app on the taskbar: argument is its key"),
+    ("tasks.move", "Move an app on the taskbar: a position (1 is first), then its key"),
+    ("tasks.close", "Close every window of an app: argument is its key"),
+    ("tasks.number", "What Win+number does: argument 1 to 10, `new 3` starts another instance"),
+    ("tasks.jumplist", "Fetch an app's jump list: argument is its key"),
+    ("tasks.jump", "Open an entry of the jump list shown: argument is its id"),
+    ("tray.click", "Click a tray icon: left, right, middle, double or key, then the icon's key"),
+    ("tray.hover", "Tell a tray icon's app the pointer is over it (on) or left (off), then the icon's key"),
+    ("tray.rule", "Where a tray icon shows: always (on the Bar), active or never (only in Crumbs), then its key"),
+    ("tray.move", "Move a tray icon: a position (1 is first), then its key"),
+    ("tray.windows", "Hand the tray back to Windows and show the Windows taskbar if Mochi hid it"),
+    ("tray.mochi", "Take the tray from Windows again"),
 ];
 
 /// Suffixes every Bit gets as `bit.<id>.<suffix>`; Bits may handle more of their own (`bit.clock.next_month`).

@@ -298,6 +298,49 @@ The system service samples only while a Bar showing this Bit is visible.
 No options. Shows the battery when there is one; left click offers lock, sleep, hibernate, restart, shut down and
 sign out; right click opens Windows' power settings.
 
+### tasks
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `numbers` | `true` | `true` makes Win+1 … Win+9 and Win+0 bring up the first ten apps (starting them when they do not run); Shift adds another window |
+| `progress` | `true` | `true` shows the badges and progress apps give their taskbar button |
+| `labels` | `false` | `true` shows each running app's front window title, cut short, beside its icon |
+
+The taskbar's apps: pinned ones first in your order, then the others as they started. Each is its icon, with a
+badge (such as an unread count) in its corner and a line under it: none when it is only pinned, muted when it runs,
+in the accent colour when one of its windows is in front, and a progress bar while it reports progress (muted when
+paused or busy, warning-coloured on an error). A window asking for attention tints its app.
+
+Left click starts the app, brings up its window (or minimises it when it is already in front), or lists its windows
+with live previews and a close button each. Middle click starts another window. Right click lists the app's jump
+list (its tasks and recent or pinned files), then starts it, pins or unpins it, and closes its windows. Resting the
+pointer on an app previews its windows; drag an app along the Bar to move it. Commands: `tasks.activate <window>`,
+`tasks.launch`, `tasks.pin`, `tasks.unpin`, `tasks.move <position>`, `tasks.close`, `tasks.jumplist` and
+`tasks.jump <id>` (each with the app's key last), and `tasks.number [new] <1-10>`.
+
+With `progress`, Mochi receives what apps tell the taskbar (`ITaskbarList3`) by posing as it, and passes everything
+on to Windows' own taskbar. Limits: badges of Store apps (their live tile and notification counts) are not shown;
+jump lists come from what Windows keeps for each app. Pins are kept in `%LOCALAPPDATA%\MochiShell`. Nothing is sent
+online.
+
+### tray
+
+No options. The notification area: icons you keep on the Bar, then a chevron that opens Crumbs with every icon.
+Clicks go to the icon's app as they are (left, right, middle); resting the pointer on an icon shows its tip, unless
+the app shows its own pop-up. Drag icons along the Bar to reorder them.
+
+Crumbs has a search (by tip and app), and a row per icon: the icon (clicked like on the Bar), where it shows (On Bar,
+On Bar when active: for a minute after its icon or tip changes, In Crumbs: the default), move up and down, and its
+name. Use Windows' tray (`tray.windows`) hands the icons back to Windows' own taskbar, showing it if Mochi hid it;
+the Bar then shows one Windows tray button that takes them back (`tray.mochi`). Commands, each with the icon's key
+last: `tray.click <left|right|middle|double|key>`, `tray.hover <on|off>`, `tray.rule <always|active|never>`,
+`tray.move <position>`.
+
+Mochi receives the icons by posing as the taskbar to the apps and passes everything on to Windows' tray, so icons
+come back after Explorer restarts and nothing is lost when Mochi stops. Limits: icons of programs running as
+administrator may not answer clicks. Rules and order are kept in `%LOCALAPPDATA%\MochiShell`. Nothing is sent
+online.
+
 ### custom
 
 | Option | Default | What it does |

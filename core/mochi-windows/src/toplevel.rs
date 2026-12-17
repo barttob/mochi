@@ -11,6 +11,7 @@ use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
 use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND,
     EVENT_SYSTEM_MINIMIZESTART, EnumWindows, FindWindowExW, FindWindowW, GA_ROOTOWNER, GCLP_HICON, GCLP_HICONSM,
@@ -123,6 +124,18 @@ pub fn bring_to_front(id: WindowId) -> bool {
     activate(id)
 }
 
+/// Like `bring_to_front`, but when Windows refuses because Mochi did not get the last input (a key the keyboard
+/// hook took, a command from another thread), it sends an empty mouse input first, which makes Mochi the last
+/// process to receive input, and asks again. Returns whether the window came to the front.
+pub fn force_to_front(id: WindowId) -> bool {
+    if bring_to_front(id) {
+        return true;
+    }
+    let input = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+    unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+    activate(id)
+}
+
 type ForegroundCallback = Box<dyn FnMut(WindowId)>;
 
 thread_local! {
@@ -197,24 +210,24 @@ pub fn close(id: WindowId) {
     let _ = unsafe { PostMessageW(Some(id.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
-fn ex_style(hwnd: HWND) -> u32 {
+pub(crate) fn ex_style(hwnd: HWND) -> u32 {
     unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 }
 }
 
-fn title(hwnd: HWND) -> String {
+pub(crate) fn title(hwnd: HWND) -> String {
     let len = unsafe { GetWindowTextLengthW(hwnd) }.max(0) as usize;
     let mut buffer = vec![0u16; len + 1];
     let len = unsafe { GetWindowTextW(hwnd, &mut buffer) }.max(0) as usize;
     String::from_utf16_lossy(&buffer[..len])
 }
 
-fn class(hwnd: HWND) -> String {
+pub(crate) fn class(hwnd: HWND) -> String {
     let mut buffer = [0u16; 256];
     let len = unsafe { GetClassNameW(hwnd, &mut buffer) }.max(0) as usize;
     String::from_utf16_lossy(&buffer[..len])
 }
 
-fn pid(hwnd: HWND) -> u32 {
+pub(crate) fn pid(hwnd: HWND) -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     pid
@@ -222,20 +235,19 @@ fn pid(hwnd: HWND) -> u32 {
 
 /// The executable name without extension, e.g. `Code`; empty when Windows does not say.
 fn exe_stem(pid: u32) -> String {
-    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
-        return String::new();
-    };
+    let Some(path) = exe_path(pid) else { return String::new() };
+    Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The full path of a process's executable, e.g. `C:\Program Files\Microsoft VS Code\Code.exe`.
+pub(crate) fn exe_path(pid: u32) -> Option<String> {
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     // SAFETY: OpenProcess succeeded, so the handle is open and owned here.
     let process: Owned<HANDLE> = unsafe { Owned::new(process) };
     let mut buffer = [0u16; 1024];
     let mut len = buffer.len() as u32;
-    let read =
-        unsafe { QueryFullProcessImageNameW(*process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut len) };
-    if read.is_err() {
-        return String::new();
-    }
-    let path = String::from_utf16_lossy(&buffer[..len as usize]);
-    Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    unsafe { QueryFullProcessImageNameW(*process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut len) }.ok()?;
+    Some(String::from_utf16_lossy(&buffer[..len as usize]))
 }
 
 /// The app's executable name. Store apps live inside an ApplicationFrameHost window; their own process owns the
@@ -254,7 +266,17 @@ fn app_name(hwnd: HWND) -> String {
 }
 
 fn icon(hwnd: HWND) -> Option<IconRef> {
-    for size in [ICON_SMALL2, ICON_SMALL, ICON_BIG] {
+    icon_in_order(hwnd, false)
+}
+
+/// The window's icon, the large one (32 px at 100%) first when `large`, for taskbar buttons that show it bigger.
+pub(crate) fn icon_in_order(hwnd: HWND, large: bool) -> Option<IconRef> {
+    let (sizes, classes) = if large {
+        ([ICON_BIG, ICON_SMALL2, ICON_SMALL], [GCLP_HICON, GCLP_HICONSM])
+    } else {
+        ([ICON_SMALL2, ICON_SMALL, ICON_BIG], [GCLP_HICONSM, GCLP_HICON])
+    };
+    for size in sizes {
         let mut icon = 0usize;
         let answered = unsafe {
             SendMessageTimeoutW(
@@ -272,18 +294,18 @@ fn icon(hwnd: HWND) -> Option<IconRef> {
             break;
         }
         if icon != 0 {
-            return Some(IconRef(icon as isize));
+            return Some(IconRef::borrowed(icon as isize));
         }
     }
-    [GCLP_HICONSM, GCLP_HICON]
+    classes
         .into_iter()
         .map(|index| unsafe { GetClassLongPtrW(hwnd, index) })
         .find(|&icon| icon != 0)
-        .map(|icon| IconRef(icon as isize))
+        .map(|icon| IconRef::borrowed(icon as isize))
 }
 
 /// Window classes of the desktop, taskbars and shell pop-ups, which never count as the app in front.
-const SHELL_CLASSES: &[&str] = &[
+pub(crate) const SHELL_CLASSES: &[&str] = &[
     "Progman",
     "WorkerW",
     "Shell_TrayWnd",
@@ -297,7 +319,7 @@ const SHELL_CLASSES: &[&str] = &[
 ];
 
 /// Shell programs whose windows (Start, Search, notification centre, lock screen) never count as the app in front.
-const SHELL_PROGRAMS: &[&str] =
+pub(crate) const SHELL_PROGRAMS: &[&str] =
     &["StartMenuExperienceHost", "SearchHost", "SearchApp", "ShellExperienceHost", "LockApp", "ShellHost"];
 
 /// The app window a foreground window belongs to: its root owner, when that is an app window of another process.

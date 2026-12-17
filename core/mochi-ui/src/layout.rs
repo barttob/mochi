@@ -6,10 +6,12 @@
 use mochi_glaze::{Rgba, TextSize, Theme};
 
 use crate::draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, RectF};
-use crate::node::{Align, ListItem, Node, Text, Tone};
+use crate::node::{Align, ItemState, ListItem, Node, Text, Tone};
 
 /// Padding inside buttons and list items, DIPs.
 pub const BUTTON_PAD: f32 = 8.0;
+/// Padding around an item's content, DIPs: small, so a row of icons stays inside a Bar.
+pub const ITEM_PAD: f32 = 3.0;
 pub const SLIDER_HEIGHT: f32 = 20.0;
 pub const PROGRESS_HEIGHT: f32 = 4.0;
 
@@ -155,19 +157,55 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             }
             laid
         }
-        Node::Progress { value, width } => {
+        Node::Progress { value, width, tone } => {
             let p = &ctx.theme.palette;
             let width = width.min(max_width);
             let track = RectF::new(0.0, 0.0, width, PROGRESS_HEIGHT);
+            let colour = match tone {
+                Tone::Normal => p.accent,
+                other => ctx.colour(*other),
+            };
             let ops = vec![
                 DrawOp::Fill { rect: track, radius: 2.0, colour: p.text_muted.with_alpha(70) },
-                DrawOp::Fill {
-                    rect: RectF { w: width * value.clamp(0.0, 1.0), ..track },
-                    radius: 2.0,
-                    colour: p.accent,
-                },
+                DrawOp::Fill { rect: RectF { w: width * value.clamp(0.0, 1.0), ..track }, radius: 2.0, colour },
             ];
             Laid { width, height: PROGRESS_HEIGHT, ops, hits: Vec::new() }
+        }
+        Node::Item { content, key, label, state } => {
+            let p = &ctx.theme.palette;
+            let inner = lay(content, (max_width - 2.0 * ITEM_PAD).max(0.0), ctx);
+            let width = (inner.width + 2.0 * ITEM_PAD).min(max_width);
+            let height = inner.height + 2.0 * ITEM_PAD;
+            let rect = RectF::new(0.0, 0.0, width, height);
+            let mut ops = Vec::new();
+            match state {
+                ItemState::Plain => {}
+                ItemState::Active => {
+                    ops.push(DrawOp::Fill { rect, radius: button_radius(ctx.theme), colour: p.raised })
+                }
+                ItemState::Attention => {
+                    ops.push(DrawOp::Fill { rect, radius: button_radius(ctx.theme), colour: p.warning.with_alpha(110) })
+                }
+            }
+            let dx = ((width - inner.width) / 2.0).round();
+            ops.extend(inner.ops.into_iter().map(|op| op.offset(dx, ITEM_PAD)));
+            let mut hits =
+                vec![Hit { rect, target: HitTarget::Item { key: key.clone() }, label: label.clone(), drag: None }];
+            hits.extend(inner.hits.into_iter().map(|h| offset_hit(h, dx, ITEM_PAD)));
+            Laid { width, height, ops, hits }
+        }
+        Node::Thumbnail { window, width, height } => {
+            let width = width.min(max_width);
+            let rect = RectF::new(0.0, 0.0, width, *height);
+            Laid { width, height: *height, ops: vec![DrawOp::Thumbnail { rect, window: *window }], hits: Vec::new() }
+        }
+        Node::Badged { base, badge } => {
+            let mut out = lay(base, max_width, ctx);
+            let badge = lay(badge, max_width, ctx);
+            // The badge's bottom-right corner sits on the base's; the size stays the base's.
+            let (dx, dy) = ((out.width - badge.width).max(0.0), (out.height - badge.height).max(0.0));
+            place(&mut out, badge, dx.round(), dy.round());
+            out
         }
         Node::Spacer(size) => Laid { width: size.min(max_width), height: *size, ..Laid::default() },
     }
@@ -324,6 +362,38 @@ pub(crate) mod tests {
 
     fn text_rects(laid: &Laid) -> Vec<RectF> {
         laid.ops.iter().filter_map(|op| if let DrawOp::Text { rect, .. } = op { Some(*rect) } else { None }).collect()
+    }
+
+    #[test]
+    fn items_are_hits_with_their_key_around_their_content() {
+        let icon = Node::AppIcon { icon: mochi_core::events::IconRef::borrowed(1), size: 20.0 };
+        let badge = Node::AppIcon { icon: mochi_core::events::IconRef::borrowed(2), size: 10.0 };
+        let content = Node::Badged { base: Box::new(icon), badge: Box::new(badge) };
+        let row = Node::row([
+            Node::item(content, "code", "Code", ItemState::Active),
+            Node::item(Node::Thumbnail { window: 7, width: 40.0, height: 30.0 }, "term", "Terminal", ItemState::Plain),
+        ]);
+        let laid = run(&row, 500.0);
+        let keys: Vec<&str> = laid.hits.iter().filter_map(crate::controls::item_key).collect();
+        assert_eq!(keys, ["code", "term"]);
+        let first = laid.hits[0].rect;
+        assert_eq!((first.w, first.h), (20.0 + 2.0 * ITEM_PAD, 20.0 + 2.0 * ITEM_PAD));
+        let icons: Vec<RectF> = laid
+            .ops
+            .iter()
+            .filter_map(|op| if let DrawOp::AppIcon { rect, .. } = op { Some(*rect) } else { None })
+            .collect();
+        // The badge sits in the icon's bottom-right corner.
+        assert_eq!((icons[1].right(), icons[1].bottom()), (icons[0].right(), icons[0].bottom()));
+        // The active item is tinted; the thumbnail box is where Windows draws.
+        assert!(matches!(laid.ops[0], DrawOp::Fill { rect, .. } if rect == first));
+        let thumb = laid
+            .ops
+            .iter()
+            .find_map(|op| if let DrawOp::Thumbnail { rect, window } = op { Some((*rect, *window)) } else { None });
+        let (rect, window) = thumb.expect("a thumbnail");
+        assert_eq!((window, rect.w, rect.h), (7, 40.0, 30.0));
+        assert!(laid.hits[1].rect.contains(rect.x + 1.0, rect.y + 1.0));
     }
 
     #[test]

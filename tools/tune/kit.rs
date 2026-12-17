@@ -251,6 +251,8 @@ impl<A: App> Kit<A> {
                 let action = controls::action(hit, None, 0.0);
                 self.act(action)
             }
+            // Tune's windows show no Bits, so no items.
+            HitTarget::Item { .. } => Flow::Stay,
         }
     }
 

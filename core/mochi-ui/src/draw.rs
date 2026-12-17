@@ -59,6 +59,9 @@ pub enum DrawOp {
     Text { rect: RectF, text: String, font: Font, colour: Rgba, centre: bool },
     /// An application icon scaled into `rect`.
     AppIcon { rect: RectF, icon: IconRef },
+    /// Where a live preview of `window` goes. Painters draw nothing; the surface asks Windows to show the preview
+    /// there.
+    Thumbnail { rect: RectF, window: isize },
 }
 
 impl DrawOp {
@@ -72,6 +75,7 @@ impl DrawOp {
                 Self::Text { rect: rect.offset(dx, dy), text, font, colour, centre }
             }
             Self::AppIcon { rect, icon } => Self::AppIcon { rect: rect.offset(dx, dy), icon },
+            Self::Thumbnail { rect, window } => Self::Thumbnail { rect: rect.offset(dx, dy), window },
         }
     }
 }
@@ -90,6 +94,10 @@ pub enum HitTarget {
         track: RectF,
         command: String,
         value: f32,
+    },
+    /// An item (`Node::Item`): the surface asks its Bit what clicks, resting and dragging do.
+    Item {
+        key: String,
     },
     /// A text field: typed characters change `value`; the caret sits at `caret_x` (DIPs from the hit's left).
     Input {

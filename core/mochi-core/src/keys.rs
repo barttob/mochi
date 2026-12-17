@@ -9,14 +9,19 @@
 pub mod vk {
     pub const TAB: u16 = 0x09;
     pub const SHIFT: u16 = 0x10;
+    pub const CONTROL: u16 = 0x11;
     pub const MENU: u16 = 0x12;
     pub const CAPITAL: u16 = 0x14;
     pub const ESCAPE: u16 = 0x1B;
+    pub const DIGIT_0: u16 = 0x30;
+    pub const DIGIT_9: u16 = 0x39;
     pub const LWIN: u16 = 0x5B;
     pub const RWIN: u16 = 0x5C;
     pub const F24: u16 = 0x87;
     pub const LSHIFT: u16 = 0xA0;
     pub const RSHIFT: u16 = 0xA1;
+    pub const LCONTROL: u16 = 0xA2;
+    pub const RCONTROL: u16 = 0xA3;
     pub const LMENU: u16 = 0xA4;
     pub const RMENU: u16 = 0xA5;
     pub const VOLUME_MUTE: u16 = 0xAD;
@@ -63,6 +68,12 @@ pub enum Shortcut {
     VolumeMute,
     /// Caps Lock was pressed (it still reaches Windows, which toggles it).
     CapsLock,
+    /// A digit pressed while Win is held: 1 to 9, and 10 for 0; `shift` when Shift is held too. Kept from Windows,
+    /// whose taskbar would otherwise act on it; Win's release is then masked so Start does not open.
+    WinNumber {
+        number: u8,
+        shift: bool,
+    },
 }
 
 /// What the hook does with the key it was given.
@@ -83,12 +94,14 @@ pub struct KeyPolicy {
     pub take_volume: bool,
     /// Report Caps Lock presses, letting them through.
     pub watch_caps_lock: bool,
+    /// Take Win+1 to Win+0 (with or without Shift) from Windows and report them.
+    pub win_numbers: bool,
 }
 
 impl KeyPolicy {
     /// Win taps and Alt+Tab, for the switcher experiments.
     pub const SWITCHING: Self =
-        Self { catch_win: true, catch_alt_tab: true, take_volume: false, watch_caps_lock: false };
+        Self { catch_win: true, catch_alt_tab: true, take_volume: false, watch_caps_lock: false, win_numbers: false };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +117,9 @@ pub struct KeyMachine {
     policy: KeyPolicy,
     win_down: bool,
     win_used: bool,
+    /// A key pressed with Win was swallowed, so Windows saw Win alone: its release must be masked.
+    win_mask: bool,
+    ctrl_down: bool,
     alt_down: bool,
     shift_down: bool,
     /// Caps Lock and Mute are down: their key repeats are not new presses.
@@ -120,6 +136,8 @@ impl KeyMachine {
             policy,
             win_down: false,
             win_used: false,
+            win_mask: false,
+            ctrl_down: false,
             alt_down: false,
             shift_down: false,
             caps_down: false,
@@ -149,6 +167,17 @@ impl KeyMachine {
             vk::SHIFT | vk::LSHIFT | vk::RSHIFT => {
                 self.shift_down = down;
                 (Verdict::Pass, None)
+            }
+            vk::CONTROL | vk::LCONTROL | vk::RCONTROL => {
+                self.ctrl_down = down;
+                (Verdict::Pass, None)
+            }
+            vk::DIGIT_0..=vk::DIGIT_9
+                if down && self.win_down && !self.alt_down && !self.ctrl_down && self.policy.win_numbers =>
+            {
+                self.win_mask = true;
+                let number = if code == vk::DIGIT_0 { 10 } else { (code - vk::DIGIT_0) as u8 };
+                (Verdict::Swallow, Some(Shortcut::WinNumber { number, shift: self.shift_down }))
             }
             vk::TAB if down && self.alt_down && !self.win_down && self.policy.catch_alt_tab => {
                 self.switcher = Switcher::Active;
@@ -187,9 +216,12 @@ impl KeyMachine {
             return (Verdict::Pass, None);
         }
         let tapped = self.win_down && !self.win_used;
+        let masked = std::mem::take(&mut self.win_mask);
         self.win_down = false;
         if tapped && self.policy.catch_win {
             (Verdict::MaskedRelease, Some(Shortcut::WinTap))
+        } else if masked {
+            (Verdict::MaskedRelease, None)
         } else {
             (Verdict::Pass, None)
         }
@@ -367,5 +399,48 @@ mod tests {
     fn win_release_without_press_passes() {
         let mut m = KeyMachine::new(KeyPolicy::SWITCHING);
         assert_eq!(m.feed(K::up(vk::LWIN)), (Pass, None));
+    }
+
+    #[test]
+    fn win_numbers_are_taken_and_start_stays_shut() {
+        let mut m = KeyMachine::new(KeyPolicy { win_numbers: true, ..KeyPolicy::default() });
+        let three = vk::DIGIT_0 + 3;
+        let out = run(
+            &mut m,
+            &[
+                K::down(vk::LWIN),
+                K::down(three),
+                K::up(three),
+                K::down(vk::LSHIFT),
+                K::down(vk::DIGIT_0),
+                K::up(vk::DIGIT_0),
+                K::up(vk::LSHIFT),
+                K::up(vk::LWIN),
+            ],
+        );
+        assert_eq!(
+            out,
+            [
+                (Pass, None),
+                (Swallow, Some(Shortcut::WinNumber { number: 3, shift: false })),
+                (Swallow, None),
+                (Pass, None),
+                (Swallow, Some(Shortcut::WinNumber { number: 10, shift: true })),
+                (Swallow, None),
+                (Pass, None),
+                (MaskedRelease, None),
+            ]
+        );
+        // Digits without Win, and Win+Ctrl+digit (Windows' own), pass; so does the next Win release.
+        let out = run(
+            &mut m,
+            &[K::down(three), K::up(three), K::down(vk::LWIN), K::down(vk::LCONTROL), K::down(three), K::up(three)],
+        );
+        assert!(out.iter().all(|&o| o == (Pass, None)), "{out:?}");
+        assert_eq!(run(&mut m, &[K::up(vk::LCONTROL), K::up(vk::LWIN)]), [(Pass, None), (Pass, None)]);
+        // Without the policy Win+digit is Windows'.
+        let mut plain = KeyMachine::new(KeyPolicy::SWITCHING);
+        let out = run(&mut plain, &[K::down(vk::LWIN), K::down(three), K::up(three), K::up(vk::LWIN)]);
+        assert!(out.iter().all(|&o| o == (Pass, None)), "{out:?}");
     }
 }

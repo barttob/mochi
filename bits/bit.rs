@@ -27,6 +27,13 @@ pub enum Click {
 pub enum Response {
     /// Open the open look, or close it if it is showing.
     ToggleOpen,
+    /// Open a popover with `item_look(key)` next to the item clicked, or close it if it is showing; `fetch` runs as
+    /// it opens, to ask a service for what the look shows (such as a jump list). The look is asked for again after
+    /// every `update` that returned true.
+    OpenItem {
+        key: String,
+        fetch: Option<Action>,
+    },
     Do(Action),
     Nothing,
 }
@@ -116,6 +123,38 @@ pub trait Bit: Send {
     /// checking that files are still where they were.
     fn refresh_on_open(&self) -> bool {
         false
+    }
+
+    /// What a click on item `key` (a `Node::Item` in its closed or open look) does.
+    fn item_click(&self, key: &str, click: Click) -> Response {
+        let _ = (key, click);
+        Response::Nothing
+    }
+
+    /// The popover `Response::OpenItem(key)` asks for, such as a jump list or an app's windows.
+    fn item_look(&self, key: &str) -> Option<Node> {
+        let _ = key;
+        None
+    }
+
+    /// What resting the pointer on item `key` shows beside it, such as live previews or a tooltip; it closes when
+    /// the pointer leaves both. None shows nothing.
+    fn item_peek(&self, key: &str) -> Option<Node> {
+        let _ = key;
+        None
+    }
+
+    /// What to do when the pointer comes to rest on item `key` (true) or leaves it after resting (false), such as
+    /// telling a tray icon's app to show its own pop-up.
+    fn item_hover(&self, key: &str, resting: bool) -> Option<Action> {
+        let _ = (key, resting);
+        None
+    }
+
+    /// What to do when item `key` was dragged to position `to` (0 is first) among the items of the same look.
+    fn item_moved(&self, key: &str, to: usize) -> Option<Action> {
+        let _ = (key, to);
+        None
     }
 }
 

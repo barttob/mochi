@@ -203,16 +203,16 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 **Goal:** switch the Windows taskbar off and not miss it. This is the riskiest phase.
 
 ### Tasks
-- [ ] Accurate list of windows, grouped by app
-- [ ] Pins, badges, progress, attention flashes and drag to reorder
-- [ ] Live previews and jump lists
-- [ ] Win+1 to Win+9
+- [x] Accurate list of windows, grouped by app
+- [x] Pins, badges, progress, attention flashes and drag to reorder
+- [x] Live previews and jump lists
+- [x] Win+1 to Win+9
 
 ### Crumbs
-- [ ] Receive tray icons and their clicks, menus and tooltips
-- [ ] Promote, hide and reorder icons
-- [ ] Recover icons after Explorer restarts
-- [ ] One-click way back to the Windows tray
+- [x] Receive tray icons and their clicks, menus and tooltips
+- [x] Promote, hide and reorder icons
+- [x] Recover icons after Explorer restarts
+- [x] One-click way back to the Windows tray
 
 ### Panel
 - [ ] Wi-Fi, Bluetooth, VPN, hotspot and airplane mode

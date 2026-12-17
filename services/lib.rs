@@ -20,6 +20,8 @@ mod puff;
 mod reminders;
 pub mod store;
 mod system;
+mod tasks;
+mod tray;
 mod worker;
 
 use std::collections::HashMap;
@@ -112,6 +114,8 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Pocket => Box::new(pocket::start(sink)),
         Need::Puff { kinds, volume_keys } => Box::new(puff::start(kinds, *volume_keys, sink)),
         Need::Output { key, source, every_ms } => Box::new(output::start(key.clone(), source.clone(), *every_ms, sink)),
+        Need::Tasks { numbers, progress } => Box::new(tasks::start(*numbers, *progress, sink)),
+        Need::Tray => Box::new(tray::start(sink)),
     }
 }
 

@@ -8,6 +8,9 @@
 //! While a Bit in it takes drops (Pocket), the Blob's window is a drop target: dragging something over it opens
 //! that Bit's tab, and a drop goes to the app as `Outgoing::Dropped`. Buttons laid out with a `Drag` can be dragged
 //! out; the drag runs only once nothing here is borrowed, since it runs a message loop until the drop.
+//!
+//! Items (`Node::Item`) in a look answer through their Bit's `item_click`; an item look it asks for
+//! (`Response::OpenItem`) takes the place of the open tab's content until Escape or another tab.
 
 pub mod geometry;
 pub mod logic;
@@ -59,6 +62,8 @@ const VK_LEFT: u16 = 0x25;
 const VK_UP: u16 = 0x26;
 const VK_RIGHT: u16 = 0x27;
 const VK_DOWN: u16 = 0x28;
+const VK_APPS: u16 = 0x5D;
+const VK_F10: u16 = 0x79;
 
 struct Entry {
     id: String,
@@ -109,6 +114,8 @@ struct Inner {
     by_hover: bool,
     /// The tab shown when open, as an index among the tabs.
     tab: usize,
+    /// The item whose look (`Bit::item_look`) shows in place of the open tab's content.
+    item: Option<String>,
     peeks: Peeks,
     /// A hidden Blob the pointer has found.
     revealed: bool,
@@ -153,6 +160,7 @@ impl Blob {
                 open: false,
                 by_hover: false,
                 tab: 0,
+                item: None,
                 peeks: Peeks::default(),
                 revealed: false,
                 previous: None,
@@ -653,6 +661,7 @@ impl Inner {
         if !self.open || switching {
             self.opening();
             self.focus = None;
+            self.item = None;
         }
         self.open = true;
         self.by_hover = by_hover;
@@ -666,12 +675,14 @@ impl Inner {
             self.tab = tab;
             self.opening();
             self.focus = None;
+            self.item = None;
             self.refresh();
         }
     }
 
     /// Closes the open Blob; `give_back` returns keyboard focus to the window that had it.
     fn close(&mut self, give_back: bool) {
+        self.item = None;
         if !self.open {
             return;
         }
@@ -718,9 +729,18 @@ impl Inner {
             (Mode::Open, _) => {
                 let titles: Vec<(String, String)> =
                     tabs.iter().map(|&i| (self.entries[i].id.clone(), self.entries[i].bit.title())).collect();
-                let content = match tabs.get(self.tab).map(|&i| &self.entries[i].bit) {
-                    Some(bit) => bit.open().unwrap_or_else(|| view::without_open_look(bit.closed(), bit.tooltip())),
-                    None => Node::text("No Bits to show").into(),
+                let bit = tabs.get(self.tab).map(|&i| &self.entries[i].bit);
+                let item = self.item.as_deref().and_then(|key| bit?.item_look(key));
+                if item.is_none() {
+                    // Its item went away: back to the tab's own look.
+                    self.item = None;
+                }
+                let content = match (item, bit) {
+                    (Some(look), _) => look,
+                    (None, Some(bit)) => {
+                        bit.open().unwrap_or_else(|| view::without_open_look(bit.closed(), bit.tooltip()))
+                    }
+                    (None, None) => Node::text("No Bits to show").into(),
                 };
                 view::open(&titles, self.tab, content)
             }
@@ -783,8 +803,54 @@ impl Inner {
         self.laid.hit_at((x as f32 - bx) / s - self.offset.0, (y as f32 - by) / s - self.offset.1).map(|(i, _)| i)
     }
 
+    /// The entry whose look shows the items: the open tab's Bit, or the Bit shown at rest.
+    fn item_owner(&self) -> Option<usize> {
+        match self.drawn.as_ref()?.mode {
+            Mode::Open => self.tabs().get(self.tab).copied(),
+            Mode::Rest => self.rest,
+            Mode::Live | Mode::Peek => None,
+        }
+    }
+
+    /// Clicks item control `index` (`Node::Item`); returns false when it is not an item.
+    fn item_click(&mut self, index: usize, click: Click) -> bool {
+        let Some(key) = self.laid.hits.get(index).and_then(controls::item_key) else { return false };
+        let Some(owner) = self.item_owner() else { return true };
+        match self.entries[owner].bit.item_click(key, click) {
+            Response::Nothing => {}
+            Response::Do(action) => {
+                if self.open && !controls::keeps_open(&action) {
+                    self.close(true);
+                }
+                self.emit(Outgoing::Action(action));
+            }
+            Response::OpenItem { key, fetch } => {
+                if let Some(fetch) = fetch {
+                    self.emit(Outgoing::Action(fetch));
+                }
+                if !self.open || self.by_hover {
+                    self.open_at(self.tabs().iter().position(|&i| i == owner), false);
+                }
+                self.item = Some(key);
+                self.focus = None;
+                self.refresh();
+            }
+            Response::ToggleOpen if self.open => {
+                // Back from an item look to the tab's own.
+                self.item = None;
+                self.focus = None;
+                self.refresh();
+            }
+            Response::ToggleOpen => self.open_at(self.tabs().iter().position(|&i| i == owner), false),
+        }
+        true
+    }
+
     /// Does control `index`: clicked at window x `at_x`, or from the keyboard with a slider moved by `step`.
     fn activate(&mut self, index: usize, at_x: Option<i32>, step: f32) {
+        if self.item_click(index, Click::Left) {
+            return;
+        }
         let Some(island) = &self.island else { return };
         let Some(hit) = self.laid.hits.get(index) else { return };
         let s = island.placement.scale;
@@ -861,6 +927,13 @@ impl Inner {
                     island.settle();
                 }
             }
+            WindowEvent::Click { button: button @ (MouseButton::Right | MouseButton::Middle), x, y }
+                if let Some(index) = self.hit_at(x, y)
+                    && controls::item_key(&self.laid.hits[index]).is_some() =>
+            {
+                let click = if button == MouseButton::Right { Click::Right } else { Click::Middle };
+                self.item_click(index, click);
+            }
             WindowEvent::Click { button: MouseButton::Left, x, y } => {
                 self.press = None;
                 match self.hit_at(x, y) {
@@ -915,10 +988,20 @@ impl Inner {
                         self.focus = controls::step_focus(self.focus, step, count);
                         self.refresh();
                     }
+                    VK_ESCAPE if self.item.is_some() => {
+                        self.item = None;
+                        self.focus = None;
+                        self.refresh();
+                    }
                     VK_ESCAPE => self.close(true),
                     VK_RETURN | VK_SPACE => {
                         if let Some(focus) = self.focus {
                             self.activate(focus, None, 0.0);
+                        }
+                    }
+                    VK_APPS | VK_F10 if vk == VK_APPS || modifiers.shift => {
+                        if let Some(focus) = self.focus {
+                            self.item_click(focus, Click::Right);
                         }
                     }
                     VK_LEFT | VK_RIGHT => {

@@ -12,7 +12,7 @@ const BETWEEN: f32 = 18.0;
 
 /// The thin line shown at rest when no Bit is picked for it.
 pub fn line() -> Node {
-    Node::Progress { value: 0.0, width: 44.0 }
+    Node::progress(0.0, 44.0)
 }
 
 /// One or two activities side by side; clicking one opens its tab.

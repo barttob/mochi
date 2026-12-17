@@ -7,9 +7,145 @@ use crate::command::Invocation;
 use crate::drag::{Carried, Effect};
 use crate::time::LocalTime;
 
-/// A window or app icon owned by Windows (an `HICON`), drawn by the painter. Plain data, safe to keep around.
+/// A window or app icon (an `HICON`), drawn by the painter. Plain data, safe to keep around.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct IconRef(pub isize);
+pub struct IconRef {
+    pub handle: isize,
+    /// Tells apart icons that Windows gave the same handle at different times, so a painter never shows a stale
+    /// picture: each copy Mochi makes gets a new serial (`fresh`); handles an app owns have 0 (`borrowed`).
+    pub serial: u64,
+}
+
+impl IconRef {
+    /// An icon an app owns, such as a window's own icon.
+    pub const fn borrowed(handle: isize) -> Self {
+        Self { handle, serial: 0 }
+    }
+
+    /// An icon Mochi created or copied and will destroy itself.
+    pub fn fresh(handle: isize) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self { handle, serial: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+    }
+}
+
+/// How an app's taskbar progress looks (`ITaskbarList3::SetProgressState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProgressState {
+    Normal,
+    Paused,
+    Error,
+    /// Busy without a known amount; `value` means nothing.
+    Indeterminate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TaskProgress {
+    pub state: ProgressState,
+    /// 0 to 1.
+    pub value: f32,
+}
+
+/// One window on the taskbar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskWindow {
+    /// The window handle, as the argument of `tasks.activate` and `window.*` commands.
+    pub id: isize,
+    pub title: String,
+    pub icon: Option<IconRef>,
+    /// It is the window in front.
+    pub active: bool,
+    pub minimised: bool,
+    /// It asks for attention (`FlashWindowEx`) and has not been activated since.
+    pub flashing: bool,
+    pub progress: Option<TaskProgress>,
+    /// The overlay an app put on its button (`ITaskbarList3::SetOverlayIcon`), such as an unread count, with what
+    /// it means.
+    pub badge: Option<(IconRef, String)>,
+}
+
+/// An app on the taskbar: pinned, running, or both.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskApp {
+    /// What identifies it across runs: its AppUserModelID, else its executable's full path in lower case. May
+    /// contain spaces, so it comes last in command arguments.
+    pub key: String,
+    /// What people call it, e.g. `Visual Studio Code`.
+    pub name: String,
+    pub icon: Option<IconRef>,
+    pub pinned: bool,
+    /// Its windows, the most recently active first; empty when only pinned.
+    pub windows: Vec<TaskWindow>,
+}
+
+/// Every app on the taskbar, in the order shown (pins first, in the user's order, then the others as they
+/// started, unless moved). `Win+1` is the first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TasksState {
+    pub apps: Vec<TaskApp>,
+}
+
+/// One entry of a jump list: an app's task (`New window`) or a recent or pinned file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JumpItem {
+    /// For `tasks.jump`; valid until the next jump list arrives.
+    pub id: u64,
+    pub title: String,
+    pub icon: Option<IconRef>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct JumpCategory {
+    /// E.g. `Tasks`, `Recent`, `Pinned`, or an app's own heading.
+    pub name: String,
+    pub items: Vec<JumpItem>,
+}
+
+/// An app's jump list, as asked for with `tasks.jumplist`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JumpList {
+    /// The `TaskApp::key` it belongs to.
+    pub app: String,
+    pub categories: Vec<JumpCategory>,
+}
+
+/// Where a tray icon shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TrayRule {
+    /// On the Bar.
+    Always,
+    /// On the Bar for a minute after its icon or tooltip changes, else only in Crumbs.
+    Active,
+    /// Only in Crumbs.
+    #[default]
+    Never,
+}
+
+/// One notification area icon an app added (`Shell_NotifyIcon`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrayIcon {
+    /// What identifies it across runs: its GUID, else its app's executable path and its own id. May contain
+    /// spaces, so it comes last in command arguments.
+    pub key: String,
+    pub icon: Option<IconRef>,
+    /// Its tooltip; may be several lines.
+    pub tip: String,
+    /// The app's name, e.g. `Discord`, for search and when the tip is empty.
+    pub app: String,
+    /// The app shows its own pop-up on hover (`NOTIFYICON_VERSION_4` without `NIF_SHOWTIP`), so Mochi shows none.
+    pub own_popup: bool,
+    pub rule: TrayRule,
+    /// It changed in the last minute; with `TrayRule::Active` it is on the Bar now.
+    pub recent: bool,
+}
+
+/// The notification area, in the user's order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrayState {
+    pub icons: Vec<TrayIcon>,
+    /// The tray has been handed back to Windows (`tray.windows`): Mochi receives no icons until `tray.mochi`.
+    pub windows_tray: bool,
+}
 
 /// The application window in front, as the Window Bit shows it. Mochi's own windows are never reported.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,6 +373,13 @@ pub enum Need {
     /// `Event::Puff` whenever one of `kinds` changes (never for the state at start). `volume_keys` keeps the volume
     /// keys from Windows, so its own pop-up stays hidden, and changes the volume instead.
     Puff { kinds: Vec<PuffKind>, volume_keys: bool },
+    /// `Event::Tasks` whenever the taskbar's windows or pins change, and `Event::JumpList` when asked. `numbers`
+    /// takes Win+1 to Win+9 (and Win+Shift+number) from Windows; `progress` poses as the taskbar to receive the
+    /// progress and overlay badges apps set (`ITaskbarList3`).
+    Tasks { numbers: bool, progress: bool },
+    /// `Event::Tray` whenever a notification area icon, its rule or the order changes. Poses as the taskbar to
+    /// receive the icons.
+    Tray,
 }
 
 /// A request to a running service.
@@ -281,8 +424,46 @@ pub enum ServiceCommand {
     PocketDelete,
     /// Items were dragged out and the drop ended with this effect.
     PocketDragged(Vec<u64>, Effect),
+    /// Start the app (a new window when it runs), by `TaskApp::key`.
+    TaskLaunch(String),
+    /// Keep an app on the taskbar (true) or stop keeping it.
+    TaskPin(String, bool),
+    /// Show an app at this position (0 is first) among the apps.
+    TaskMove(String, usize),
+    /// Ask every window of an app to close.
+    TaskClose(String),
+    /// What Win+`number` does (1 to 10, 10 being Win+0): bring that app's window to the front, cycle its windows
+    /// when one is already in front, or start it; with `new`, start another instance.
+    TaskNumber {
+        number: u8,
+        new: bool,
+    },
+    /// Send the app's jump list as `Event::JumpList`.
+    TaskJumpList(String),
+    /// Open an entry of the last jump list sent, by `JumpItem::id`.
+    TaskJump(u64),
+    /// A click on a tray icon, passed to its app as the Windows tray would.
+    TrayClick(String, TrayClick),
+    /// The pointer came over a tray icon (true) or left it: its app may show or hide its own pop-up.
+    TrayHover(String, bool),
+    TrayRule(String, TrayRule),
+    /// Show a tray icon at this position (0 is first).
+    TrayMove(String, usize),
+    /// Hand the tray back to Windows (false) or take it again (true); remembered between runs.
+    TrayMochi(bool),
     /// Fetch now instead of waiting for the next interval.
     Refresh,
+}
+
+/// Which click a tray icon got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TrayClick {
+    Left,
+    Right,
+    Middle,
+    Double,
+    /// Enter or Space on a focused icon.
+    Key,
 }
 
 /// The state of mochi.toml as read from disk.
@@ -316,6 +497,9 @@ pub enum Event {
     Config(ConfigFile),
     /// A command from a hotkey, `mochi run`, or another thread.
     Command(Invocation),
+    Tasks(TasksState),
+    JumpList(JumpList),
+    Tray(TrayState),
 }
 
 impl Event {
@@ -333,7 +517,9 @@ impl Event {
             Event::Clipboard(_) => "clipboard".into(),
             Event::Reminders(_) => "reminders".into(),
             Event::Pocket(_) => "pocket".into(),
-            Event::Puff(_) | Event::Config(_) | Event::Command(_) => return None,
+            Event::Tasks(_) => "tasks".into(),
+            Event::Tray(_) => "tray".into(),
+            Event::JumpList(_) | Event::Puff(_) | Event::Config(_) | Event::Command(_) => return None,
         })
     }
 }

@@ -34,7 +34,8 @@ pub fn draw(
 ) -> Vec<DrawOp> {
     let mut ops = Vec::with_capacity(laid.ops.len() + 2);
     for (i, hit) in laid.hits.iter().enumerate() {
-        if (hover == Some(i) || focus == Some(i)) && matches!(hit.target, HitTarget::Action(_)) {
+        if (hover == Some(i) || focus == Some(i)) && matches!(hit.target, HitTarget::Action(_) | HitTarget::Item { .. })
+        {
             ops.push(DrawOp::Fill { rect: hit.rect.offset(dx, dy), radius, colour: palette.raised });
         }
     }
@@ -52,7 +53,8 @@ pub fn draw(
 
 /// What clicking or pressing Enter on a control does: a button's action, or a slider's command with the value
 /// under `at_x` (DIPs in the laid-out element) or, from the keyboard, its value moved by `step`. A text field does
-/// nothing (clicking it gives it focus; see `submit` for Enter).
+/// nothing (clicking it gives it focus; see `submit` for Enter), and neither does an item (its surface asks the
+/// item's Bit; see `item_key`).
 pub fn action(hit: &Hit, at_x: Option<f32>, step: f32) -> Option<Action> {
     match &hit.target {
         HitTarget::Action(action) => Some(action.clone()),
@@ -63,7 +65,15 @@ pub fn action(hit: &Hit, at_x: Option<f32>, step: f32) -> Option<Action> {
             };
             Some(Action::Command(Invocation::with_arg(command.clone(), format!("{:.3}", value.clamp(0.0, 1.0)))))
         }
-        HitTarget::Input { .. } => None,
+        HitTarget::Input { .. } | HitTarget::Item { .. } => None,
+    }
+}
+
+/// The key of an item (`Node::Item`) hit, for its Bit's `item_*` methods.
+pub fn item_key(hit: &Hit) -> Option<&str> {
+    match &hit.target {
+        HitTarget::Item { key } => Some(key),
+        _ => None,
     }
 }
 

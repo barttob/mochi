@@ -16,6 +16,17 @@ pub enum Tone {
     Warning,
 }
 
+/// How an item's background looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ItemState {
+    #[default]
+    Plain,
+    /// Its window is in front.
+    Active,
+    /// It asks for attention (a flashing window).
+    Attention,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Align {
     #[default]
@@ -136,10 +147,31 @@ pub enum Node {
         content: Box<Node>,
         drag: Drag,
     },
-    /// A thin bar filled to `value` (0 to 1).
+    /// A thin bar filled to `value` (0 to 1), in the colour of `tone` (`Normal` takes the accent).
     Progress {
         value: f32,
         width: f32,
+        tone: Tone,
+    },
+    /// A part of a look that answers on its own, such as a task button or a tray icon: clicks, the pointer resting
+    /// on it, and dragging it along go to its Bit's `item_*` methods with `key`. `state` tints its background.
+    Item {
+        content: Box<Node>,
+        key: String,
+        label: String,
+        state: ItemState,
+    },
+    /// A live preview of a window, drawn by Windows into this box (keeping the window's shape, centred). Surfaces
+    /// that cannot show previews leave the box empty.
+    Thumbnail {
+        window: isize,
+        width: f32,
+        height: f32,
+    },
+    /// `base` with `badge` over its bottom-right corner, such as an app icon with an unread count.
+    Badged {
+        base: Box<Node>,
+        badge: Box<Node>,
     },
     Spacer(f32),
 }
@@ -184,6 +216,16 @@ impl Node {
             label: placeholder.to_string(),
             width,
         }
+    }
+
+    /// A thin bar filled to `value`, in the accent colour.
+    pub fn progress(value: f32, width: f32) -> Self {
+        Self::Progress { value, width, tone: Tone::Normal }
+    }
+
+    /// An item `key` of its Bit, showing `content`.
+    pub fn item(content: Node, key: impl Into<String>, label: impl Into<String>, state: ItemState) -> Self {
+        Self::Item { content: Box::new(content), key: key.into(), label: label.into(), state }
     }
 
     /// Lets this button be dragged out, carrying `drag`.
@@ -232,7 +274,11 @@ impl Node {
             Node::Row { children, .. } | Node::Column { children, .. } | Node::Grid { cells: children, .. } => {
                 children.iter().for_each(|c| c.visit(f))
             }
-            Node::Button { content, .. } | Node::Drag { content, .. } => content.visit(f),
+            Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.visit(f),
+            Node::Badged { base, badge } => {
+                base.visit(f);
+                badge.visit(f);
+            }
             Node::List(items) => items.iter().for_each(|i| i.content.visit(f)),
             _ => {}
         }

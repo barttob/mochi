@@ -56,6 +56,11 @@ pub const BATTERY_CHARGING: char = '\u{E83E}';
 pub const HEADPHONES: char = '\u{E7F6}';
 pub const SPEAKERS: char = '\u{E7F5}';
 pub const USB: char = '\u{E88E}';
+pub const CHEVRON_DOWN: char = '\u{E70D}';
+pub const ARROW_UP: char = '\u{E74A}';
+pub const ARROW_DOWN: char = '\u{E74B}';
+pub const HIDE: char = '\u{ED1A}';
+pub const TRAY: char = '\u{E7F4}';
 
 /// Reads an icon written in mochi.toml: a hex code point (`E705`) or a single character.
 pub fn parse(text: &str) -> Option<char> {

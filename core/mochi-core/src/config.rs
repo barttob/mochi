@@ -597,6 +597,11 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # secrets = "skip"              # skip | encrypt: what password managers copy
 # save = false                  # keep the history between runs, encrypted for you
 
+# [bit.tasks]
+# numbers = true                # Win+1 … Win+0 bring up (or start) the first ten apps
+# progress = true               # badges and progress from apps, by posing as the taskbar
+# labels = false                # true shows each running app's window title beside its icon
+
 # A Bit of your own:
 # [bit.vpn]
 # type = "custom"
