@@ -20,7 +20,7 @@ use mochi_blob::Blob;
 use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{Config, TEMPLATE, UpdateCheck};
 use mochi_core::drag::{Carried, Effect};
-use mochi_core::events::{ConfigFile, Event, Need, PuffNews, ServiceCommand, TrayClick, TrayRule};
+use mochi_core::events::{ConfigFile, Event, Need, PuffKind, PuffNews, ServiceCommand, TrayClick, TrayRule};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
 use mochi_core::time::LocaleNames;
@@ -71,6 +71,9 @@ struct Controller {
     theme: Theme,
     hotkeys: Vec<(i32, Invocation)>,
     needs: HashSet<Need>,
+    /// Puff news of these kinds is not shown until then: the Panel's own sliders and switches made the change,
+    /// as Windows' quick settings show no pop-up for theirs.
+    puff_quiet: Vec<(PuffKind, std::time::Instant)>,
     config_problem: Option<String>,
     shortcut_problem: Option<String>,
     ready: bool,
@@ -131,6 +134,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         theme: Theme::default(),
         hotkeys: Vec::new(),
         needs: HashSet::new(),
+        puff_quiet: Vec::new(),
         config_problem: None,
         shortcut_problem: None,
         ready: false,
@@ -292,6 +296,10 @@ impl Controller {
 
     /// Shows Puff's news in the Blob when it goes there and the Blob can take it, else in Puff's own bubble.
     fn show_puff(&self, news: &PuffNews) {
+        let now = std::time::Instant::now();
+        if self.puff_quiet.iter().any(|(kind, until)| *kind == news.kind && now < *until) {
+            return;
+        }
         let in_blob = self.puff.in_blob() && self.blob.puff(mochi_puff::view::look(news), self.puff.stay_ms());
         if !in_blob {
             self.puff.show(news);
@@ -498,6 +506,28 @@ impl Controller {
                         }
                     }
                     None => eprintln!("mochi: tasks.activate needs a window id"),
+                }
+                Ok(())
+            }
+            name if let Some(parsed) = mochi_core::panel::service_command(name, arg) => {
+                match parsed {
+                    Ok((need, command)) => {
+                        let quiet = match &command {
+                            ServiceCommand::SetVolume { input: false, .. }
+                            | ServiceCommand::SetMute { input: false, .. } => Some(PuffKind::Volume),
+                            ServiceCommand::SetVolume { input: true, .. }
+                            | ServiceCommand::SetMute { input: true, .. } => Some(PuffKind::Microphone),
+                            ServiceCommand::SetBrightness(..) => Some(PuffKind::Brightness),
+                            _ => None,
+                        };
+                        if let Some(kind) = quiet {
+                            let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+                            self.puff_quiet.retain(|(k, _)| *k != kind);
+                            self.puff_quiet.push((kind, until));
+                        }
+                        self.to_service(|n| *n == need, command);
+                    }
+                    Err(problem) => eprintln!("mochi: {problem}"),
                 }
                 Ok(())
             }

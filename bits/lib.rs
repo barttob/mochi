@@ -13,6 +13,7 @@ pub mod custom;
 pub mod media;
 pub mod pocket;
 pub mod power;
+pub mod status;
 pub mod system;
 pub mod tasks;
 pub mod timers;
@@ -35,4 +36,5 @@ pub const KINDS: &[Kind] = &[
     calendar::KIND,
     tasks::KIND,
     tray::KIND,
+    status::KIND,
 ];

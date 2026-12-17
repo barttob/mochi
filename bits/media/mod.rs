@@ -40,6 +40,7 @@ pub const KIND: Kind = Kind {
                     AudioDevice { id: "{headphones}".into(), name: "Headphones (WH-1000XM4)".into() },
                 ],
                 default: Some("{speakers}".into()),
+                ..AudioState::default()
             }),
             // Only a Bit with `lyrics = true` takes this in; the lines are placeholders, not the song's.
             Event::Output {
@@ -345,6 +346,7 @@ mod tests {
         let one = AudioState {
             devices: vec![AudioDevice { id: "{a}".into(), name: "Speakers".into() }],
             default: Some("{a}".into()),
+            ..AudioState::default()
         };
         assert!(bit.update(&Event::Audio(one)));
         let open = bit.open().unwrap();

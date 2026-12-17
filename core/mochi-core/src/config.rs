@@ -597,6 +597,12 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # secrets = "skip"              # skip | encrypt: what password managers copy
 # save = false                  # keep the history between runs, encrypted for you
 
+# [bit.status]                  # the Panel: quick settings
+# tiles = ["wifi", "bluetooth", "vpn", "hotspot", "airplane", "night_light", "dark", "projection",
+#          "power_mode", "keep_awake"]
+# sliders = ["volume", "microphone", "brightness"]
+# custom = []                   # e.g. [{ name = "Work VPN", glyph = "shield", on = "…", off = "…", check = "…" }]
+
 # [bit.tasks]
 # numbers = true                # Win+1 … Win+0 bring up (or start) the first ten apps
 # progress = true               # badges and progress from apps, by posing as the taskbar

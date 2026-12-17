@@ -7,12 +7,15 @@
 //! (the `mochi run` pipe, with `send_command` as its client).
 
 mod audio;
+mod bluetooth;
 mod clipboard;
 mod clock;
 mod commands;
 mod config;
+mod display;
 mod foreground;
 mod media;
+mod network;
 mod output;
 mod pocket;
 mod power;
@@ -116,6 +119,9 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Output { key, source, every_ms } => Box::new(output::start(key.clone(), source.clone(), *every_ms, sink)),
         Need::Tasks { numbers, progress } => Box::new(tasks::start(*numbers, *progress, sink)),
         Need::Tray => Box::new(tray::start(sink)),
+        Need::Network => Box::new(network::start(sink)),
+        Need::Bluetooth => Box::new(bluetooth::start(sink)),
+        Need::Display => Box::new(display::start(sink)),
     }
 }
 

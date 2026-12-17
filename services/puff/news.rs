@@ -272,7 +272,7 @@ mod tests {
     }
 
     fn power(on_battery: bool, percent: u8, saver: bool) -> PowerState {
-        PowerState { on_battery, battery_percent: Some(percent), charging: !on_battery, saver }
+        PowerState { on_battery, battery_percent: Some(percent), charging: !on_battery, saver, ..PowerState::default() }
     }
 
     #[test]
@@ -342,15 +342,26 @@ mod tests {
     fn outputs_report_coming_and_going_but_not_a_new_default() {
         let speakers = device("1", "Speakers");
         let headset = device("2", "Headset");
-        let mut track =
-            OutputNews::new(Some(AudioState { devices: vec![speakers.clone()], default: Some("1".into()) }));
-        assert!(track.update(AudioState { devices: vec![speakers.clone()], default: None }).is_empty());
+        let mut track = OutputNews::new(Some(AudioState {
+            devices: vec![speakers.clone()],
+            default: Some("1".into()),
+            ..AudioState::default()
+        }));
+        assert!(
+            track
+                .update(AudioState { devices: vec![speakers.clone()], default: None, ..AudioState::default() })
+                .is_empty()
+        );
         let both = vec![speakers.clone(), headset.clone()];
-        let came = track.update(AudioState { devices: both.clone(), default: Some("2".into()) });
+        let came =
+            track.update(AudioState { devices: both.clone(), default: Some("2".into()), ..AudioState::default() });
         assert_eq!(texts(&came), ["Headset connected"]);
         assert!(!came[0].off);
-        assert!(track.update(AudioState { devices: both, default: Some("1".into()) }).is_empty());
-        let gone = track.update(AudioState { devices: vec![speakers], default: Some("1".into()) });
+        assert!(
+            track.update(AudioState { devices: both, default: Some("1".into()), ..AudioState::default() }).is_empty()
+        );
+        let gone =
+            track.update(AudioState { devices: vec![speakers], default: Some("1".into()), ..AudioState::default() });
         assert_eq!(texts(&gone), ["Headset disconnected"]);
         assert!(gone[0].off);
     }

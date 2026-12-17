@@ -16,7 +16,13 @@ pub const KIND: Kind = Kind {
     summary: "Battery level, and a menu to lock, sleep, hibernate, restart, shut down or sign out",
     create,
     sample: || {
-        vec![Event::Power(PowerState { on_battery: true, battery_percent: Some(76), charging: false, saver: false })]
+        vec![Event::Power(PowerState {
+            on_battery: true,
+            battery_percent: Some(76),
+            charging: false,
+            saver: false,
+            ..PowerState::default()
+        })]
     },
 };
 

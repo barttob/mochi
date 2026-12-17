@@ -8,6 +8,7 @@ pub mod events;
 pub mod geometry;
 pub mod hotkey;
 pub mod keys;
+pub mod panel;
 pub mod taskbar;
 pub mod time;
 pub mod when;

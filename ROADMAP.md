@@ -216,11 +216,11 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 
 ### Panel
 - [ ] Wi-Fi, Bluetooth, VPN, hotspot and airplane mode
-- [ ] Output device, volume per app and microphone
+- [x] Output device, volume per app and microphone
 - [ ] Brightness, night light, dark mode and projection
 - [ ] Battery, power mode, keep awake and session buttons
-- [ ] Custom tiles
-- [ ] Open the Windows settings page when a switch does not work
+- [x] Custom tiles
+- [x] Open the Windows settings page when a switch does not work
 
 ### Pings
 - [ ] Small signed identity package, needed to read notifications

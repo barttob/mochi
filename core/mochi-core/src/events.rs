@@ -195,6 +195,129 @@ pub struct PowerState {
     pub battery_percent: Option<u8>,
     pub charging: bool,
     pub saver: bool,
+    /// Windows' power mode (the overlay of the Balanced plan); None when this PC or plan has none.
+    pub mode: Option<PowerMode>,
+    /// Mochi keeps the PC and screen awake (`ServiceCommand::KeepAwake`).
+    pub keep_awake: bool,
+}
+
+/// Windows' power mode, as Settings › System › Power shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PowerMode {
+    BestEfficiency,
+    Balanced,
+    BestPerformance,
+}
+
+/// A Wi-Fi network in range.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WifiNetwork {
+    pub ssid: String,
+    /// Signal quality, 0 to 100.
+    pub signal: u8,
+    /// Needs a password or other sign-in.
+    pub secured: bool,
+    /// Windows has a saved profile for it, so connecting needs nothing more.
+    pub known: bool,
+    pub connected: bool,
+}
+
+/// The Wi-Fi adapter.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WifiState {
+    /// Its radio is on.
+    pub on: bool,
+    /// The network it is connected to.
+    pub connected: Option<String>,
+    /// Signal quality of that network, 0 to 100.
+    pub signal: u8,
+    /// Networks in range, strongest first; filled after `ServiceCommand::Refresh` (opening the Panel scans).
+    pub networks: Vec<WifiNetwork>,
+    /// Windows refused the list of networks (location access is off for desktop apps): Settings › Privacy ›
+    /// Location turns it on.
+    pub list_denied: bool,
+}
+
+/// A VPN connection Windows knows (Settings › Network › VPN).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpnConnection {
+    pub name: String,
+    pub connected: bool,
+}
+
+/// The connections the Panel shows. `None` fields are things this PC lacks; the Panel leaves them out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetworkState {
+    pub wifi: Option<WifiState>,
+    /// A cable is plugged in and connected.
+    pub wired: bool,
+    /// Windows reports a connection to the internet.
+    pub internet: bool,
+    pub vpns: Vec<VpnConnection>,
+    /// Mobile hotspot: on or off; None when it cannot be shared (no connection or adapter for it).
+    pub hotspot: Option<bool>,
+    pub airplane: Option<bool>,
+}
+
+/// What kind of thing a Bluetooth device is, for its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BluetoothKind {
+    Audio,
+    Input,
+    Phone,
+    Other,
+}
+
+/// A paired Bluetooth device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BluetoothDevice {
+    /// Windows' device id, the argument of `bluetooth.connect` and `bluetooth.disconnect`.
+    pub id: String,
+    pub name: String,
+    pub kind: BluetoothKind,
+    pub connected: bool,
+    /// Battery level, 0 to 100, when the device reports one.
+    pub battery: Option<u8>,
+}
+
+/// Bluetooth; `radio` None means this PC has no Bluetooth.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BluetoothState {
+    pub radio: Option<bool>,
+    pub devices: Vec<BluetoothDevice>,
+}
+
+/// A screen whose brightness Mochi can set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenBrightness {
+    /// Stable while the screen is connected; the first word of `display.brightness`'s argument.
+    pub id: String,
+    /// What Windows calls the screen, e.g. `DELL U2720Q`.
+    pub name: String,
+    /// The built-in screen (set through Windows), not an external one (set over DDC/CI).
+    pub internal: bool,
+    /// 0 to 100.
+    pub level: u8,
+}
+
+/// How Windows uses several screens (Win+P).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Projection {
+    PcOnly,
+    Duplicate,
+    Extend,
+    SecondOnly,
+}
+
+/// The screens' settings the Panel shows. `None` fields are things this PC lacks or Windows did not report.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DisplayState {
+    pub screens: Vec<ScreenBrightness>,
+    pub night_light: Option<bool>,
+    /// Apps use the dark theme (Settings › Personalisation › Colours).
+    pub dark: bool,
+    /// None with a single screen.
+    pub projection: Option<Projection>,
 }
 
 /// An audio output device.
@@ -206,12 +329,40 @@ pub struct AudioDevice {
     pub name: String,
 }
 
-/// The audio output devices that are on, and which one is the default.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A level and mute, as Windows' volume mixer shows them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VolumeLevel {
+    /// 0 to 1.
+    pub level: f32,
+    pub muted: bool,
+}
+
+/// An app playing sound, with its own volume.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppVolume {
+    /// Stable while the app plays: the first word of `audio.app_volume`'s and `audio.app_mute`'s argument.
+    pub id: String,
+    /// What Windows' volume mixer calls it.
+    pub name: String,
+    pub volume: VolumeLevel,
+}
+
+/// The audio devices that are on, which ones are the defaults, their volumes, and the apps playing sound.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioState {
+    /// Output devices.
     pub devices: Vec<AudioDevice>,
     /// The id of the default output device, if there is one.
     pub default: Option<String>,
+    /// Input devices (microphones).
+    pub inputs: Vec<AudioDevice>,
+    pub default_input: Option<String>,
+    /// The default output's volume.
+    pub output: Option<VolumeLevel>,
+    /// The default input's volume.
+    pub input: Option<VolumeLevel>,
+    /// Apps with an audio session on the default output: system sounds first, then in the order Windows lists them.
+    pub apps: Vec<AppVolume>,
 }
 
 /// What to do with what password managers copy (they mark it as not for clipboard history).
@@ -380,6 +531,14 @@ pub enum Need {
     /// `Event::Tray` whenever a notification area icon, its rule or the order changes. Poses as the taskbar to
     /// receive the icons.
     Tray,
+    /// `Event::Network` whenever Wi-Fi, the cable, VPNs, the hotspot or airplane mode change; `Refresh` scans for
+    /// Wi-Fi networks.
+    Network,
+    /// `Event::Bluetooth` whenever the radio or a paired device changes.
+    Bluetooth,
+    /// `Event::Display` whenever brightness, night light, the theme or the screens change; `Refresh` reads
+    /// external screens' brightness again (they report no changes).
+    Display,
 }
 
 /// A request to a running service.
@@ -451,6 +610,42 @@ pub enum ServiceCommand {
     TrayMove(String, usize),
     /// Hand the tray back to Windows (false) or take it again (true); remembered between runs.
     TrayMochi(bool),
+    /// Make the device with this id the default input.
+    SetInput(String),
+    /// Set the default output's (false) or input's (true) volume, 0 to 1.
+    SetVolume {
+        input: bool,
+        level: f32,
+    },
+    /// Mute the default output (false) or input (true); None toggles.
+    SetMute {
+        input: bool,
+        muted: Option<bool>,
+    },
+    /// Set an app's volume, by `AppVolume::id`.
+    SetAppVolume(String, f32),
+    /// Mute an app; None toggles.
+    SetAppMute(String, Option<bool>),
+    /// Turn the Wi-Fi radio on or off.
+    WifiPower(bool),
+    /// Connect to a network by SSID (Windows' sign-in page when it is new and secured).
+    WifiConnect(String),
+    WifiDisconnect,
+    VpnConnect(String),
+    VpnDisconnect(String),
+    Hotspot(bool),
+    Airplane(bool),
+    BluetoothPower(bool),
+    BluetoothConnect(String),
+    BluetoothDisconnect(String),
+    /// Set a screen's brightness (by `ScreenBrightness::id`), 0 to 100.
+    SetBrightness(String, u8),
+    NightLight(bool),
+    DarkMode(bool),
+    SetProjection(Projection),
+    SetPowerMode(PowerMode),
+    /// Keep the PC and screen awake while Mochi runs (true), or let them sleep again.
+    KeepAwake(bool),
     /// Fetch now instead of waiting for the next interval.
     Refresh,
 }
@@ -500,6 +695,9 @@ pub enum Event {
     Tasks(TasksState),
     JumpList(JumpList),
     Tray(TrayState),
+    Network(NetworkState),
+    Bluetooth(BluetoothState),
+    Display(DisplayState),
 }
 
 impl Event {
@@ -519,6 +717,9 @@ impl Event {
             Event::Pocket(_) => "pocket".into(),
             Event::Tasks(_) => "tasks".into(),
             Event::Tray(_) => "tray".into(),
+            Event::Network(_) => "network".into(),
+            Event::Bluetooth(_) => "bluetooth".into(),
+            Event::Display(_) => "display".into(),
             Event::JumpList(_) | Event::Puff(_) | Event::Config(_) | Event::Command(_) => return None,
         })
     }

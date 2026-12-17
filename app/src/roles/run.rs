@@ -18,11 +18,11 @@ pub fn run(line: &str) -> crate::Result {
 pub fn list() -> crate::Result {
     use mochi_core::command::{BIT_COMMANDS, BUILT_IN};
     println!("commands:");
-    for (name, about) in BUILT_IN {
-        println!("  {name:<20} {about}");
+    for (name, about) in BUILT_IN.iter().chain(mochi_core::panel::COMMANDS) {
+        println!("  {name:<22} {about}");
     }
     for (suffix, about) in BIT_COMMANDS {
-        println!("  {:<20} {about}", format!("bit.<id>.{suffix}"));
+        println!("  {:<22} {about}", format!("bit.<id>.{suffix}"));
     }
     println!("\nBits:");
     for kind in mochi_bits::KINDS {

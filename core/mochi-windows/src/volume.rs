@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use mochi_core::events::VolumeLevel;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
@@ -109,6 +110,25 @@ impl VolumeWatcher {
         let endpoint = &self.bound()?.endpoint;
         let muted = unsafe { endpoint.GetMute()? }.as_bool();
         unsafe { endpoint.SetMute(!muted, std::ptr::null()) }
+    }
+
+    /// The default device's level and mute, without reading its name.
+    pub fn level(&mut self) -> crate::Result<VolumeLevel> {
+        let endpoint = &self.bound()?.endpoint;
+        let level = unsafe { endpoint.GetMasterVolumeLevelScalar()? };
+        let muted = unsafe { endpoint.GetMute()? }.as_bool();
+        Ok(VolumeLevel { level: level.clamp(0.0, 1.0), muted })
+    }
+
+    /// Sets the default device's level, from 0 to 1, as the sound settings' slider does.
+    pub fn set_level(&mut self, level: f32) -> crate::Result<()> {
+        let endpoint = &self.bound()?.endpoint;
+        unsafe { endpoint.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null()) }
+    }
+
+    pub fn set_mute(&mut self, muted: bool) -> crate::Result<()> {
+        let endpoint = &self.bound()?.endpoint;
+        unsafe { endpoint.SetMute(muted, std::ptr::null()) }
     }
 
     /// The default device and its volume control, binding the callback to a new default first when it changed.

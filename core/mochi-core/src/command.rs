@@ -108,7 +108,7 @@ pub const BIT_COMMANDS: &[(&str, &str)] =
 
 /// True for built-in names and for `bit.<id>.<name>` where `name` is lowercase letters and underscores.
 pub fn is_command(name: &str) -> bool {
-    if BUILT_IN.iter().any(|(n, _)| *n == name) {
+    if BUILT_IN.iter().chain(crate::panel::COMMANDS).any(|(n, _)| *n == name) {
         return true;
     }
     match name.strip_prefix("bit.").and_then(|rest| rest.rsplit_once('.')) {

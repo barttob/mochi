@@ -298,6 +298,104 @@ The system service samples only while a Bar showing this Bit is visible.
 No options. Shows the battery when there is one; left click offers lock, sleep, hibernate, restart, shut down and
 sign out; right click opens Windows' power settings.
 
+### status
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `tiles` | all ten | any of `wifi`, `bluetooth`, `vpn`, `hotspot`, `airplane`, `night_light`, `dark`, `projection`, `power_mode`, `keep_awake`, in the order shown; `[]` shows none |
+| `sliders` | `["volume", "microphone", "brightness"]` | any of those three, in the order shown |
+| `custom` | `[]` | tiles of your own, shown after the others (below) |
+
+The Bar shows the network (Wi-Fi strength, cable, airplane mode, Wi-Fi off, or a crossed-out globe when there is no
+connection; dimmed without internet), a shield while a VPN is connected, the volume (crossed out when muted) and the
+battery with its percentage when there is one; the tooltip says the same in words. The wheel changes the volume.
+Left click opens the Panel:
+
+- **Tiles**, three to a row: a glyph, a name and a line saying what it is at (the network, `Off`, `2 connected`),
+  filled in the accent colour when on. A click switches it with an explicit command (`network.wifi off` when Wi-Fi is
+  on). Wi-Fi, Bluetooth and VPN have a chevron beside them that opens their page; Project and Power mode open their
+  page with the click itself, and so does VPN when there are several and none is connected. Tiles for what this PC
+  lacks (no Wi-Fi adapter, no Bluetooth, no VPN set up, nothing to share a hotspot from, one screen for Project, no
+  power mode) are left out.
+- **Sliders**: the volume with a mute button and a chevron into the Sound page; the microphone with its mute button;
+  the first screen's brightness, with a chevron into a page with every screen when there are several. A slider shows
+  only when Windows reports it (an external screen needs DDC/CI).
+- **Footer**: the battery (with Charging or Saver on), Lock, Sleep, Restart, Shut down, Sign out, and Windows'
+  settings.
+
+Pages (`bit.<id>.page <name>`, back with `bit.<id>.back`) have a back button, their title, their switch, a list and
+a More settings link to Windows' own page:
+
+- `wifi`: networks in range, strongest first, with signal and whether they are secured; the one in use is marked and
+  a click on it disconnects, a click on another connects (Windows asks for a password when it has none saved). The
+  ↻ button looks again (`bit.<id>.refresh`). When Windows refuses the list because location access is off, the page
+  says so and links to Settings › Privacy › Location.
+- `bluetooth`: paired devices with their kind, battery and whether they are connected; a click connects or
+  disconnects.
+- `vpn`: the VPN connections set up in Windows; a click connects or disconnects.
+- `projection`: PC screen only, Duplicate, Extend, Second screen only (as Win+P).
+- `power_mode`: Best power efficiency, Balanced, Best performance.
+- `sound`: output devices and microphones (a click makes one the default), and each app playing sound with its own
+  mute button and volume slider; links to Windows' sound settings and volume mixer.
+- `brightness`: every screen's brightness.
+
+Opening the Panel scans for Wi-Fi networks and reads external screens' brightness again, and always starts on the
+tiles: a page lasts until you go back or close the Panel. Tab and the arrows move between controls, Enter or Space
+clicks, Left and Right move a focused slider, and Escape closes. When Windows refuses a switch (or has no public way
+to make it), Mochi opens that switch's settings page instead.
+
+A custom tile is an inline table with these keys:
+
+| Key | Required | What it does |
+| --- | --- | --- |
+| `name` | yes | the tile's name |
+| `glyph` | no | `bolt` (default), `shield`, `globe`, `lock`, `home`, `terminal`, `code`, `cloud`, `sync`, `link`, `eye`, `bulb`, `music`, `bell`, `flag`, `star`, `coffee`, `power` |
+| `on` | yes | the action a click does; with `off`, the action that turns it on |
+| `off` | no | the action that turns it off; without it the tile is a button. Needs `check` |
+| `check` | no | a command line whose output's first line says `on`, `true`, `yes` or `1` (filled), or `off`, `false`, `no` or `0` |
+| `every` | no | how often `check` runs again, at least `1s`; without it, at start and whenever the Panel opens |
+
+```toml
+[bit.status]
+tiles = ["wifi", "bluetooth", "night_light", "dark", "keep_awake"]
+sliders = ["volume", "brightness"]
+custom = [
+  { name = "Work VPN", glyph = "shield", on = "rasdial Work", off = "rasdial Work /disconnect", check = "vpn-up.cmd", every = "30s" },
+  { name = "Notes", glyph = "bulb", on = "notepad" },
+]
+```
+
+The Panel's commands, which also work from `[keys]` and `mochi run`:
+
+| Command | What it does |
+| --- | --- |
+| `audio.volume <0-1>` | the default output's volume |
+| `audio.mute [on\|off]` | mutes the default output; nothing toggles |
+| `audio.mic_volume <0-1>` | the default microphone's volume |
+| `audio.mic_mute [on\|off]` | mutes the default microphone; nothing toggles |
+| `audio.input <id>` | makes a microphone the default |
+| `audio.app_volume <id> <0-1>` | an app's volume |
+| `audio.app_mute <id> [on\|off]` | mutes an app; nothing toggles |
+| `media.output <id>` | makes an output the default |
+| `network.wifi on\|off` | Wi-Fi |
+| `network.connect <name>` | connects to a Wi-Fi network |
+| `network.disconnect` | leaves the Wi-Fi network |
+| `network.vpn_connect <name>`, `network.vpn_disconnect <name>` | a VPN |
+| `network.hotspot on\|off` | the mobile hotspot |
+| `network.airplane on\|off` | airplane mode |
+| `bluetooth.power on\|off` | Bluetooth |
+| `bluetooth.connect <id>`, `bluetooth.disconnect <id>` | a paired device |
+| `display.brightness <id> <0-1>` | a screen's brightness |
+| `display.night_light on\|off` | night light |
+| `display.dark on\|off` | dark mode |
+| `display.projection pc\|duplicate\|extend\|second` | how the screens are used, as Win+P |
+| `power.mode efficiency\|balanced\|performance` | Windows' power mode |
+| `power.keep_awake on\|off` | keeps the PC and screen awake while Mochi runs |
+| `power.lock`, `power.sleep`, `power.hibernate`, `power.restart`, `power.shutdown`, `power.signout` | the session |
+
+Ids are those Windows gives (device and screen ids); the Panel's controls fill them in, and `mochi commands` lists
+every command. Nothing is sent online; the commands in `check` run as you wrote them.
+
 ### tasks
 
 | Option | Default | Values |

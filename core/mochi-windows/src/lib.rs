@@ -2,12 +2,14 @@
 
 pub mod appbar;
 pub mod audio;
+pub mod bluetooth;
 pub mod clipboard;
 pub mod colours;
 mod com;
 pub mod composition;
 pub mod crash;
 pub mod crypto;
+pub mod display;
 pub mod dragdrop;
 pub mod elevation;
 pub mod filewatch;
@@ -18,7 +20,9 @@ pub mod jumplist;
 pub mod keyboard;
 pub mod locale;
 pub mod media;
+pub mod mixer;
 pub mod monitors;
+pub mod network;
 pub mod paint;
 pub mod pipe;
 pub mod power;

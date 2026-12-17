@@ -176,6 +176,15 @@ pub struct Window(HWND);
 pub struct Waker(isize);
 
 impl Waker {
+    /// The window handle inside, to pass through a system callback's context pointer.
+    pub(crate) fn raw(self) -> isize {
+        self.0
+    }
+
+    pub(crate) fn from_raw(raw: isize) -> Self {
+        Self(raw)
+    }
+
     pub fn wake(&self) {
         // Fails only once the window is gone, when nobody is left to wake.
         let _ = unsafe { PostMessageW(Some(HWND(self.0 as _)), WM_WAKE, WPARAM(0), LPARAM(0)) };

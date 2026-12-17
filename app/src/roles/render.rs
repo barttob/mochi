@@ -51,9 +51,16 @@ pub fn run(options: RenderOptions) -> crate::Result {
         None => KINDS.iter().collect(),
     };
     for kind in kinds {
-        match render(kind, options.open, &theme, &measure, scale, &out)? {
+        match render(kind, options.open, None, &theme, &measure, scale, &out)? {
             Some(path) => println!("{}", path.display()),
             None => println!("{}: no open look", kind.name),
+        }
+        if options.open {
+            for page in pages(kind) {
+                if let Some(path) = render(kind, true, Some(page), &theme, &measure, scale, &out)? {
+                    println!("{}", path.display());
+                }
+            }
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -67,13 +74,24 @@ pub fn sample_theme(scheme: Scheme) -> Theme {
 fn sample_bit(kind: &Kind, mut options: Options) -> Option<Box<dyn Bit>> {
     let locale = LocaleNames::english();
     // Every kind works with no options except custom, which needs to know where its text comes from; the
-    // calendar's sample event comes from a link, which it accepts only when configured.
+    // calendar's sample event comes from a link, and the status Bit's custom tile state from its check, which they
+    // accept only when configured.
     match kind.name {
         "custom" => {
             options.insert("source".into(), "echo sample".into());
         }
         "calendar" => {
             options.insert("links".into(), vec!["https://example.com/calendar.ics"].into());
+        }
+        "status" => {
+            // A custom tile, whose state the sample reports.
+            let tile: Options = concat!(
+                "name = \"Work VPN\"\nglyph = \"shield\"\non = \"rasdial Work\"\n",
+                "off = \"rasdial Work /disconnect\"\ncheck = \"vpn-state.cmd\"",
+            )
+            .parse()
+            .expect("a custom tile");
+            options.insert("custom".into(), vec![tile].into());
         }
         _ => {}
     }
@@ -84,9 +102,21 @@ fn sample_bit(kind: &Kind, mut options: Options) -> Option<Box<dyn Bit>> {
     Some(bit)
 }
 
-/// The Bit's closed (or open) look laid out with the sample events applied; None when it has no open look.
-pub fn sample_look(kind: &Kind, open: bool, theme: &Theme, measure: &dyn Measure) -> Option<Laid> {
-    let bit = sample_bit(kind, Options::new())?;
+/// The pages of a Bit's open look (as `bit.<id>.page` takes them) that `--open` draws too.
+fn pages(kind: &Kind) -> &'static [&'static str] {
+    match kind.name {
+        "status" => &mochi_bits::status::PAGES,
+        _ => &[],
+    }
+}
+
+/// The Bit's closed (or open, on `page`) look laid out with the sample events applied; None when it has no open
+/// look.
+pub fn sample_look(kind: &Kind, open: bool, page: Option<&str>, theme: &Theme, measure: &dyn Measure) -> Option<Laid> {
+    let mut bit = sample_bit(kind, Options::new())?;
+    if let Some(page) = page {
+        bit.command("page", Some(page)).then_some(())?;
+    }
     let node = if open { bit.open()? } else { bit.closed() };
     Some(layout(&node, MAX_WIDTH, theme, measure))
 }
@@ -163,12 +193,13 @@ fn render_puff(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
 fn render(
     kind: &Kind,
     open: bool,
+    page: Option<&str>,
     theme: &Theme,
     measure: &dyn Measure,
     scale: f32,
     out: &Path,
 ) -> crate::Result<Option<PathBuf>> {
-    let Some(laid) = sample_look(kind, open, theme, measure) else { return Ok(None) };
+    let Some(laid) = sample_look(kind, open, page, theme, measure) else { return Ok(None) };
     let pad = if open { POPOVER_PAD } else { PILL_PAD };
     let (w, h) = (laid.width + 2.0 * pad, laid.height + if open { 2.0 * pad } else { 8.0 });
     let bounds = RectF::new(0.0, 0.0, w, h);
@@ -176,7 +207,11 @@ fn render(
     let mut ops = vec![DrawOp::Fill { rect: bounds, radius, colour: theme.palette.surface.with_alpha(255) }];
     let dy = if open { pad } else { ((h - laid.height) / 2.0).round() };
     ops.extend(laid.ops.into_iter().map(|op| op.offset(pad, dy)));
-    let suffix = if open { "-open" } else { "" };
+    let suffix = match (open, page) {
+        (true, Some(page)) => format!("-open-{}", page.replace('_', "-")),
+        (true, None) => "-open".to_string(),
+        (false, _) => String::new(),
+    };
     let path = out.join(format!("{}{suffix}@{}.png", kind.name, (scale * 100.0).round()));
     render_png(&ops, w, h, scale, None, &path)?;
     Ok(Some(path))
@@ -195,7 +230,7 @@ mod tests {
         for scheme in [Scheme::Dark, Scheme::Light] {
             let theme = sample_theme(scheme);
             for kind in KINDS {
-                let laid = sample_look(kind, false, &theme, &measure).expect("every Bit has a closed look");
+                let laid = sample_look(kind, false, None, &theme, &measure).expect("every Bit has a closed look");
                 assert!(laid.height <= PILL_CONTENT_HEIGHT, "{}: {} DIPs tall", kind.name, laid.height);
                 assert!(laid.width > 0.0 && laid.width <= MAX_WIDTH, "{}: {} DIPs wide", kind.name, laid.width);
                 assert!(!laid.ops.is_empty(), "{} draws nothing", kind.name);
@@ -208,13 +243,18 @@ mod tests {
         let measure = TextMeasurer::new().unwrap();
         let theme = sample_theme(Scheme::Dark);
         for kind in KINDS {
-            if let Some(laid) = sample_look(kind, true, &theme, &measure) {
+            let looks = std::iter::once(None).chain(pages(kind).iter().map(|&p| Some(p)));
+            for page in looks {
+                let Some(laid) = sample_look(kind, true, page, &theme, &measure) else {
+                    assert!(page.is_none(), "{}: no page {page:?} with the sample", kind.name);
+                    continue;
+                };
                 for hit in &laid.hits {
                     let inside = hit.rect.x >= 0.0
                         && hit.rect.y >= 0.0
                         && hit.rect.right() <= laid.width + 0.5
                         && hit.rect.bottom() <= laid.height + 0.5;
-                    assert!(inside, "{}: control '{}' sticks out at {:?}", kind.name, hit.label, hit.rect);
+                    assert!(inside, "{} {page:?}: control '{}' sticks out at {:?}", kind.name, hit.label, hit.rect);
                 }
             }
         }
@@ -291,8 +331,11 @@ mod tests {
         let measure = TextMeasurer::new().unwrap();
         let theme = sample_theme(Scheme::Dark);
         for kind in KINDS {
-            for (open, scale) in [(false, 1.0), (false, 2.0), (true, 1.5)] {
-                if let Some(path) = render(kind, open, &theme, &measure, scale, &dir).unwrap() {
+            let pages = pages(kind).iter().map(|&p| (true, Some(p), 2.0));
+            for (open, page, scale) in
+                [(false, None, 1.0), (false, None, 2.0), (true, None, 1.5)].into_iter().chain(pages)
+            {
+                if let Some(path) = render(kind, open, page, &theme, &measure, scale, &dir).unwrap() {
                     let bytes = std::fs::read(&path).unwrap();
                     assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "{}", path.display());
                     assert!(bytes.len() > 200, "{} is suspiciously small", path.display());

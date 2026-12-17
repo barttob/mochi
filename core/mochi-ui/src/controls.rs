@@ -63,7 +63,8 @@ pub fn action(hit: &Hit, at_x: Option<f32>, step: f32) -> Option<Action> {
                 Some(x) => (x - track.x) / track.w.max(1.0),
                 None => value + step,
             };
-            Some(Action::Command(Invocation::with_arg(command.clone(), format!("{:.3}", value.clamp(0.0, 1.0)))))
+            // A command may carry an argument of its own (an app's id); the value comes last.
+            Some(Action::Command(Invocation::parse(&format!("{command} {:.3}", value.clamp(0.0, 1.0)))))
         }
         HitTarget::Input { .. } | HitTarget::Item { .. } => None,
     }
@@ -159,7 +160,8 @@ pub fn keeps_open(action: &Action) -> bool {
     match action {
         Action::Command(invocation) => {
             let name = invocation.name.as_str();
-            !(name.starts_with("power.")
+            // Power mode and keep awake are switches in the Panel, not session actions.
+            !((name.starts_with("power.") && name != "power.mode" && name != "power.keep_awake")
                 || name.starts_with("window.")
                 || name == "clipboard.copy"
                 || name == "pocket.copy"
@@ -241,6 +243,7 @@ mod tests {
         assert!(keeps_open(&Action::command("blob.tab")));
         assert!(keeps_open(&Action::command("bit.window.refresh")));
         assert!(!keeps_open(&Action::command("power.lock")));
+        assert!(keeps_open(&Action::Command(Invocation::with_arg("power.keep_awake", "on"))));
         assert!(!keeps_open(&Action::command("window.close")));
         assert!(!keeps_open(&Action::Open("ms-settings:".into())));
         assert!(!keeps_open(&Action::Run("notepad".into())));
