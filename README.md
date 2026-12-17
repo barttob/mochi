@@ -1,0 +1,82 @@
+# Mochi Shell
+
+A small, fast desktop shell for Windows 11, written in native Rust. Mochi adds a Bar along a screen edge and the
+Blob, an island at the top of the screen that grows into media controls, a calendar, timers, clipboard history and
+Pocket, a shelf for files. Later versions replace the taskbar, Start, Alt+Tab, the tray and quick settings, and add a
+launcher.
+
+> **Alpha.** Mochi runs beside the Windows taskbar and changes nothing in Windows itself. Expect rough edges, and
+> please [report them](https://github.com/barttob/mochi/issues/new/choose).
+
+![The Bar: the window in front, the Blob at rest, media, processor and memory, clock and power](docs/screenshots/bar.png)
+
+<p>
+<img src="docs/screenshots/blob.png" alt="The Blob at rest, with two live activities, peeking a notification, and open on the media tab" width="38%">
+<img src="docs/screenshots/bits.png" alt="Open looks of the media, calendar, timers, clipboard, Pocket and system Bits" width="60%">
+</p>
+
+![Puff pop-ups for volume, brightness, battery, Caps Lock, a USB drive and the microphone](docs/screenshots/puff.png)
+
+*Drawn by `mochi render` with sample data, at 150%.*
+
+## What it does
+
+- **Bar** with Bits: the window in front, media, processor/memory/network, clock with a calendar, power, and your
+  own Bits fed by a command, a file or a web address.
+- **Blob**: activities side by side (music, timers, reminders), short notifications, and tabs for media with lyrics
+  and output devices, a calendar with ICS feeds and plain-words reminders ("call Ana tomorrow 5pm"), timers and
+  focus sessions, clipboard history with search and pins, and Pocket.
+- **Pocket**: drag files, text, links and pictures onto the Blob, and drag them out again, in named pockets.
+- **Puff**: quiet pop-ups for volume, brightness, the microphone, Caps Lock, battery and devices.
+- **Tune**: a settings window; everything is also in one text file, `mochi.toml`, reloaded as you save it.
+- Light: about 16 MB of memory and near-zero processor use when idle, in one program under 2 MB with no runtime to
+  install.
+
+## Install
+
+Download `MochiShellSetup.exe` from [Releases](https://github.com/barttob/mochi/releases) and run it. It installs
+for your user only, without administrator rights, into `%LOCALAPPDATA%\Programs\MochiShell`, and adds Mochi to the
+Start menu and to Settings → Apps, where you can uninstall it.
+
+Updates are signed and installed only after you click Install in Tune. By default Mochi looks for them only when you
+ask.
+
+## Use
+
+| Keys | Does |
+| --- | --- |
+| Win+Alt+O | Open or close the Blob |
+| Win+Alt+Z | Move keyboard focus to the Bar; arrows move, Enter opens, Escape leaves |
+
+Open **Mochi Tune** from the Start menu to choose what shows, the style and the shortcuts. Every option, and every
+Bit, is in [docs/config.md](docs/config.md). Every action has a command name that a shortcut or a script can use:
+
+```powershell
+mochi commands                 # every command and kind of Bit
+mochi run blob.open            # send one to the running shell
+mochi run bit.clock.open
+```
+
+## Privacy
+
+No account, no telemetry. With the default settings, Mochi goes online only when you check for updates. Lyrics,
+calendar feeds and web Bits go online only when you turn them on. [docs/privacy.md](docs/privacy.md) lists all of it.
+
+## Build
+
+Windows 11, the MSVC Rust toolchain, Rust 1.88 or newer.
+
+```powershell
+cargo run                                   # the shell, with %APPDATA%\MochiShell\mochi.toml
+cargo run -- tune                           # the settings window
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run -- render --open --scale 150      # PNGs of every Bit in target\render
+```
+
+[ROADMAP.md](ROADMAP.md) says what comes next; [docs/decisions/](docs/decisions/README.md) says why things are the
+way they are, with measurements and known limits. [AGENTS.md](AGENTS.md) describes the code.
+
+## License
+
+MIT; see [LICENSE](LICENSE).

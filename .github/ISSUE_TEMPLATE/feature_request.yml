@@ -1,0 +1,26 @@
+name: Idea
+description: Something Mochi could do, or do better
+labels: [idea]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [ROADMAP.md](https://github.com/barttob/mochi/blob/main/ROADMAP.md) lists what is planned. Mochi stays small:
+        ideas that work with one setting or a custom Bit are the easiest to take.
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to do
+      description: The task, and how you do it today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How Mochi could help
+      description: Which part (Bar, Blob, a Bit, Pocket, Puff, Tune) and what it would show or do.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, other apps that do it well.

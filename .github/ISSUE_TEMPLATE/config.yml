@@ -1,0 +1,9 @@
+# Blank issues stay on: Tune's crash report Send opens /issues/new with the report filled in.
+blank_issues_enabled: true
+contact_links:
+  - name: Every option in mochi.toml
+    url: https://github.com/barttob/mochi/blob/main/docs/config.md
+    about: Check how to set something up before asking.
+  - name: Privacy
+    url: https://github.com/barttob/mochi/blob/main/docs/privacy.md
+    about: Everything that makes Mochi go online.

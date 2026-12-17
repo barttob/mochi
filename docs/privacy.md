@@ -1,0 +1,48 @@
+# Privacy
+
+Mochi Shell has no account, no telemetry, no analytics and no ads. It sends nothing about you or your PC on its own.
+This page lists **everything** that can make Mochi go online; if something is not listed here, Mochi does not do it.
+With the default settings, Mochi goes online only when you click **Check for updates** in Tune.
+
+## What can go online
+
+| What | When | What is sent, and to whom | Default |
+| --- | --- | --- | --- |
+| Update check | You click **Check for updates** in Tune, or run `mochi run fresh.check`. With `[fresh] check = "daily"`, also once a day while the shell runs | Two requests to `github.com/barttob/mochi` (the latest release's `mochi-update.txt` and its signature), which GitHub answers from its download servers | Only when you ask |
+| Update download | You click **Install** after a check found a newer version | One request for the setup program the signed manifest names, only from `github.com/barttob/mochi/releases` | Only when you click |
+| Lyrics | The media Bit has `lyrics = true`, once per track | The artist, title, album and length of the track, to [lrclib.net](https://lrclib.net) | Off |
+| Calendar feeds | The calendar Bit has `links`, each fetched every `every` (15 minutes by default) | A request for each address you listed, to the server in that address | No links |
+| Custom Bits | A custom Bit has `url`, fetched every `every` | A request for that address, to its server | None configured |
+
+Every request is a plain HTTPS (or HTTP, if you wrote `http://`) GET made through Windows' own web stack, so it uses
+your system proxy settings. Mochi adds only the header `User-Agent: MochiShell`: no version, no identifier, no
+cookies of its own. Like any web request, it shows the server your IP address.
+
+### Things Mochi starts but does not send
+
+- **Your own commands.** A custom Bit with `source` runs the command line you wrote. What that command does online
+  is up to it.
+- **Links you click.** Calendar Join and Open buttons, links in Pocket and anything passed to `mochi run` with an
+  address open in your browser or the app Windows picks for them.
+- **Crash reports.** When Mochi crashes it writes a report on this PC. **Send** in Tune opens your browser at a new
+  GitHub issue with the report filled in, for you to read and submit; nothing is sent unless you submit it there.
+
+## What Mochi keeps on your PC
+
+| Where | What |
+| --- | --- |
+| `%APPDATA%\MochiShell\mochi.toml` | Your settings |
+| `%LOCALAPPDATA%\MochiShell\clipboard.bin` | Pinned clipboard entries, and with `save = true` the whole history; encrypted for your Windows user. Text only. Password managers' copies are skipped by default |
+| `%LOCALAPPDATA%\MochiShell\pocket.txt` and `pocket\` | What you put in Pocket: paths to your files, text, links, and copies of pictures dropped from apps |
+| `%LOCALAPPDATA%\MochiShell\reminders.txt` | Your reminders |
+| `%LOCALAPPDATA%\MochiShell\crashes\` | Crash reports: Mochi's version, which part was running, the time, the error and where in Mochi's code it happened. An error message can include a file name or text Mochi was handling, so read a report before you send it |
+| `%LOCALAPPDATA%\MochiShell\update\` | A downloaded update, until it is installed |
+| `%LOCALAPPDATA%\MochiShell\taskbar.state`, `bounce.log`, `fresh-check.txt` | How to put the taskbar back, a log of doing so, and when updates were last checked |
+
+Nothing in these files leaves your PC. Uninstalling removes the program, its Start menu shortcuts and its entry in
+Settings → Apps; you choose whether the settings and data above go too.
+
+## Changes
+
+Any change that makes Mochi go online in a new way is listed on this page in the same change, and in the release
+notes. Questions: open an issue at [github.com/barttob/mochi](https://github.com/barttob/mochi/issues).

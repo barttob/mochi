@@ -1,0 +1,52 @@
+name: Bug report
+description: Something in Mochi does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. If Mochi crashed, use **Send** in Tune → Crash reports instead: it fills in the report.
+        If the taskbar is missing after a crash, run `mochi taskbar restore`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. Opened the Blob with Win+Alt+O
+        2. Clicked the Calendar tab
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mochi version
+      description: Tune → General shows it.
+      placeholder: "0.0.1"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      description: Run `winver`.
+      placeholder: "Windows 11 24H2, build 26100.2605"
+    validations:
+      required: true
+  - type: input
+    id: screens
+    attributes:
+      label: Screens
+      description: How many, their resolution and scale (Settings → System → Display).
+      placeholder: "2: 2560×1440 at 125%, 1920×1080 at 100%"
+  - type: textarea
+    id: config
+    attributes:
+      label: mochi.toml
+      description: The parts that matter, from `%APPDATA%\MochiShell\mochi.toml`. Remove calendar links and anything private.
+      render: toml
+  - type: textarea
+    id: more
+    attributes:
+      label: Screenshots or anything else

@@ -155,8 +155,8 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [ ] Crash reports saved locally, sent only if the user chooses to
 
 ### Before the alpha
-- [ ] Check the name, domain and trademarks
-- [ ] README, screenshots, privacy page and issue templates
+- [x] Check the name, domain and trademarks
+- [x] README, screenshots, privacy page and issue templates
 
 ### Done when
 - [ ] It installs, updates and uninstalls cleanly on five other PCs

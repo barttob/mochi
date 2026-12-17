@@ -3,7 +3,8 @@
 Mochi reads `%APPDATA%\MochiShell\mochi.toml` (or the file given with `mochi --config PATH`). Saved changes apply
 at once. Options you leave out keep their default. If the file has a mistake, Mochi keeps the last settings that
 worked, shows a warning pill on the Bar, and names the line in its tooltip; clicking the pill opens the file.
-`mochi run config.open` creates the file with every option commented out.
+`mochi run config.open` creates the file with every option commented out. Options marked **Online** are the only
+ones that make Mochi go online; [privacy.md](privacy.md) lists them all.
 
 ## `[bar.<name>]`
 
@@ -104,6 +105,9 @@ Updates come from the latest release on github.com/barttob/mochi. Mochi download
 signature, and checks the signature against the key built into Mochi. A newer version is only announced (a peek in
 the Blob); it is installed from Tune, Updates, after you click Install. The setup program is checked against the
 size and SHA-256 the signed manifest gives before it runs.
+
+**Online:** only when you click Check for updates or Install, or once a day with `check = "daily"`; see
+[privacy.md](privacy.md).
 
 ## Tune, setup and uninstall
 
@@ -310,6 +314,8 @@ sign out; right click opens Windows' power settings.
 
 Templates take `{output}`, `{line1}`, `{line2}` …, and fields: from a JSON object (nested as `{a.b}`, arrays as
 `{list.0}`) or from `key=value` / `key: value` lines. Left click fetches again (`bit.<id>.refresh`).
+
+**Online:** with `url`, that address is fetched every `every`. With `source`, Mochi only runs your command.
 
 ```toml
 [bit.vpn]
