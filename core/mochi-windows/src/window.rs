@@ -545,6 +545,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             dispatch(raw, hwnd, WindowEvent::Broadcast(msg));
             return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
         }
+        // Alt with a character key (Pop's Alt+1 … Alt+9) arrives as a key event; left to Windows, it beeps for a
+        // menu that Mochi's windows do not have. Alt+Space still opens an app window's system menu.
+        WM_SYSCHAR if wparam.0 != usize::from(b' ') => return LRESULT(0),
         _ => match input_event(raw, hwnd, msg, wparam, lparam) {
             Some(event) => event,
             None => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },

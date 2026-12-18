@@ -1,12 +1,23 @@
-//! The user's local time and the locale's names and formats.
+//! The user's local time, other time zones' offsets, and the locale's names and formats.
+
+use std::sync::LazyLock;
 
 use mochi_core::time::{LocalTime, LocaleNames};
+use windows::Win32::Foundation::{ERROR_SUCCESS, FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::{
     GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK, LOCALE_RETURN_NUMBER, LOCALE_SABBREVDAYNAME1, LOCALE_SABBREVMONTHNAME1,
     LOCALE_SDAYNAME1, LOCALE_SMONTHNAME1, LOCALE_SSHORTDATE, LOCALE_SSHORTTIME,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Time::{
+    DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation, FileTimeToSystemTime, SystemTimeToFileTime,
+    SystemTimeToTzSpecificLocalTimeEx,
+};
 use windows::core::PCWSTR;
+
+/// 100 ns ticks between 1601-01-01 (Windows' epoch) and 1970-01-01.
+const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+const TICKS_PER_SECOND: i64 = 10_000_000;
 
 /// One string of the user's default locale; None when Windows has none.
 fn info(lctype: u32) -> Option<String> {
@@ -82,9 +93,77 @@ pub fn now_with_millis() -> (LocalTime, u16) {
     (LocalTime { utc_offset_minutes: offset, ..read(&t) }, t.wMilliseconds)
 }
 
+/// Seconds since 1970-01-01 UTC.
+pub fn utc_now_seconds() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(since) => since.as_secs() as i64,
+        Err(before) => -(before.duration().as_secs() as i64),
+    }
+}
+
+/// Every time zone Windows knows, read once.
+static ZONES: LazyLock<Vec<DYNAMIC_TIME_ZONE_INFORMATION>> = LazyLock::new(|| {
+    let mut zones = Vec::new();
+    loop {
+        let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+        // Indexes run from 0 until Windows answers ERROR_NO_MORE_ITEMS.
+        if unsafe { EnumDynamicTimeZoneInformation(zones.len() as u32, &mut zone) } != ERROR_SUCCESS.0 {
+            return zones;
+        }
+        zones.push(zone);
+    }
+});
+
+/// Local time minus UTC, in minutes, in the Windows time zone `zone` (its key, such as `Tokyo Standard Time` or
+/// `UTC`) at `utc_seconds` since 1970, daylight saving included; None for a zone Windows does not know.
+pub fn zone_offset_minutes(zone: &str, utc_seconds: i64) -> Option<i32> {
+    let info = ZONES.iter().find(|info| {
+        let key = &info.TimeZoneKeyName;
+        let end = key.iter().position(|&unit| unit == 0).unwrap_or(key.len());
+        String::from_utf16_lossy(&key[..end]).eq_ignore_ascii_case(zone)
+    })?;
+    let ticks = utc_seconds.checked_mul(TICKS_PER_SECOND)?.checked_add(UNIX_EPOCH_TICKS)?;
+    let ticks = u64::try_from(ticks).ok()?;
+    let utc_file = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let mut utc = SYSTEMTIME::default();
+    unsafe { FileTimeToSystemTime(&utc_file, &mut utc) }.ok()?;
+    let mut local = SYSTEMTIME::default();
+    unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(info), &utc, &mut local) }.ok()?;
+    let mut local_file = FILETIME::default();
+    unsafe { SystemTimeToFileTime(&local, &mut local_file) }.ok()?;
+    let local_ticks = (u64::from(local_file.dwHighDateTime) << 32) | u64::from(local_file.dwLowDateTime);
+    let difference = local_ticks as i64 - ticks as i64;
+    Some((difference / (60 * TICKS_PER_SECOND)) as i32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_zone_offsets() {
+        let now = utc_now_seconds();
+        assert!(now > 1_700_000_000, "after November 2023");
+        assert_eq!(zone_offset_minutes("UTC", now), Some(0));
+        assert_eq!(zone_offset_minutes("Tokyo Standard Time", now), Some(540));
+        assert_eq!(zone_offset_minutes("tokyo standard time", 0), Some(540));
+        // London: 2026-01-15 is winter time, 2026-07-15 summer time.
+        assert_eq!(zone_offset_minutes("GMT Standard Time", 1_768_435_200), Some(0));
+        assert_eq!(zone_offset_minutes("GMT Standard Time", 1_784_073_600), Some(60));
+        assert_eq!(zone_offset_minutes("India Standard Time", now), Some(330));
+        assert_eq!(zone_offset_minutes("Nowhere Standard Time", now), None);
+    }
+
+    #[test]
+    fn knows_every_zone_pop_names() {
+        let now = utc_now_seconds();
+        let unknown: Vec<&str> = mochi_core::pop::zones::ZONES
+            .iter()
+            .map(|(_, key)| *key)
+            .filter(|key| zone_offset_minutes(key, now).is_none())
+            .collect();
+        assert!(unknown.is_empty(), "unknown zones: {unknown:?}");
+    }
 
     #[test]
     fn reads_names_and_formats() {

@@ -18,6 +18,7 @@ windows-core.workspace = true
 workspace = true
 features = [
     "Foundation",
+    "ApplicationModel",
     "Devices_Bluetooth",
     "Devices_Enumeration",
     "Devices_Radios",
@@ -80,6 +81,7 @@ features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
+    "Win32_System_Search",
     "Win32_System_Shutdown",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",

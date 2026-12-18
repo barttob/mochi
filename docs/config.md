@@ -95,6 +95,76 @@ show = ["volume", "caps_lock", "battery"]
 position = "bottom-right"
 ```
 
+## `[pop]`
+
+Pop is the launcher: press `pop.open` (Alt+Space), type, and press Enter. It finds Start menu apps (desktop and
+Store, updated as apps are installed or removed), files and folders, browser bookmarks, history and profiles,
+Windows settings pages, Mochi commands, open windows, snippets and scripts, and works out calculations, unit
+conversions, dates, times in other places and colours as you type. What you pick ranks higher next time, and the
+things picked most show before you type anything.
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `enabled` | `true` | `false` switches Pop off: no window, no index, and `pop.open` does nothing |
+| `files` | `"auto"` | `auto` (Everything when it runs, else Windows' search index), `everything`, `windows`, `off` |
+| `browsers` | `true` | bookmarks, history and profiles of Chrome, Edge, Brave, Vivaldi, Chromium, Opera and Firefox |
+| `learn` | `true` | remember what you pick (in `%LOCALAPPDATA%\MochiShell\pop.txt`) and rank it higher next time |
+| `search` | `"g"` | the web shortcut offered as the last result, `Search the web for …`; `""` for none |
+| `width` | `640` | 480 to 960 DIPs |
+| `rows` | `8` | 4 to 12 results shown at once; more scroll |
+| `[pop.web]` | `ddg`, `g`, `gh`, `w`, `yt` | keyword = address with `{query}`: `gh mochi` opens GitHub's search for `mochi`. Writing the table replaces the defaults |
+| `[pop.snippets]` | none | name = text: Enter pastes the text into the window that was in front; Ctrl+K copies it |
+| `[pop.scripts]` | none | keyword = command line: `deploy staging` runs it with `{args}` = `staging` (appended when there is no `{args}`), without a window |
+
+A prefix as the first character limits a query to one kind of result:
+
+| Prefix | Finds |
+| --- | --- |
+| `=` | only the calculator: `= 2^10`, `= sqrt(2)`, `= 255 in hex` |
+| `>` | Mochi commands, every one, with arguments: `> media.seek 0.5` |
+| `/` | files and folders |
+| `@` | open windows |
+| `!` | running processes; Enter ends the one picked |
+| `:` | Windows settings pages |
+| `*` | bookmarks, history and browser profiles |
+| `;` | snippets and scripts |
+| `?` | what the prefixes do |
+
+Without a prefix, Pop also answers `5 km in mi`, `100 f to c`, `20% of 80`, `today + 45 days`, `days until
+2027-01-01`, `week`, `time in tokyo`, `3pm london in new york`, `#89b4fa` and `rgb(30, 30, 46)`.
+
+Up and Down (or Tab) move, Enter does what a result does first (opens it, switches to the window, copies the
+answer), Ctrl+Enter its second action, Alt+1 … Alt+9 the first action of that row, and Ctrl+K lists everything a
+result can do: run as administrator, open file location, copy the path or link, open a page in the browser profile
+it came from, close a window, forget a suggestion. Escape empties the text, then closes Pop and gives the window that
+was in front back its focus.
+
+```toml
+[keys]
+"pop.open" = "Win+Space"
+
+[pop]
+files = "everything"
+
+[pop.web]
+gh = "https://github.com/search?q={query}"
+mdn = "https://developer.mozilla.org/search?q={query}"
+
+[pop.snippets]
+sig = "Best regards,\nAna"
+
+[pop.scripts]
+deploy = "pwsh -NoProfile -File C:\\tools\\deploy.ps1 {args}"
+```
+
+`mochi run pop.open ">"` opens Pop with the commands. Files come from Everything through its own messages (no
+program of Mochi's is added to it) or from Windows' search index, which covers the folders indexing is set up for
+(Settings, Privacy & security, Searching Windows). Browser history is read from the browsers' own files on this PC;
+the newest visits a browser has not yet written there show up later.
+
+**Online:** nothing on its own. Web shortcuts and the web search open your browser at the address, with what you
+typed, only when you pick them.
+
 ## `[fresh]`
 
 | Option | Default | Values |
@@ -115,7 +185,7 @@ size and SHA-256 the signed manifest gives before it runs.
 settings window in its own process. It has these sections:
 
 - **General:** start at sign-in, daily update checks, and Edit mochi.toml.
-- **Elements:** the Blob, its tabs, Puff and the Bar's Bits on or off.
+- **Elements:** the Blob, its tabs, Puff, Pop and the Bar's Bits on or off.
 - **Style:** colour, surface, Blob style, Bar edge, Puff position, motion.
 - **Shortcuts:** `[keys]`.
 - **Updates.**
@@ -159,6 +229,7 @@ letter, digit, `F1`–`F24` or a key name (`Space`, `Enter`, `Tab`, `Escape`, `L
 [keys]
 "bar.focus" = "Win+Alt+Z"     # default
 "blob.open" = "Win+Alt+O"     # default
+"pop.open" = "Alt+Space"      # default
 "power.lock" = "Ctrl+Alt+L"
 "bit.clock.open" = "Win+Alt+C"
 ```
@@ -438,6 +509,25 @@ Mochi receives the icons by posing as the taskbar to the apps and passes everyth
 come back after Explorer restarts and nothing is lost when Mochi stops. Limits: icons of programs running as
 administrator may not answer clicks. Rules and order are kept in `%LOCALAPPDATA%\MochiShell`. Nothing is sent
 online.
+
+### launcher
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `text` | none | words beside the search icon |
+| `query` | none | what Pop starts with, such as `">"` for commands or `"/"` for files |
+
+A search icon; a click opens Pop.
+
+```toml
+[bar.main]
+left = ["launcher", "window"]
+
+[bit.commands]
+type = "launcher"
+text = "Commands"
+query = ">"
+```
 
 ### custom
 

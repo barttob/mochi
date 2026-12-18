@@ -24,6 +24,10 @@ cookies of its own. Like any web request, it shows the server your IP address.
   is up to it.
 - **Links you click.** Calendar Join and Open buttons, links in Pocket and anything passed to `mochi run` with an
   address open in your browser or the app Windows picks for them.
+- **Pop's web shortcuts.** Picking a web shortcut (`gh mochi`) or `Search the web for …` opens your browser at that
+  address, with what you typed in it. Typing alone sends nothing: Pop's apps, files, bookmarks, history and answers
+  come from this PC (the Start menu, Everything or Windows' search index, and the browsers' own files, read without
+  changing them).
 - **Crash reports.** When Mochi crashes it writes a report on this PC. **Send** in Tune opens your browser at a new
   GitHub issue with the report filled in, for you to read and submit; nothing is sent unless you submit it there.
 
@@ -35,6 +39,7 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%LOCALAPPDATA%\MochiShell\clipboard.bin` | Pinned clipboard entries, and with `save = true` the whole history; encrypted for your Windows user. Text only. Password managers' copies are skipped by default |
 | `%LOCALAPPDATA%\MochiShell\pocket.txt` and `pocket\` | What you put in Pocket: paths to your files, text, links, and copies of pictures dropped from apps |
 | `%LOCALAPPDATA%\MochiShell\reminders.txt` | Your reminders |
+| `%LOCALAPPDATA%\MochiShell\pop.txt` | What you picked in Pop, how often and after typing what, so it ranks higher next time (with `[pop] learn = true`, the default) |
 | `%LOCALAPPDATA%\MochiShell\crashes\` | Crash reports: Mochi's version, which part was running, the time, the error and where in Mochi's code it happened. An error message can include a file name or text Mochi was handling, so read a report before you send it |
 | `%LOCALAPPDATA%\MochiShell\update\` | A downloaded update, until it is installed |
 | `%LOCALAPPDATA%\MochiShell\taskbar.state`, `bounce.log`, `fresh-check.txt` | How to put the taskbar back, a log of doing so, and when updates were last checked |

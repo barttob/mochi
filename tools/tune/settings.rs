@@ -83,6 +83,7 @@ fn encode(edit: &Edit) -> String {
         Edit::Blob(v) => format!("blob:{}", on(v)),
         Edit::Tab(id, v) => format!("tab:{id}:{}", on(v)),
         Edit::Puff(v) => format!("puff:{}", on(v)),
+        Edit::Pop(v) => format!("pop:{}", on(v)),
         Edit::BarBit(id, v) => format!("bar:{id}:{}", on(v)),
         Edit::Choice(choice, value) => format!("choice:{}:{value}", choice_id(*choice)),
         Edit::Motion(v) => format!("motion:{}", on(v)),
@@ -103,6 +104,7 @@ fn decode(text: &str) -> Option<Edit> {
     Some(match kind {
         "blob" => Edit::Blob(on(rest)?),
         "puff" => Edit::Puff(on(rest)?),
+        "pop" => Edit::Pop(on(rest)?),
         "motion" => Edit::Motion(on(rest)?),
         "daily" => Edit::DailyCheck(on(rest)?),
         "unkey" => Edit::RemoveShortcut(rest.into()),
@@ -360,6 +362,7 @@ impl Settings {
                 }),
             ),
             switch("Puff: pop-ups for volume, brightness and more", edits::puff_on(c), |v| set(Edit::Puff(v))),
+            switch("Pop: the launcher", c.pop.enabled, |v| set(Edit::Pop(v))),
             toggles(
                 "Bar",
                 BAR_BITS.iter().map(|id| {

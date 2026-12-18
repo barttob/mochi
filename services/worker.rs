@@ -68,6 +68,12 @@ impl<T> Inbox<T> {
 /// Posts messages to a worker's inbox from any thread.
 pub(crate) struct Poster<T>(Sender<Letter<T>>);
 
+impl<T> Clone for Poster<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
 impl<T> Poster<T> {
     /// Posting to a worker that has stopped does nothing.
     pub(crate) fn post(&self, message: T) {

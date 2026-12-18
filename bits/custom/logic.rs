@@ -1,6 +1,6 @@
 //! Turning a custom Bit's output into text: templates and fields from JSON or `key=value` lines.
 
-use crate::json::{self, Json};
+use mochi_core::json::{self, Json};
 
 /// Named values a template can use: a JSON object's fields flattened with dots (`a.b`, `list.0`), or else
 /// `key=value` and `key: value` lines.

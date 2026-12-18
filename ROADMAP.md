@@ -170,16 +170,16 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 **Goal:** a launcher fast enough to replace Windows Search.
 
 ### Pop
-- [ ] App index for desktop and Store apps, updated when apps change
-- [ ] Fuzzy search that learns from what you pick
-- [ ] Files through Windows' search index, or Everything if installed
-- [ ] Browser bookmarks, history and profiles
-- [ ] Web shortcuts such as `gh mochi`
-- [ ] Calculator, units, dates, time zones and colours
-- [ ] Commands, settings pages, open windows and processes
-- [ ] Snippets and scripts with arguments
-- [ ] Prefixes, and an action list on Ctrl+K
-- [ ] Launcher Bit for the Bar
+- [x] App index for desktop and Store apps, updated when apps change (Store installs and removals not yet tried, see `docs/decisions/0018-pop.md`)
+- [x] Fuzzy search that learns from what you pick
+- [ ] Files through Windows' search index, or Everything if installed (built; Everything only tested against a stand-in window, see `docs/decisions/0018-pop.md`)
+- [x] Browser bookmarks, history and profiles
+- [x] Web shortcuts such as `gh mochi`
+- [x] Calculator, units, dates, time zones and colours
+- [x] Commands, settings pages, open windows and processes
+- [x] Snippets and scripts with arguments
+- [x] Prefixes, and an action list on Ctrl+K
+- [x] Launcher Bit for the Bar
 
 ### Optional, if time allows
 - [ ] Browser picker that routes links by rule
@@ -215,10 +215,10 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] One-click way back to the Windows tray
 
 ### Panel
-- [ ] Wi-Fi, Bluetooth, VPN, hotspot and airplane mode
+- [x] Wi-Fi, Bluetooth, VPN, hotspot and airplane mode
 - [x] Output device, volume per app and microphone
-- [ ] Brightness, night light, dark mode and projection
-- [ ] Battery, power mode, keep awake and session buttons
+- [x] Brightness, night light, dark mode and projection
+- [x] Battery, power mode, keep awake and session buttons
 - [x] Custom tiles
 - [x] Open the Windows settings page when a switch does not work
 

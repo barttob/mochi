@@ -163,6 +163,9 @@ pub fn keeps_open(action: &Action) -> bool {
             // Power mode and keep awake are switches in the Panel, not session actions.
             !((name.starts_with("power.") && name != "power.mode" && name != "power.keep_awake")
                 || name.starts_with("window.")
+                || name.starts_with("shell.")
+                || name.starts_with("text.")
+                || name.starts_with("pop.")
                 || name == "clipboard.copy"
                 || name == "pocket.copy"
                 || name == "tune.open"

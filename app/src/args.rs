@@ -20,7 +20,8 @@ roles:
   run COMMAND [ARG]  send a command to the running shell, e.g. `mochi run power.lock`
   commands           list every command and every kind of Bit
   render [BIT]       draw Bits with sample data into PNG files (all of them by default);
-                     `render blob` draws the Blob's looks, `render puff` Puff's pop-ups
+                     `render blob` draws the Blob's looks, `render puff` Puff's pop-ups,
+                     `render pop` Pop's looks
       --open             draw the open look instead of the pill
       --out DIR          where to write (default target\\render)
       --scale PERCENT    100, 150, 200 ... (default 100)

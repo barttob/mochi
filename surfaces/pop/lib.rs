@@ -1,0 +1,479 @@
+//! Mochi Pop: the launcher, a search box over the window in front for apps, files, the web, answers and commands.
+//!
+//! `Pop` runs on the interface thread. It keeps the query text and the selection; the Pop service searches: every
+//! change of text becomes a `ServiceCommand::PopQuery` (as `Outgoing::Request`), and the app hands each
+//! `PopResults` back. The window is made on the first open and kept, hidden, between opens, so later opens are
+//! quick; it goes when Pop is switched off. Window events that arrive while Pop is busy are queued and handled
+//! afterwards, as in the Blob.
+
+pub mod geometry;
+pub mod logic;
+pub mod view;
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::{Rc, Weak};
+
+use mochi_core::command::{Action, Invocation, Outgoing};
+use mochi_core::config::Config;
+use mochi_core::events::{Need, PopResults, PopSettings, ServiceCommand};
+use mochi_core::geometry::Rect;
+use mochi_glaze::{Material, Theme};
+use mochi_ui::{DrawOp, RectF};
+use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
+use mochi_windows::monitors::{self, Monitor};
+use mochi_windows::paint::{Painter, Surface};
+use mochi_windows::toplevel::{self, WindowId};
+use mochi_windows::window::{MouseButton, Waker, Window, WindowEvent, WindowKind, WindowSpec};
+
+use logic::{Effect, State};
+use view::RowHit;
+
+/// How far the window slides down as it opens, DIPs.
+const SLIDE: f32 = 8.0;
+/// Pop's width when mochi.toml has none, DIPs.
+const WIDTH: f32 = 640.0;
+const ROWS: usize = 8;
+
+struct Shared {
+    inner: RefCell<Inner>,
+    /// Window events that arrived while `inner` was busy, with the window generation they are for.
+    pending: RefCell<VecDeque<(u32, WindowEvent)>>,
+    out: RefCell<Vec<Outgoing>>,
+    waker: Waker,
+}
+
+struct Inner {
+    compositor: Rc<Compositor>,
+    painter: Rc<Painter>,
+    shared: Weak<Shared>,
+    /// What the Pop service indexes; None while Pop is off.
+    settings: Option<PopSettings>,
+    /// DIPs, from `[pop] width`.
+    width: f32,
+    theme: Theme,
+    state: State,
+    /// The row under the pointer, in the list on show.
+    hover: Option<usize>,
+    open: bool,
+    /// The window that had focus before Pop took it.
+    previous: Option<WindowId>,
+    popup: Option<Popup>,
+    /// Counts windows, so events for one already gone are dropped.
+    generation: u32,
+}
+
+/// Pop's window, made on the first open and kept, hidden, between opens.
+struct Popup {
+    window: Window,
+    layer: Layer,
+    surface: Surface,
+    panel: Option<Panel>,
+    /// The screen Pop shows on.
+    monitor: Monitor,
+    rows: Vec<RowHit>,
+    /// Pixels, and the scale the panel was made for.
+    size: (i32, i32),
+    scale: f32,
+}
+
+/// The launcher. Runs on the interface thread; cheap to clone.
+#[derive(Clone)]
+pub struct Pop {
+    shared: Rc<Shared>,
+}
+
+impl Pop {
+    pub fn new(compositor: Rc<Compositor>, painter: Rc<Painter>, waker: Waker) -> Self {
+        let shared = Rc::new_cyclic(|weak: &Weak<Shared>| Shared {
+            inner: RefCell::new(Inner {
+                compositor,
+                painter,
+                shared: weak.clone(),
+                settings: None,
+                width: WIDTH,
+                theme: Theme::default(),
+                state: State::new(ROWS),
+                hover: None,
+                open: false,
+                previous: None,
+                popup: None,
+                generation: 0,
+            }),
+            pending: RefCell::new(VecDeque::new()),
+            out: RefCell::new(Vec::new()),
+            waker,
+        });
+        Self { shared }
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
+        let result = f(&mut self.shared.inner.borrow_mut());
+        Shared::drain(&self.shared);
+        result
+    }
+
+    /// Takes `[pop]` (enabled, width, rows) and the theme; closes and drops the window when Pop is switched off.
+    pub fn apply(&self, config: &Config, theme: Theme) {
+        self.with(|inner| inner.apply(config, theme));
+    }
+
+    pub fn set_theme(&self, theme: Theme) {
+        self.with(|inner| inner.set_theme(theme));
+    }
+
+    /// `[Need::Pop(config.pop_settings())]` while enabled, else empty.
+    pub fn needs(&self) -> Vec<Need> {
+        self.shared.inner.borrow().settings.iter().map(|settings| Need::Pop(settings.clone())).collect()
+    }
+
+    /// `pop.open [text]` (open with that text, or close when open and no text) and `pop.close`; false for other
+    /// names.
+    pub fn command(&self, invocation: &Invocation) -> bool {
+        match invocation.name.as_str() {
+            "pop.open" => self.with(|inner| inner.open_command(invocation.arg.as_deref())),
+            "pop.close" => self.with(|inner| inner.hide(true)),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Results from the service; ignored unless `results.seq` is the latest query's.
+    pub fn results(&self, results: PopResults) {
+        self.with(|inner| inner.results(results));
+    }
+
+    pub fn take_outgoing(&self) -> Vec<Outgoing> {
+        std::mem::take(&mut *self.shared.out.borrow_mut())
+    }
+
+    /// Closes Pop and drops its window, as the shell exits.
+    pub fn close(&self) {
+        self.with(Inner::drop_window);
+    }
+}
+
+impl Shared {
+    fn window_event(shared: &Rc<Shared>, generation: u32, event: WindowEvent) {
+        match shared.inner.try_borrow_mut() {
+            Ok(mut inner) => inner.window_event(generation, event),
+            Err(_) => {
+                shared.pending.borrow_mut().push_back((generation, event));
+                return;
+            }
+        }
+        Shared::drain(shared);
+    }
+
+    fn drain(shared: &Rc<Shared>) {
+        loop {
+            let Some((generation, event)) = shared.pending.borrow_mut().pop_front() else { break };
+            let Ok(mut inner) = shared.inner.try_borrow_mut() else { break };
+            inner.window_event(generation, event);
+        }
+    }
+}
+
+impl Inner {
+    fn emit(&self, item: Outgoing) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared.out.borrow_mut().push(item);
+            shared.waker.wake();
+        }
+    }
+
+    fn apply(&mut self, config: &Config, theme: Theme) {
+        if config.pop.enabled {
+            self.settings = Some(config.pop_settings());
+        } else {
+            self.settings = None;
+            self.drop_window();
+        }
+        self.width = (*config.pop.width.get_ref()).clamp(480.0, 960.0);
+        self.state.set_rows(config.pop.rows());
+        self.set_theme(theme);
+    }
+
+    fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+        if let Some(popup) = &mut self.popup {
+            popup.panel = None;
+        }
+        self.refresh();
+    }
+
+    fn drop_window(&mut self) {
+        self.hide(false);
+        self.popup = None;
+        self.generation += 1;
+    }
+
+    fn open_command(&mut self, text: Option<&str>) {
+        if self.settings.is_none() {
+            return;
+        }
+        match (self.open, text.filter(|t| !t.is_empty())) {
+            (true, None) => self.hide(true),
+            (true, Some(text)) => self.act(|state| state.set_text(text)),
+            (false, text) => self.show(text.unwrap_or("")),
+        }
+    }
+
+    /// Opens on the screen of the window in front, with `text` typed.
+    fn show(&mut self, text: &str) {
+        let own = self.popup.as_ref().map(|popup| popup.window.id());
+        let previous = toplevel::foreground().filter(|w| Some(*w) != own);
+        let monitor = previous
+            .and_then(monitors::of_window)
+            .or_else(monitors::at_cursor)
+            .or_else(|| monitors::all().into_iter().next());
+        // Without a screen there is nowhere to show.
+        let Some(monitor) = monitor else { return };
+        match &mut self.popup {
+            Some(popup) => popup.monitor = monitor,
+            None => match self.create(monitor) {
+                Ok(popup) => self.popup = Some(popup),
+                Err(error) => {
+                    eprintln!("mochi: pop: {error}");
+                    return;
+                }
+            },
+        }
+        self.previous = previous;
+        self.state.reset(text);
+        self.hover = None;
+        self.open = true;
+        self.emit(Outgoing::Request(ServiceCommand::PopOpened));
+        self.query();
+        self.refresh();
+        let Some(popup) = &self.popup else { return };
+        if self.theme.motion {
+            let _ = popup.layer.reveal(-SLIDE * popup.monitor.scale(), self.theme.springs.open);
+        }
+        // Windows refuses focus unless Mochi had the last input, which the keyboard hook may have taken.
+        if !popup.window.activate() {
+            toplevel::force_to_front(popup.window.id());
+        }
+    }
+
+    fn create(&self, monitor: Monitor) -> mochi_windows::Result<Popup> {
+        let shared = self.shared.clone();
+        let generation = self.generation;
+        let handler = move |_, event| {
+            if let Some(shared) = shared.upgrade() {
+                Shared::window_event(&shared, generation, event);
+            }
+        };
+        let spec = WindowSpec { title: "Mochi Pop", kind: WindowKind::Popup, rect: Rect::new(0, 0, 1, 1) };
+        let window = Window::create(&spec, handler)?;
+        let layer = Layer::attach(&self.compositor, &window)?;
+        let surface = self.painter.surface(1, 1)?;
+        layer.add_surface(&surface, 0.0, 0.0)?;
+        Ok(Popup { window, layer, surface, panel: None, monitor, rows: Vec::new(), size: (0, 0), scale: 0.0 })
+    }
+
+    /// Hides Pop; `give_back` returns focus to the window that had it.
+    fn hide(&mut self, give_back: bool) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        self.hover = None;
+        self.state.menu = None;
+        if let Some(previous) = self.previous.take()
+            && give_back
+        {
+            toplevel::activate(previous);
+        }
+        if let Some(popup) = &self.popup {
+            popup.window.hide();
+        }
+    }
+
+    /// Sends the text as a new query.
+    fn query(&mut self) {
+        let seq = self.state.next_query();
+        self.emit(Outgoing::Request(ServiceCommand::PopQuery { seq, text: self.state.text.clone() }));
+    }
+
+    fn results(&mut self, results: PopResults) {
+        if self.state.results(results) {
+            self.refresh();
+        }
+    }
+
+    /// Changes the state and does what that asks; the row under the pointer is forgotten when the list on show
+    /// switches between the results and an action list.
+    fn act(&mut self, change: impl FnOnce(&mut State) -> Effect) {
+        let menu = self.state.menu.is_some();
+        let effect = change(&mut self.state);
+        if self.state.menu.is_some() != menu {
+            self.hover = None;
+        }
+        self.effect(effect);
+    }
+
+    fn effect(&mut self, effect: Effect) {
+        match effect {
+            Effect::None => {}
+            Effect::Redraw => self.refresh(),
+            Effect::Query => {
+                self.query();
+                self.refresh();
+            }
+            Effect::Run { action, key } => self.run(action, key),
+            Effect::Refresh(action) => {
+                self.emit(Outgoing::Action(action));
+                self.query();
+                self.refresh();
+            }
+            Effect::Close { give_back } => self.hide(give_back),
+        }
+    }
+
+    /// Runs a result's action and closes. Pasted text goes to the window that was in front, so it gets focus
+    /// back first; anything else brings its own window to the front.
+    fn run(&mut self, action: Action, key: String) {
+        let paste = matches!(&action, Action::Command(invocation) if invocation.name == "text.paste");
+        let query = self.state.text.clone();
+        self.hide(paste);
+        self.emit(Outgoing::Action(action));
+        if !key.is_empty() {
+            self.emit(Outgoing::Request(ServiceCommand::PopPicked { query, key }));
+        }
+    }
+
+    /// Lays out, places and paints Pop while open. Logs what fails: a missing launcher is no reason to stop.
+    fn refresh(&mut self) {
+        if let Err(error) = self.try_refresh() {
+            eprintln!("mochi: pop: {error}");
+        }
+    }
+
+    fn try_refresh(&mut self) -> mochi_windows::Result<()> {
+        if !self.open {
+            return Ok(());
+        }
+        let Some(popup) = &mut self.popup else { return Ok(()) };
+        let theme = &self.theme;
+        let s = popup.monitor.scale();
+        let work = popup.monitor.work;
+        let width = geometry::width(work, s, self.width);
+        let look = view::look(&self.state, self.hover, width, theme, self.painter.measurer());
+        let rect = geometry::place(work, s, width, look.height);
+        if popup.window.rect() != rect {
+            popup.window.set_rect(rect)?;
+        }
+        let size = (rect.width, rect.height);
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        match &popup.panel {
+            Some(panel) if popup.scale == s => {
+                if popup.size != size {
+                    panel.set_rect(0.0, 0.0, w, h)?;
+                }
+            }
+            _ => {
+                let _ = popup.layer.clear_panels();
+                let surface = theme.palette.surface;
+                let fill = match theme.material {
+                    Material::Solid => Fill::Solid(surface.with_alpha(255)),
+                    Material::Glass | Material::Transparent => Fill::Glass(surface.with_alpha(215)),
+                };
+                popup.panel = Some(popup.layer.add_panel(0.0, 0.0, w, h, theme.radius * s, fill)?);
+            }
+        }
+        popup.size = size;
+        popup.scale = s;
+        let pixels = (size.0.max(1) as u32, size.1.max(1) as u32);
+        if popup.surface.size() != pixels {
+            popup.surface.resize(pixels.0, pixels.1)?;
+        }
+        let bounds = RectF::new(0.0, 0.0, w / s, h / s);
+        let mut ops = look.ops;
+        ops.push(DrawOp::Stroke {
+            rect: bounds.inset(0.5),
+            radius: theme.radius,
+            colour: theme.palette.border,
+            width: 1.0,
+        });
+        popup.rows = look.rows;
+        self.painter.draw(&popup.surface, &ops, s)
+    }
+
+    /// The row of the list on show under a point in the window, pixels.
+    fn row_at(&self, x: i32, y: i32) -> Option<usize> {
+        let popup = self.popup.as_ref()?;
+        let s = popup.monitor.scale();
+        let (x, y) = (x as f32 / s, y as f32 / s);
+        popup.rows.iter().find(|row| row.rect.contains(x, y)).map(|row| row.index)
+    }
+
+    fn set_hover(&mut self, hover: Option<usize>) {
+        if hover != self.hover {
+            self.hover = hover;
+            self.refresh();
+        }
+    }
+
+    /// Finds Pop's screen again after screens or their scales changed, and places Pop on it.
+    fn replace(&mut self) {
+        let Some(popup) = &mut self.popup else { return };
+        let found = monitors::all()
+            .into_iter()
+            .find(|m| m.name == popup.monitor.name)
+            .or_else(|| monitors::of_window(popup.window.id()));
+        match found {
+            Some(monitor) => {
+                popup.monitor = monitor;
+                self.refresh();
+            }
+            None => self.hide(false),
+        }
+    }
+
+    fn window_event(&mut self, generation: u32, event: WindowEvent) {
+        if generation != self.generation || !self.open {
+            return;
+        }
+        match event {
+            WindowEvent::Activated(false) => self.hide(false),
+            WindowEvent::Char(ch) => self.act(|state| state.type_char(ch)),
+            WindowEvent::Key { vk, modifiers } => {
+                if let Some(key) = logic::key(vk, modifiers) {
+                    self.act(|state| state.key(key));
+                }
+            }
+            WindowEvent::MouseMove { x, y } => {
+                let hover = self.row_at(x, y);
+                self.set_hover(hover);
+            }
+            WindowEvent::MouseLeave => self.set_hover(None),
+            WindowEvent::Click { button, x, y } => {
+                let Some(row) = self.row_at(x, y) else { return };
+                self.act(|state| match button {
+                    MouseButton::Left => state.click(row),
+                    MouseButton::Right => state.open_menu(row),
+                    MouseButton::Middle => Effect::None,
+                });
+            }
+            WindowEvent::Wheel { delta, .. } => {
+                let notches = -(delta as f32 / 120.0).round() as i64;
+                if notches != 0 && self.state.scroll_by(notches) {
+                    // Other rows are under the pointer now; the next move finds which.
+                    self.hover = None;
+                    self.refresh();
+                }
+            }
+            WindowEvent::DpiChanged { .. } | WindowEvent::DisplayChanged | WindowEvent::SettingChanged => {
+                self.replace();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Drop for Popup {
+    fn drop(&mut self) {
+        self.window.destroy();
+    }
+}

@@ -1,4 +1,4 @@
-//! A small JSON reader for Bits that read web answers or command output.
+//! A small JSON reader: web answers and command output for Bits, browser bookmarks and profiles for Pop.
 
 /// A JSON value. Numbers keep the text they were written with.
 #[derive(Clone, Debug, PartialEq)]

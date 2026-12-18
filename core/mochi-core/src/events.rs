@@ -486,6 +486,146 @@ pub struct PuffNews {
     pub text: String,
 }
 
+/// What a Pop result is, for its icon, its label and how it ranks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PopKind {
+    /// A Start menu app, desktop or Store.
+    App,
+    File,
+    Folder,
+    Bookmark,
+    /// A page from a browser's history.
+    History,
+    /// A browser profile, opened in its own window.
+    Profile,
+    /// A web shortcut (`gh mochi`) or the web search fallback.
+    Web,
+    /// A calculation, a unit conversion, a date or a time somewhere else.
+    Answer,
+    Colour,
+    /// A Mochi command.
+    Command,
+    /// A Windows settings page.
+    Setting,
+    /// An open window.
+    Window,
+    /// A running process.
+    Process,
+    /// Text from `[pop.snippets]`, pasted into the window that was in front.
+    Snippet,
+    /// A command line from `[pop.scripts]`.
+    Script,
+    /// Words about Pop itself: the prefixes, what is being searched.
+    Hint,
+}
+
+impl PopKind {
+    /// What the result list says the result is, e.g. `App`.
+    pub fn label(self) -> &'static str {
+        match self {
+            PopKind::App => "App",
+            PopKind::File => "File",
+            PopKind::Folder => "Folder",
+            PopKind::Bookmark => "Bookmark",
+            PopKind::History => "History",
+            PopKind::Profile => "Profile",
+            PopKind::Web => "Web",
+            PopKind::Answer => "Answer",
+            PopKind::Colour => "Colour",
+            PopKind::Command => "Command",
+            PopKind::Setting => "Settings",
+            PopKind::Window => "Window",
+            PopKind::Process => "Process",
+            PopKind::Snippet => "Snippet",
+            PopKind::Script => "Script",
+            PopKind::Hint => "",
+        }
+    }
+}
+
+/// The picture beside a Pop result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PopIcon {
+    /// The glyph for its kind.
+    Kind,
+    /// An app's, file's or window's own icon, owned by the Pop service.
+    App(IconRef),
+    /// A swatch of this colour.
+    Colour([u8; 3]),
+}
+
+/// Something a Pop result can do; the first of a result's actions is what Enter does, the rest are on Ctrl+K.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PopAction {
+    /// E.g. `Open`, `Run as administrator`, `Copy path`.
+    pub label: String,
+    pub action: crate::command::Action,
+}
+
+impl PopAction {
+    pub fn new(label: impl Into<String>, action: crate::command::Action) -> Self {
+        Self { label: label.into(), action }
+    }
+}
+
+/// One Pop result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PopItem {
+    /// What Pop learns picks by, written `<kind>:<what>` (`app:<id>`, `file:<path>`, `url:<address>` …); empty for
+    /// results that are not learned (answers, windows, processes).
+    pub key: String,
+    pub kind: PopKind,
+    pub title: String,
+    /// A second, muted line: a path, an address, what an answer was worked out from.
+    pub subtitle: String,
+    pub icon: PopIcon,
+    /// Never empty: the first is what Enter does.
+    pub actions: Vec<PopAction>,
+}
+
+/// What Pop shows for one query.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PopResults {
+    /// The `seq` of the `ServiceCommand::PopQuery` these answer; older ones are dropped.
+    pub seq: u64,
+    /// Best first.
+    pub items: Vec<PopItem>,
+    /// Files are still being looked for; another `Event::Pop` with the same `seq` follows.
+    pub searching: bool,
+}
+
+/// Where Pop finds files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PopFiles {
+    /// Everything when it runs, else Windows' search index.
+    #[default]
+    Auto,
+    Everything,
+    /// Windows' search index.
+    Windows,
+    Off,
+}
+
+/// What the Pop service indexes and offers, from `[pop]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PopSettings {
+    pub files: PopFiles,
+    /// Bookmarks, history and profiles of the browsers installed.
+    pub browsers: bool,
+    /// Remember picks (in `pop.txt`) and rank them higher next time.
+    pub learn: bool,
+    /// Web shortcuts: keyword and address with `{query}`, in keyword order.
+    pub web: Vec<(String, String)>,
+    /// The web shortcut offered when a query matches little, if any.
+    pub search: Option<String>,
+    /// Snippets: name and text.
+    pub snippets: Vec<(String, String)>,
+    /// Scripts: keyword and command line, `{args}` standing for what is typed after the keyword.
+    pub scripts: Vec<(String, String)>,
+    /// The ids of the Bits on the Bars and in the Blob, offered as `bit.<id>.open`.
+    pub bits: Vec<String>,
+}
+
 /// Where a Custom Bit's text comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -539,6 +679,8 @@ pub enum Need {
     /// `Event::Display` whenever brightness, night light, the theme or the screens change; `Refresh` reads
     /// external screens' brightness again (they report no changes).
     Display,
+    /// `Event::Pop` for each `ServiceCommand::PopQuery`: Pop's app, browser and file index and its answers.
+    Pop(PopSettings),
 }
 
 /// A request to a running service.
@@ -646,6 +788,20 @@ pub enum ServiceCommand {
     SetPowerMode(PowerMode),
     /// Keep the PC and screen awake while Mochi runs (true), or let them sleep again.
     KeepAwake(bool),
+    /// Pop opened: look at the open windows, the processes and the apps again.
+    PopOpened,
+    /// Search for `text` as typed in Pop (prefix included); the answer carries `seq`.
+    PopQuery {
+        seq: u64,
+        text: String,
+    },
+    /// The result with `PopItem::key` was picked after typing `query`.
+    PopPicked {
+        query: String,
+        key: String,
+    },
+    /// Forget the picks of a result.
+    PopForget(String),
     /// Fetch now instead of waiting for the next interval.
     Refresh,
 }
@@ -698,6 +854,8 @@ pub enum Event {
     Network(NetworkState),
     Bluetooth(BluetoothState),
     Display(DisplayState),
+    /// Pop's results for a query; answers, not state.
+    Pop(PopResults),
 }
 
 impl Event {
@@ -720,7 +878,9 @@ impl Event {
             Event::Network(_) => "network".into(),
             Event::Bluetooth(_) => "bluetooth".into(),
             Event::Display(_) => "display".into(),
-            Event::JumpList(_) | Event::Puff(_) | Event::Config(_) | Event::Command(_) => return None,
+            Event::JumpList(_) | Event::Puff(_) | Event::Pop(_) | Event::Config(_) | Event::Command(_) => {
+                return None;
+            }
         })
     }
 }

@@ -22,6 +22,8 @@ pub enum Edit {
     Tab(String, bool),
     /// Puff's pop-ups: off is `show = []`; on brings the default list back.
     Puff(bool),
+    /// Pop, the launcher: `[pop] enabled`.
+    Pop(bool),
     /// One of `BAR_BITS` on the main Bar.
     BarBit(String, bool),
     Choice(Choice, String),
@@ -227,6 +229,8 @@ fn edited(text: &str, config: &Config, change: &Edit) -> Result<String, String> 
         Edit::Puff(true) if puff_on(config) => text.to_string(),
         Edit::Puff(true) => edit::remove(text, "puff", "show"),
         Edit::Puff(false) => edit::set(text, "puff", "show", "[]"),
+        Edit::Pop(true) => edit::remove(text, "pop", "enabled"),
+        Edit::Pop(false) => edit::set(text, "pop", "enabled", "false"),
         Edit::BarBit(id, on) if *on == bar_bit_on(config, id) => text.to_string(),
         Edit::BarBit(id, true) if id == "window" => add_to_zone(text, config, "left", id, &["window"]),
         Edit::BarBit(id, true) => add_to_zone(text, config, "right", id, &["system", "clock", "power"]),
@@ -294,6 +298,10 @@ mod tests {
         assert!(!puff_on(&c));
         let (_, c) = run(&text, Edit::Puff(true));
         assert!(puff_on(&c) && c.puff == Config::default().puff, "removing the key brings the default back");
+        let (text, c) = run("", Edit::Pop(false));
+        assert!(!c.pop.enabled);
+        let (_, c) = run(&text, Edit::Pop(true));
+        assert_eq!(c.pop, Config::default().pop);
         let (_, c) = run("", Edit::BarBit("clock".into(), false));
         assert_eq!(zone(&c, "right"), ["system", "power"]);
         assert_eq!(zone(&c, "left"), ["window"], "other zones keep their defaults");
@@ -313,14 +321,15 @@ mod tests {
         assert_eq!(c.keys["tune.open"].get_ref(), "Win+Alt+T");
         assert_eq!(c.keys["bar.focus"].get_ref(), "Win+Alt+Z", "the defaults are written out too");
         assert_eq!(c.keys["blob.open"].get_ref(), "Win+Alt+O");
+        assert_eq!(c.keys["pop.open"].get_ref(), "Alt+Space");
         assert!(text.contains("\"tune.open\" = \"Win+Alt+T\""));
 
         let (_, c) = run("", Edit::RemoveShortcut("bar.focus".into()));
-        assert_eq!(c.keys.keys().collect::<Vec<_>>(), ["blob.open"]);
+        assert_eq!(c.keys.keys().collect::<Vec<_>>(), ["blob.open", "pop.open"]);
 
         let (_, c) = run("", Edit::Shortcut { command: "blob.open".into(), shortcut: "Ctrl+Alt+B".into() });
         assert_eq!(c.keys["blob.open"].get_ref(), "Ctrl+Alt+B");
-        assert_eq!(c.keys.len(), 2);
+        assert_eq!(c.keys.len(), 3);
 
         let bad = Edit::Shortcut { command: "blob.dance".into(), shortcut: "Win+D".into() };
         assert!(apply("", &bad).unwrap_err().contains("not a command"));

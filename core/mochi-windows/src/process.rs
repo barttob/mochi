@@ -1,4 +1,5 @@
-//! Processes: telling them apart, waiting for one to end, and the resource numbers Mochi's budgets are measured in.
+//! Processes: listing and ending them, telling them apart, waiting for one to end, and the resource numbers Mochi's
+//! budgets are measured in.
 
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -11,7 +12,7 @@ use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 use windows::Win32::System::Threading::{
     GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, GetGuiResources,
     GetProcessTimes, INFINITE, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    QueryFullProcessImageNameW, WaitForSingleObject,
+    PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
 };
 use windows::core::PWSTR;
 
@@ -183,6 +184,38 @@ fn image_path(process: &Process) -> Option<String> {
     Some(String::from_utf16_lossy(&path[..len as usize]))
 }
 
+/// A running process as Task Manager's Details list names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    /// The executable's file name, e.g. `notepad.exe`.
+    pub name: String,
+}
+
+/// Every running process except the System Idle Process (0) and System (4).
+pub fn list() -> Vec<ProcessInfo> {
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return Vec::new() };
+    let snapshot = Process(snapshot);
+    let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut found = Vec::new();
+    let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) }.is_ok();
+    while more {
+        if !matches!(entry.th32ProcessID, 0 | 4) {
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            found.push(ProcessInfo { pid: entry.th32ProcessID, name });
+        }
+        more = unsafe { Process32NextW(snapshot.0, &mut entry) }.is_ok();
+    }
+    found
+}
+
+/// Ends a process at once, as Task Manager's End task does: it gets no chance to save anything.
+pub fn end(pid: u32) -> crate::Result<()> {
+    let process = Process(unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) }?);
+    unsafe { TerminateProcess(process.0, 1) }
+}
+
 /// Ids of running processes whose executable has this file name, compared without case.
 pub fn find_by_name(exe: &str) -> Vec<u32> {
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return Vec::new() };
@@ -206,6 +239,22 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+
+    #[test]
+    fn lists_and_ends_processes() {
+        let me = std::process::id();
+        let listed = list();
+        let own = listed.iter().find(|process| process.pid == me).expect("this process is listed");
+        assert!(own.name.to_lowercase().ends_with(".exe"), "{own:?}");
+        assert!(listed.iter().all(|process| process.pid != 0 && process.pid != 4));
+
+        let mut child =
+            Command::new("cmd.exe").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        assert!(list().iter().any(|process| process.pid == child.id() && process.name.eq_ignore_ascii_case("cmd.exe")));
+        end(child.id()).unwrap();
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(1));
+    }
 
     #[test]
     fn nothing_running_a_path_needs_no_wait() {

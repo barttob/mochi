@@ -18,6 +18,7 @@ mod media;
 mod network;
 mod output;
 mod pocket;
+mod pop;
 mod power;
 mod puff;
 mod reminders;
@@ -122,6 +123,7 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Network => Box::new(network::start(sink)),
         Need::Bluetooth => Box::new(bluetooth::start(sink)),
         Need::Display => Box::new(display::start(sink)),
+        Need::Pop(settings) => Box::new(pop::start(settings, sink)),
     }
 }
 

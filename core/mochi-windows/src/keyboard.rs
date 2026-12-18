@@ -118,6 +118,24 @@ pub fn tap(key: u16) {
     send(&[key_input(key, false, false, 0), key_input(key, true, false, 0)]);
 }
 
+/// Lets focus move back to the window that was in front.
+const PASTE_DELAY: Duration = Duration::from_millis(80);
+
+/// Presses and releases Ctrl+V about 80 ms from now, on a short-lived thread, so whatever window is in front by
+/// then pastes. The keys carry Mochi's mark: its own hook lets them through without counting them as the user's.
+pub fn paste_soon() {
+    let paste = || {
+        thread::sleep(PASTE_DELAY);
+        send(&[
+            key_input(vk::CONTROL, false, false, MARK),
+            key_input(u16::from(b'V'), false, false, MARK),
+            key_input(u16::from(b'V'), true, false, MARK),
+            key_input(vk::CONTROL, true, false, MARK),
+        ]);
+    };
+    let _ = thread::Builder::new().name("mochi-paste".into()).spawn(paste);
+}
+
 fn hook_thread(
     policy: KeyPolicy,
     sink: Box<dyn Fn(HookEvent) + Send>,

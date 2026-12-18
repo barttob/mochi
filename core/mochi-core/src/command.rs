@@ -52,6 +52,15 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("blob.close", "Close the Blob"),
     ("blob.tab", "Show another tab of the open Blob: a Bit id, next or previous"),
     ("blob.peek", "Show the argument's text in the Blob for a moment"),
+    ("pop.open", "Open Pop, the launcher, or close it when open; argument: text to start with, such as `>`"),
+    ("pop.close", "Close Pop"),
+    ("pop.forget", "Stop suggesting a result Pop learned: argument is its key"),
+    ("shell.launch", "Start an app, file or folder as Explorer would: a path, a shortcut or shell:AppsFolder\\<id>"),
+    ("shell.admin", "Run a program or shortcut as administrator (Windows asks first)"),
+    ("shell.reveal", "Show a file or folder in File Explorer, selected"),
+    ("text.copy", "Put the argument's text on the clipboard"),
+    ("text.paste", "Put the argument's text on the clipboard and paste it into the window in front"),
+    ("process.end", "End a process: argument is its id"),
     ("power.lock", "Lock the PC"),
     ("power.sleep", "Sleep"),
     ("power.hibernate", "Hibernate"),
@@ -81,6 +90,7 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("pocket.rename", "Rename the pocket shown: argument is the new name"),
     ("pocket.delete", "Forget the pocket shown (its files stay where they are)"),
     ("pocket.dragged", "Sent after a drag out of Pocket: item ids, comma separated, then the drop's effect"),
+    ("window.focus", "Bring a window to the front: argument is its id"),
     ("window.minimise", "Minimise a window: argument is its id, default the one in front"),
     ("window.maximise", "Maximise or restore a window"),
     ("window.pin", "Keep a window on top, or stop keeping it on top"),
@@ -120,7 +130,7 @@ pub fn is_command(name: &str) -> bool {
 }
 
 /// Something a surface asks the app to do. Surfaces never call the app directly: they queue these and wake it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Outgoing {
     Action(Action),
     /// Things were dropped on a surface, for the Bit that takes drops (Pocket).
@@ -128,6 +138,8 @@ pub enum Outgoing {
     /// What is on screen moved or changed (a Bar was shown, hidden or placed again): ask for needs and the Blob's
     /// slot again.
     Rearranged,
+    /// A request for the service a surface itself needs (Pop's searches), routed by what it asks.
+    Request(crate::events::ServiceCommand),
 }
 
 /// What a click, wheel step or key does.

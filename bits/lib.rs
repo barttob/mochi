@@ -2,7 +2,6 @@
 
 pub mod bit;
 pub mod format;
-pub mod json;
 pub mod options;
 pub mod resolve;
 
@@ -10,6 +9,7 @@ pub mod calendar;
 pub mod clipboard;
 pub mod clock;
 pub mod custom;
+pub mod launcher;
 pub mod media;
 pub mod pocket;
 pub mod power;
@@ -37,4 +37,5 @@ pub const KINDS: &[Kind] = &[
     tasks::KIND,
     tray::KIND,
     status::KIND,
+    launcher::KIND,
 ];

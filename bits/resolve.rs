@@ -147,9 +147,9 @@ mod tests {
 
     #[test]
     fn errors_point_at_the_mistake() {
-        let error = run("[bar.main]\nleft = [\"window\",\n  \"launcher\"]\n").unwrap_err();
+        let error = run("[bar.main]\nleft = [\"window\",\n  \"rocket\"]\n").unwrap_err();
         assert_eq!(error.line, 3, "{error}");
-        assert!(error.message.contains("no Bit \"launcher\""), "{error}");
+        assert!(error.message.contains("no Bit \"rocket\""), "{error}");
 
         let error = run("[bar.main]\nright = [\"vpn\"]\n\n[bit.vpn]\ntype = \"vpn\"\n").unwrap_err();
         assert_eq!(error.line, 4, "{error}");

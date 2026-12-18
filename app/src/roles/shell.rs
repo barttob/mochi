@@ -25,13 +25,14 @@ use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Rgba, Theme, dominant};
+use mochi_pop::Pop;
 use mochi_puff::Puff;
 use mochi_services::Services;
 use mochi_windows::composition::{self, Compositor};
 use mochi_windows::paint::Painter;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{self, Waker, Window, WindowEvent, WindowKind, WindowSpec};
-use mochi_windows::{colours, hotkey, locale, power, process, shell, system};
+use mochi_windows::{clipboard, colours, hotkey, keyboard, locale, power, process, shell, system, tasks};
 
 use crate::args::ShellOptions;
 use crate::paths;
@@ -54,6 +55,7 @@ struct Controller {
     host: Host,
     blob: Blob,
     puff: Puff,
+    pop: Pop,
     /// Where the Blob was last put.
     slot: Option<Slot>,
     services: Services,
@@ -120,6 +122,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         host: Host::new(compositor.clone(), painter.clone(), window.waker()),
         blob: Blob::new(compositor.clone(), painter.clone(), window.waker()),
         puff: Puff::new(compositor.clone(), painter.clone()),
+        pop: Pop::new(compositor.clone(), painter.clone(), window.waker()),
         slot: None,
         services: Services::new(sink.clone()),
         sink,
@@ -146,6 +149,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
 
     window::run_message_loop();
     if let Some(mut controller) = slot.borrow_mut().take() {
+        controller.pop.close();
         controller.puff.close();
         controller.blob.close();
         controller.host.close();
@@ -201,6 +205,7 @@ impl Controller {
                     Event::Config(file) => self.apply_config(file),
                     Event::Command(invocation) => self.command(invocation),
                     Event::Puff(news) => self.show_puff(&news),
+                    Event::Pop(results) => self.pop.results(results),
                     other => {
                         self.host.event(&other);
                         self.blob.event(&other);
@@ -213,6 +218,7 @@ impl Controller {
             }
             let mut outgoing = self.host.take_outgoing();
             outgoing.extend(self.blob.take_outgoing());
+            outgoing.extend(self.pop.take_outgoing());
             for item in outgoing {
                 busy = true;
                 match item {
@@ -221,14 +227,21 @@ impl Controller {
                         self.to_service(|n| *n == Need::Pocket, ServiceCommand::PocketAdd(items))
                     }
                     Outgoing::Rearranged => self.place_blob(false),
+                    Outgoing::Request(command) => self.to_service(|n| matches!(n, Need::Pop(_)), command),
                 }
             }
             if !busy {
                 break;
             }
         }
-        let needs: HashSet<Need> =
-            self.host.needs().into_iter().chain(self.blob.needs()).chain(self.puff.needs()).collect();
+        let needs: HashSet<Need> = self
+            .host
+            .needs()
+            .into_iter()
+            .chain(self.blob.needs())
+            .chain(self.puff.needs())
+            .chain(self.pop.needs())
+            .collect();
         if needs != self.needs {
             self.services.reconcile(needs.iter().cloned());
             self.needs = needs;
@@ -289,6 +302,7 @@ impl Controller {
         self.register_hotkeys(&config);
         self.blob.apply(&config, &specs, self.theme.clone(), self.locale.clone());
         self.puff.apply(&config, self.theme.clone());
+        self.pop.apply(&config, self.theme.clone());
         self.host.apply(config.clone(), specs, self.theme.clone(), self.locale.clone());
         self.config = Some(config);
         self.place_blob(true);
@@ -353,7 +367,8 @@ impl Controller {
             self.theme = theme.clone();
             self.host.set_theme(theme.clone());
             self.blob.set_theme(theme.clone());
-            self.puff.set_theme(theme);
+            self.puff.set_theme(theme.clone());
+            self.pop.set_theme(theme);
             self.place_blob(true);
         }
     }
@@ -424,6 +439,66 @@ impl Controller {
                     Err(error) => ConfigFile::Unreadable(error.to_string()),
                 };
                 self.apply_config(file);
+                Ok(())
+            }
+            "pop.forget" => {
+                match arg.map(str::trim).filter(|a| !a.is_empty()) {
+                    Some(key) => self.to_service(|n| matches!(n, Need::Pop(_)), ServiceCommand::PopForget(key.into())),
+                    None => eprintln!("mochi: pop.forget needs a result's key"),
+                }
+                Ok(())
+            }
+            "pop.open" | "pop.close" => {
+                if !self.pop.command(&invocation) {
+                    eprintln!("mochi: Pop is off ([pop] enabled = false)");
+                }
+                Ok(())
+            }
+            "shell.launch" | "shell.admin" | "shell.reveal" => match arg.map(str::trim).filter(|a| !a.is_empty()) {
+                Some(target) => match invocation.name.as_str() {
+                    "shell.launch" => tasks::launch(target),
+                    "shell.admin" => {
+                        // Waits until the user answers Windows' administrator prompt.
+                        let target = target.to_string();
+                        std::thread::spawn(move || {
+                            if let Err(error) = shell::run_as_admin(&target) {
+                                eprintln!("mochi: shell.admin {target}: {error}");
+                            }
+                        });
+                        Ok(())
+                    }
+                    _ => shell::reveal(target),
+                },
+                None => {
+                    eprintln!("mochi: {} needs a path, shortcut or app", invocation.name);
+                    Ok(())
+                }
+            },
+            "text.copy" | "text.paste" => match arg {
+                Some(text) => clipboard::put_text(&self.window, text).map(|()| {
+                    if invocation.name == "text.paste" {
+                        keyboard::paste_soon();
+                    }
+                }),
+                None => {
+                    eprintln!("mochi: {} needs text", invocation.name);
+                    Ok(())
+                }
+            },
+            "process.end" => match arg.and_then(|a| a.trim().parse::<u32>().ok()) {
+                Some(pid) => process::end(pid),
+                None => {
+                    eprintln!("mochi: process.end needs a process id");
+                    Ok(())
+                }
+            },
+            "window.focus" => {
+                match arg.and_then(|a| a.trim().parse::<isize>().ok()) {
+                    Some(raw) => {
+                        toplevel::force_to_front(WindowId::from_raw(raw));
+                    }
+                    None => eprintln!("mochi: window.focus needs a window id"),
+                }
                 Ok(())
             }
             "power.lock" => power::lock(),

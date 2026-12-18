@@ -61,6 +61,13 @@ pub const ARROW_UP: char = '\u{E74A}';
 pub const ARROW_DOWN: char = '\u{E74B}';
 pub const HIDE: char = '\u{ED1A}';
 pub const TRAY: char = '\u{E7F4}';
+pub const SEARCH: char = '\u{E721}';
+pub const BOOKMARK: char = '\u{E734}';
+pub const HISTORY: char = '\u{E81C}';
+pub const PERSON: char = '\u{E77B}';
+pub const CALCULATOR: char = '\u{E8EF}';
+pub const COLOUR: char = '\u{E790}';
+pub const LIGHTNING: char = '\u{E945}';
 
 /// Reads an icon written in mochi.toml: a hex code point (`E705`) or a single character.
 pub fn parse(text: &str) -> Option<char> {

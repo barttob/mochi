@@ -1,12 +1,13 @@
-//! The current user's registry (HKEY_CURRENT_USER): what the installer, the uninstaller and "start at sign-in" write.
+//! The current user's registry (HKEY_CURRENT_USER): what the installer, the uninstaller and "start at sign-in" write;
+//! and the App Paths programs register, for the launcher.
 //!
 //! Keys are paths under HKEY_CURRENT_USER, e.g. `Software\Microsoft\Windows\CurrentVersion\Run`; missing keys are
 //! created when writing.
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW,
-    RegGetValueW, RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_ROUTINE_FLAGS, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_SZ,
+    RRF_SUBKEY_WOW6432KEY, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
 use windows::core::HSTRING;
 
@@ -26,13 +27,18 @@ fn set(key: &str, name: &str, kind: REG_VALUE_TYPE, data: *const core::ffi::c_vo
 
 /// The string value, or None when the key or value is missing or not a string.
 pub fn get_string(key: &str, name: &str) -> Option<String> {
+    read_string(HKEY_CURRENT_USER, key, name, REG_ROUTINE_FLAGS(0))
+}
+
+/// A string value under `root`; `flags` add to the string-only type restriction. Expandable strings come expanded.
+fn read_string(root: HKEY, key: &str, name: &str, flags: REG_ROUTINE_FLAGS) -> Option<String> {
     let (key, name) = (HSTRING::from(key), HSTRING::from(name));
+    let flags = flags | RRF_RT_REG_SZ;
     let mut buffer = vec![0u16; 256];
     loop {
         let mut size = size_of_val(buffer.as_slice()) as u32;
         let data = buffer.as_mut_ptr().cast();
-        let result =
-            unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, Some(data), Some(&mut size)) };
+        let result = unsafe { RegGetValueW(root, &key, &name, flags, None, Some(data), Some(&mut size)) };
         match result {
             // The size includes the terminating null, which RegGetValueW always writes.
             ERROR_SUCCESS => {
@@ -45,6 +51,35 @@ pub fn get_string(key: &str, name: &str) -> Option<String> {
             _ => return None,
         }
     }
+}
+
+const APP_PATHS: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths";
+
+/// The full path a program registered for its executable's name under App Paths (what Run uses for `chrome.exe`):
+/// the current user's entry, else the machine's (64-bit, then 32-bit). None when nobody registered it.
+pub fn app_path(exe: &str) -> Option<String> {
+    let lookups = [
+        (HKEY_CURRENT_USER, REG_ROUTINE_FLAGS(0)),
+        (HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS(0)),
+        (HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6432KEY),
+    ];
+    lookups.into_iter().find_map(|(root, flags)| app_path_in(root, APP_PATHS, exe, flags))
+}
+
+/// The default value of `<base>\<exe>` under `root`, unquoted; None when empty.
+fn app_path_in(root: HKEY, base: &str, exe: &str, flags: REG_ROUTINE_FLAGS) -> Option<String> {
+    // A name with a separator would reach another key.
+    if exe.is_empty() || exe.contains(['\\', '/']) {
+        return None;
+    }
+    let value = read_string(root, &format!(r"{base}\{exe}"), "", flags)?;
+    Some(unquoted(&value).to_string()).filter(|path| !path.is_empty())
+}
+
+/// A path without the surrounding blanks and double quotes some installers write around it.
+fn unquoted(text: &str) -> &str {
+    let text = text.trim();
+    text.strip_prefix('"').and_then(|inner| inner.strip_suffix('"')).unwrap_or(text).trim()
 }
 
 /// Removes one value; a missing key or value is not an error.
@@ -76,7 +111,10 @@ mod tests {
 
     impl TestKey {
         fn new() -> Self {
-            let unique = format!("{}-{}", std::process::id(), crate::process::uptime_ms());
+            // Tests run in parallel; the counter keeps two keys made in the same millisecond apart.
+            static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let unique = format!("{}-{}-{made}", std::process::id(), crate::process::uptime_ms());
             Self(format!(r"Software\MochiShellTest\{unique}"))
         }
     }
@@ -114,5 +152,29 @@ mod tests {
         assert_eq!(get_string(&nested, "Long"), None);
         delete_tree(&key.0).unwrap();
         assert!(delete_tree("").is_err());
+    }
+
+    #[test]
+    fn strips_quotes_from_paths() {
+        assert_eq!(unquoted(r#""C:\Program Files\App\app.exe""#), r"C:\Program Files\App\app.exe");
+        assert_eq!(unquoted(r#"  "C:\App\app.exe"  "#), r"C:\App\app.exe");
+        assert_eq!(unquoted(r"C:\App\app.exe"), r"C:\App\app.exe");
+        assert_eq!(unquoted(r#""C:\App\app.exe"#), r#""C:\App\app.exe"#, "an unbalanced quote stays");
+        assert_eq!(unquoted(r#""""#), "");
+    }
+
+    #[test]
+    fn reads_app_paths() {
+        let key = TestKey::new();
+        let none = REG_ROUTINE_FLAGS(0);
+        set_string(&format!(r"{}\mochi-test.exe", key.0), "", r#""C:\Mochi Test\mochi-test.exe""#).unwrap();
+        set_string(&format!(r"{}\blank.exe", key.0), "", "  ").unwrap();
+        let found = app_path_in(HKEY_CURRENT_USER, &key.0, "Mochi-Test.exe", none);
+        assert_eq!(found.as_deref(), Some(r"C:\Mochi Test\mochi-test.exe"));
+        assert_eq!(app_path_in(HKEY_CURRENT_USER, &key.0, "blank.exe", none), None);
+        assert_eq!(app_path_in(HKEY_CURRENT_USER, &key.0, "missing.exe", none), None);
+        assert_eq!(app_path_in(HKEY_CURRENT_USER, &key.0, "", none), None);
+        assert_eq!(app_path_in(HKEY_CURRENT_USER, &key.0, r"..\mochi-test.exe", none), None);
+        assert_eq!(app_path("mochi-surely-not-registered.exe"), None);
     }
 }

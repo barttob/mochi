@@ -2,8 +2,8 @@
 
 A small, fast desktop shell for Windows 11, written in native Rust. Mochi adds a Bar along a screen edge and the
 Blob, an island at the top of the screen that grows into media controls, a calendar, timers, clipboard history and
-Pocket, a shelf for files. Later versions replace the taskbar, Start, Alt+Tab, the tray and quick settings, and add a
-launcher.
+Pocket, a shelf for files, and Pop, a launcher. Later versions replace the taskbar, Start, Alt+Tab, the tray and
+quick settings.
 
 > **Alpha.** Mochi runs beside the Windows taskbar and changes nothing in Windows itself. Expect rough edges, and
 > please [report them](https://github.com/barttob/mochi/issues/new/choose).
@@ -28,8 +28,11 @@ launcher.
   focus sessions, clipboard history with search and pins, and Pocket.
 - **Pocket**: drag files, text, links and pictures onto the Blob, and drag them out again, in named pockets.
 - **Puff**: quiet pop-ups for volume, brightness, the microphone, Caps Lock, battery and devices.
+- **Pop**: a launcher on Alt+Space for apps, files (through Everything or Windows' index), bookmarks and history,
+  settings pages, windows and Mochi commands, with a calculator, units, dates, time zones, colours, web shortcuts
+  (`gh mochi`), snippets and scripts. It learns what you pick.
 - **Tune**: a settings window; everything is also in one text file, `mochi.toml`, reloaded as you save it.
-- Light: about 16 MB of memory and near-zero processor use when idle, in one program under 2 MB with no runtime to
+- Light: about 20 MB of memory and near-zero processor use when idle, in one program under 3 MB with no runtime to
   install.
 
 ## Install
@@ -45,6 +48,7 @@ ask.
 
 | Keys | Does |
 | --- | --- |
+| Alt+Space | Open Pop; type, then Enter. Ctrl+K lists what a result can do, `?` the prefixes |
 | Win+Alt+O | Open or close the Blob |
 | Win+Alt+Z | Move keyboard focus to the Bar; arrows move, Enter opens, Escape leaves |
 

@@ -287,6 +287,77 @@ impl PuffConfig {
     }
 }
 
+/// Mochi Pop, the launcher.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PopConfig {
+    /// False switches Pop off: no window, no index, and `pop.open` does nothing.
+    pub enabled: bool,
+    /// Where files come from: `auto`, `everything`, `windows` or `off`.
+    pub files: Spanned<String>,
+    /// Bookmarks, history and profiles of the browsers installed.
+    pub browsers: bool,
+    /// Remember what is picked and rank it higher next time.
+    pub learn: bool,
+    /// Web shortcuts: keyword to address, `{query}` standing for what is typed after the keyword.
+    pub web: BTreeMap<String, Spanned<String>>,
+    /// The web shortcut offered when a query matches little; empty for none.
+    pub search: Spanned<String>,
+    /// Snippets: name to text, pasted into the window that was in front.
+    pub snippets: BTreeMap<String, Spanned<String>>,
+    /// Scripts: keyword to command line, `{args}` standing for what is typed after the keyword.
+    pub scripts: BTreeMap<String, Spanned<String>>,
+    /// Width of Pop's window, in DIPs.
+    pub width: Spanned<f32>,
+    /// Results shown at once; more scroll.
+    pub rows: Spanned<i64>,
+}
+
+/// Pop's web shortcuts when mochi.toml lists none.
+pub const POP_WEB: [(&str, &str); 5] = [
+    ("ddg", "https://duckduckgo.com/?q={query}"),
+    ("g", "https://www.google.com/search?q={query}"),
+    ("gh", "https://github.com/search?q={query}"),
+    ("w", "https://en.wikipedia.org/w/index.php?search={query}"),
+    ("yt", "https://www.youtube.com/results?search_query={query}"),
+];
+
+impl Default for PopConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            files: spanned("auto".into()),
+            browsers: true,
+            learn: true,
+            web: POP_WEB.iter().map(|(key, url)| (key.to_string(), spanned(url.to_string()))).collect(),
+            search: spanned("g".into()),
+            snippets: BTreeMap::new(),
+            scripts: BTreeMap::new(),
+            width: spanned(640.0),
+            rows: spanned(8),
+        }
+    }
+}
+
+impl PopConfig {
+    pub const FILES: [&'static str; 4] = ["auto", "everything", "windows", "off"];
+
+    pub fn files(&self) -> crate::events::PopFiles {
+        use crate::events::PopFiles;
+        match self.files.get_ref().as_str() {
+            "everything" => PopFiles::Everything,
+            "windows" => PopFiles::Windows,
+            "off" => PopFiles::Off,
+            _ => PopFiles::Auto,
+        }
+    }
+
+    /// Results shown at once; `Config::parse` has checked the range.
+    pub fn rows(&self) -> usize {
+        (*self.rows.get_ref()).clamp(4, 12) as usize
+    }
+}
+
 /// When Mochi Fresh looks for a newer Mochi.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -346,6 +417,7 @@ pub struct Config {
     pub bit: BTreeMap<String, Spanned<toml::Table>>,
     pub blob: BlobConfig,
     pub puff: PuffConfig,
+    pub pop: PopConfig,
     pub fresh: FreshConfig,
     pub glaze: GlazeConfig,
     /// Command name to shortcut, e.g. `"bar.focus" = "Win+Alt+Z"`.
@@ -357,12 +429,14 @@ impl Default for Config {
         let mut keys = BTreeMap::new();
         keys.insert("bar.focus".to_string(), spanned("Win+Alt+Z".to_string()));
         keys.insert("blob.open".to_string(), spanned("Win+Alt+O".to_string()));
+        keys.insert("pop.open".to_string(), spanned("Alt+Space".to_string()));
         Self {
             flavour: None,
             bar: BTreeMap::from([("main".to_string(), BarConfig::default())]),
             bit: BTreeMap::new(),
             blob: BlobConfig::default(),
             puff: PuffConfig::default(),
+            pop: PopConfig::default(),
             fresh: FreshConfig::default(),
             glaze: GlazeConfig::default(),
             keys,
@@ -404,6 +478,7 @@ impl Config {
         }
         self.check_blob(text)?;
         self.check_puff(text)?;
+        self.check_pop(text)?;
         let glaze = &self.glaze;
         range(&glaze.radius, "radius", 0.0, 48.0)?;
         range(&glaze.gap, "gap", 0.0, 32.0)?;
@@ -430,6 +505,97 @@ impl Config {
     /// Whether some Bar holds the Blob; without one the `[blob]` table is checked but unused.
     pub fn has_blob(&self) -> bool {
         self.bar.values().any(BarConfig::has_blob)
+    }
+
+    /// What the Pop service indexes and offers; the Bits on the Bars and in the Blob become `bit.<id>.open`.
+    pub fn pop_settings(&self) -> crate::events::PopSettings {
+        let pop = &self.pop;
+        let pairs = |map: &BTreeMap<String, Spanned<String>>| -> Vec<(String, String)> {
+            map.iter().map(|(key, value)| (key.clone(), value.get_ref().clone())).collect()
+        };
+        let mut bits: Vec<String> = Vec::new();
+        let ids = self
+            .bar
+            .values()
+            .flat_map(BarConfig::bit_ids)
+            .chain(self.has_blob().then(|| self.blob.bit_ids()).into_iter().flatten());
+        for id in ids {
+            if !bits.contains(id.get_ref()) {
+                bits.push(id.get_ref().clone());
+            }
+        }
+        crate::events::PopSettings {
+            files: pop.files(),
+            browsers: pop.browsers,
+            learn: pop.learn,
+            web: pairs(&pop.web),
+            search: Some(pop.search.get_ref().clone()).filter(|keyword| !keyword.is_empty()),
+            snippets: pairs(&pop.snippets),
+            scripts: pairs(&pop.scripts),
+            bits,
+        }
+    }
+
+    fn check_pop(&self, text: &str) -> Result<(), ConfigError> {
+        let at = |value: &Spanned<String>, message: String| ConfigError::at(text, value.span().start, message);
+        let pop = &self.pop;
+        if !PopConfig::FILES.contains(&pop.files.get_ref().as_str()) {
+            return Err(at(
+                &pop.files,
+                format!("files must be one of {}, not \"{}\"", PopConfig::FILES.join(", "), pop.files.get_ref()),
+            ));
+        }
+        let keyword_problem = |keyword: &str| -> Option<String> {
+            if keyword.is_empty() || keyword.chars().any(char::is_whitespace) {
+                Some(format!("\"{keyword}\" must be one word"))
+            } else if keyword.starts_with(|c| crate::pop::PREFIXES.iter().any(|(prefix, _, _)| *prefix == c)) {
+                Some(format!("\"{keyword}\" starts with one of Pop's prefixes"))
+            } else {
+                None
+            }
+        };
+        for (keyword, address) in &pop.web {
+            if let Some(problem) = keyword_problem(keyword) {
+                return Err(at(address, problem));
+            }
+            let url = address.get_ref();
+            if !(url.starts_with("https://") || url.starts_with("http://")) || !url.contains("{query}") {
+                return Err(at(address, format!("\"{keyword}\" needs an http:// or https:// address with {{query}}")));
+            }
+        }
+        for (keyword, line) in &pop.scripts {
+            if let Some(problem) = keyword_problem(keyword) {
+                return Err(at(line, problem));
+            }
+            if pop.web.contains_key(keyword) {
+                return Err(at(line, format!("\"{keyword}\" is already a web shortcut")));
+            }
+            if line.get_ref().trim().is_empty() {
+                return Err(at(line, format!("\"{keyword}\" needs a command line")));
+            }
+        }
+        for (name, snippet) in &pop.snippets {
+            if name.trim().is_empty() || snippet.get_ref().is_empty() {
+                return Err(at(snippet, "a snippet needs a name and text".into()));
+            }
+        }
+        let search = pop.search.get_ref();
+        if !search.is_empty() && !pop.web.contains_key(search) {
+            return Err(at(&pop.search, format!("search must be one of the web shortcuts or \"\", not \"{search}\"")));
+        }
+        let width = *pop.width.get_ref();
+        if !(480.0..=960.0).contains(&width) {
+            return Err(ConfigError::at(
+                text,
+                pop.width.span().start,
+                format!("width must be from 480 to 960, not {width}"),
+            ));
+        }
+        let rows = *pop.rows.get_ref();
+        if !(4..=12).contains(&rows) {
+            return Err(ConfigError::at(text, pop.rows.span().start, format!("rows must be from 4 to 12, not {rows}")));
+        }
+        Ok(())
     }
 
     fn check_puff(&self, text: &str) -> Result<(), ConfigError> {
@@ -559,6 +725,23 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # stay = "2s"
 # hide_windows = true           # take the volume keys, so Windows' own volume pop-up stays hidden
 
+# [pop]                         # the launcher, on the pop.open shortcut (Alt+Space)
+# enabled = true
+# files = "auto"                # auto (Everything when it runs, else Windows' index) | everything | windows | off
+# browsers = true               # bookmarks, history and profiles of the browsers installed
+# learn = true                  # rank what you pick higher next time
+# search = "g"                  # the web shortcut offered when little matches; "" for none
+# width = 640
+# rows = 8
+# [pop.web]                     # keyword = address; `gh mochi` opens it with {query} = mochi
+# ddg = "https://duckduckgo.com/?q={query}"
+# g = "https://www.google.com/search?q={query}"
+# gh = "https://github.com/search?q={query}"
+# w = "https://en.wikipedia.org/w/index.php?search={query}"
+# yt = "https://www.youtube.com/results?search_query={query}"
+# [pop.snippets]                # name = text, pasted into the window in front
+# [pop.scripts]                 # keyword = command line; {args} is what you type after the keyword
+
 # [fresh]
 # check = "manual"              # manual | daily: look for a newer Mochi on GitHub once a day
 
@@ -574,6 +757,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # [keys]
 # "bar.focus" = "Win+Alt+Z"
 # "blob.open" = "Win+Alt+O"
+# "pop.open" = "Alt+Space"
 
 # [bit.clock]
 # format = "HH:mm  ddd d MMM"   # Windows date and time pictures
@@ -756,6 +940,54 @@ radius = 14
                 assert_eq!(error.line, line, "{text:?}: {error}");
             }
             assert!(error.message.contains(words), "{text:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn pop_options() {
+        use crate::events::PopFiles;
+        let config = Config::default();
+        assert!(config.pop.enabled);
+        let settings = config.pop_settings();
+        assert_eq!(settings.files, PopFiles::Auto);
+        assert_eq!(settings.search.as_deref(), Some("g"));
+        assert_eq!(settings.web.len(), POP_WEB.len());
+        assert_eq!(
+            settings.bits,
+            ["window", "system", "clock", "power", "media", "calendar", "timers", "clipboard", "pocket"]
+        );
+        assert_eq!(config.keys["pop.open"].get_ref(), "Alt+Space");
+
+        let config = Config::parse(concat!(
+            "[pop]\nfiles = \"windows\"\nsearch = \"\"\nrows = 5\n",
+            "[pop.web]\nmdn = \"https://developer.mozilla.org/search?q={query}\"\n",
+            "[pop.snippets]\nsig = \"Best regards\"\n",
+            "[pop.scripts]\ndeploy = \"pwsh -File deploy.ps1 {args}\"\n",
+        ))
+        .unwrap();
+        let settings = config.pop_settings();
+        assert_eq!(settings.files, PopFiles::Windows);
+        assert_eq!(settings.search, None);
+        assert_eq!(settings.web, [("mdn".to_string(), "https://developer.mozilla.org/search?q={query}".to_string())]);
+        assert_eq!(settings.snippets, [("sig".to_string(), "Best regards".to_string())]);
+        assert_eq!(settings.scripts[0].0, "deploy");
+        assert_eq!(config.pop.rows(), 5);
+
+        for (text, line, message) in [
+            ("[pop]\nfiles = \"usb\"\n", 2, "files must be one of"),
+            ("[pop]\nsearch = \"bing\"\n", 2, "search must be one of"),
+            ("[pop]\nwidth = 100\n", 2, "width must be from 480"),
+            ("[pop]\nrows = 30\n", 2, "rows must be from 4"),
+            ("[pop.web]\ngh = \"https://github.com\"\n", 2, "{query}"),
+            ("[pop.web]\n\"my site\" = \"https://x.org/?q={query}\"\n", 2, "one word"),
+            ("[pop.web]\n\">x\" = \"https://x.org/?q={query}\"\n", 2, "prefixes"),
+            ("[pop.scripts]\ngh = \"echo {args}\"\n", 2, "already a web shortcut"),
+            ("[pop.scripts]\nnothing = \" \"\n", 2, "needs a command line"),
+            ("[pop]\nfast = true\n", 2, "unknown field"),
+        ] {
+            let error = Config::parse(text).unwrap_err();
+            assert_eq!(error.line, line, "{text}");
+            assert!(error.message.contains(message), "{text}: {}", error.message);
         }
     }
 

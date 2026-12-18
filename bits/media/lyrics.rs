@@ -1,6 +1,6 @@
 //! Lyrics from lrclib.net's answer: synced LRC lines with their start times, or plain lines, and which line is due.
 
-use crate::json::{self, Json};
+use mochi_core::json::{self, Json};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lyrics {

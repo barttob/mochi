@@ -198,6 +198,18 @@ impl Drop for ClipboardWatcher {
     }
 }
 
+/// Puts `text` on the clipboard as Unicode text, with `owner` (a window of the calling thread) as the clipboard's
+/// window. A clipboard watcher reports it like any other copy.
+pub fn put_text(owner: &crate::window::Window, text: &str) -> crate::Result<()> {
+    let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: a u16 slice is readable as twice as many bytes.
+    let bytes = unsafe { std::slice::from_raw_parts(units.as_ptr().cast::<u8>(), units.len() * 2) };
+    let _open = Opened::new(owner.hwnd())?;
+    // SAFETY: the clipboard is open for `owner`.
+    unsafe { EmptyClipboard() }?;
+    put(CF_UNICODETEXT, bytes)
+}
+
 /// Encrypts `data` for the current user (DPAPI); only this user on this machine can decrypt it.
 pub fn protect(data: &[u8]) -> crate::Result<Vec<u8>> {
     let input = blob(data)?;
@@ -241,7 +253,7 @@ impl Opened {
     fn new(hwnd: HWND) -> crate::Result<Self> {
         let mut tries = 0;
         loop {
-            // SAFETY: `hwnd` is the watcher's own window.
+            // SAFETY: `hwnd` is a window of this thread.
             match unsafe { OpenClipboard(Some(hwnd)) } {
                 Ok(()) => return Ok(Self),
                 Err(error) if tries + 1 >= OPEN_TRIES => return Err(error),

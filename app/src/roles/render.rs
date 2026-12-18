@@ -1,5 +1,5 @@
-//! The render role: draws Bits, the Blob's looks and Puff's pop-ups with sample data into PNG files, for visual checks
-//! and tests.
+//! The render role: draws Bits, the Blob's looks, Puff's pop-ups and Pop with sample data into PNG files, for visual
+//! checks and tests.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -9,6 +9,7 @@ use mochi_bits::{Bit, BitContext, KINDS, Kind};
 use mochi_blob::geometry::{self, Boxed};
 use mochi_blob::logic::{Mode, Sourced};
 use mochi_blob::view;
+use mochi_core::geometry::Rect;
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Palette, Rgba, Scheme, Theme};
 use mochi_ui::{DrawOp, Laid, Measure, RectF, layout};
@@ -43,10 +44,16 @@ pub fn run(options: RenderOptions) -> crate::Result {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    if options.bit.as_deref() == Some("pop") {
+        for path in render_pop(&theme, &measure, scale, &out)? {
+            println!("{}", path.display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let kinds: Vec<&Kind> = match &options.bit {
         Some(name) => vec![
             mochi_bits::resolve::kind(name)
-                .ok_or_else(|| format!("there is no Bit kind '{name}' (or 'blob' or 'puff' for their looks)"))?,
+                .ok_or_else(|| format!("there is no Bit kind '{name}' (or 'blob', 'puff' or 'pop' for their looks)"))?,
         ],
         None => KINDS.iter().collect(),
     };
@@ -190,6 +197,39 @@ fn render_puff(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
     Ok(paths)
 }
 
+/// Pop's sample looks, named, each with its width as Pop's window on `work` at `scale` would show it.
+pub fn pop_looks(
+    theme: &Theme,
+    measure: &dyn Measure,
+    work: Rect,
+    scale: f32,
+) -> Vec<(&'static str, f32, mochi_pop::view::Look)> {
+    mochi_pop::view::samples()
+        .into_iter()
+        .map(|(name, snapshot)| {
+            let width = mochi_pop::geometry::width(work, scale, f32::from(snapshot.width));
+            (name, width, mochi_pop::view::look(&snapshot.state, snapshot.hover, width, theme, measure))
+        })
+        .collect()
+}
+
+fn render_pop(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    // A full HD screen's work area at this scale: room for every sample's own width.
+    let work = Rect::new(0, 0, (1920.0 * scale) as i32, (1032.0 * scale) as i32);
+    for (name, width, look) in pop_looks(theme, measure, work, scale) {
+        let bounds = RectF::new(0.0, 0.0, width, look.height);
+        let p = &theme.palette;
+        let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
+        ops.extend(look.ops);
+        ops.push(DrawOp::Stroke { rect: bounds.inset(0.5), radius: theme.radius, colour: p.border, width: 1.0 });
+        let path = out.join(format!("pop-{name}@{}.png", (scale * 100.0).round()));
+        render_png(&ops, width, look.height, scale, None, &path)?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
 fn render(
     kind: &Kind,
     open: bool,
@@ -303,6 +343,57 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for scale in [1.0, 1.5, 2.0] {
             for path in render_puff(&theme, &measure, scale, &dir).unwrap() {
+                let bytes = std::fs::read(&path).unwrap();
+                assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() > 200, "{}", path.display());
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pop_looks_keep_their_rows_inside_and_grow_up_to_rows() {
+        let measure = TextMeasurer::new().unwrap();
+        // A small screen (1280 × 720 pixels), where Pop gets narrower at 200%.
+        let work = Rect::new(0, 0, 1280, 680);
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let theme = sample_theme(scheme);
+            for scale in [1.0, 1.5, 2.0] {
+                for (name, width, look) in pop_looks(&theme, &measure, work, scale) {
+                    assert!(width * scale <= 1280.0, "{name} at {scale}: {width} DIPs wide");
+                    let inside = |r: RectF| {
+                        r.x >= 0.0 && r.y >= 0.0 && r.right() <= width + 0.5 && r.bottom() <= look.height + 0.5
+                    };
+                    for op in &look.ops {
+                        let rect = match op {
+                            DrawOp::Fill { rect, .. } | DrawOp::Stroke { rect, .. } | DrawOp::Text { rect, .. } => rect,
+                            DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
+                        };
+                        assert!(inside(*rect), "{name} at {scale}: {op:?} sticks out");
+                    }
+                    for row in &look.rows {
+                        assert!(inside(row.rect), "{name} at {scale}: row {} at {:?}", row.index, row.rect);
+                    }
+                }
+            }
+        }
+        let theme = sample_theme(Scheme::Dark);
+        let (_, sample) = mochi_pop::view::samples().into_iter().find(|(name, _)| *name == "mixed").unwrap();
+        let rows = sample.state.rows;
+        let mut last = 0.0;
+        for count in 0..rows + 4 {
+            let mut snapshot = sample.clone();
+            snapshot.state.items = sample.state.items.iter().cycle().take(count).cloned().collect();
+            snapshot.state.selected = 0;
+            let look = snapshot.look(&theme, &measure);
+            assert_eq!(look.rows.len(), count.min(rows), "{count} results");
+            assert!(look.height > last || count > rows, "{count} results: {} DIPs tall", look.height);
+            assert!(look.height <= mochi_pop::view::height(rows));
+            last = look.height;
+        }
+        let dir = std::env::temp_dir().join(format!("mochi-render-pop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for scale in [1.0, 1.5, 2.0] {
+            for path in render_pop(&theme, &measure, scale, &dir).unwrap() {
                 let bytes = std::fs::read(&path).unwrap();
                 assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() > 200, "{}", path.display());
             }
