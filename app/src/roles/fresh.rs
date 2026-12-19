@@ -4,8 +4,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use mochi_core::config::Config;
-use mochi_glaze::Theme;
+use mochi_core::config::{Config, GlazeConfig};
+use mochi_glaze::{Palette, Theme};
 use mochi_windows::{colours, system};
 
 use crate::args::ReleaseCommand;
@@ -18,20 +18,28 @@ pub fn is_setup_name(stem: &str) -> bool {
     stem.to_ascii_lowercase().ends_with("setup")
 }
 
-/// The theme the user's mochi.toml asks for, or the default one when it is missing or broken.
+/// Windows' colours as Mochi's own windows use them; the wallpaper's is not looked for.
+fn system_colours() -> SystemColours {
+    SystemColours { dark: colours::dark_mode(), accent: colours::accent(), wallpaper: None }
+}
+
+/// The theme the user's mochi.toml asks for, its flavour included, or the default one when it is missing or broken.
 fn current_theme() -> Theme {
-    let config = paths::config()
+    let glaze = paths::config()
         .ok()
         .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|text| Config::parse(&text).ok())
+        .filter(|text| Config::parse(text).is_ok())
+        .and_then(|text| Config::with_profiles(&text, &[]).ok())
+        .map(|(config, _)| config.glaze)
         .unwrap_or_default();
-    let system = SystemColours { dark: colours::dark_mode(), accent: colours::accent(), wallpaper: None };
-    theme(&config.glaze, &system, system::animations_enabled())
+    theme(&glaze, &system_colours(), system::animations_enabled())
 }
 
 pub fn tune() -> crate::Result {
     mochi_fresh::crash::install("tune");
-    mochi_tune::run_tune(paths::config()?, current_theme())?;
+    let system = system_colours();
+    let palette: Box<dyn Fn(&GlazeConfig) -> Palette> = Box::new(move |glaze| theme(glaze, &system, false).palette);
+    mochi_tune::run_tune(paths::config()?, current_theme(), palette)?;
     Ok(ExitCode::SUCCESS)
 }
 

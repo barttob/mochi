@@ -1,8 +1,9 @@
 //! Profiles: `[profile.<name>]` tables that change some settings while the screens, the time or the app in front match.
 //!
 //! A profile's conditions all have to hold for it to apply; its changes are laid over the everyday settings table by
-//! table, in file order when several apply. Laying over works on the TOML tables and writes them back as text, so
-//! the result is checked by `Config::parse` and `bits::resolve` like any mochi.toml.
+//! table, in file order when several apply, and the chosen flavour goes under them all. Laying over works on the
+//! TOML tables and writes them back as text, so the result is checked by `Config::parse` and `bits::resolve` like any
+//! mochi.toml.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -10,8 +11,9 @@ use std::fmt::Write as _;
 use serde::Deserialize;
 use toml::{Spanned, Table, Value};
 
-use crate::config::{Config, ConfigError, line_of};
+use crate::config::{Config, ConfigError, line_of, toml_error};
 use crate::edit::string;
+use crate::flavour;
 use crate::pings::QuietHours;
 
 /// The tables a profile may change.
@@ -144,11 +146,15 @@ pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// The profile tables of mochi.toml with their places, read apart from the rest.
+/// The profile and flavour tables of mochi.toml with their places, read apart from the rest.
 #[derive(Default, Deserialize)]
-struct Profiles {
+struct Layers {
     #[serde(default)]
     profile: BTreeMap<String, Spanned<Table>>,
+    #[serde(default)]
+    flavour: Option<Spanned<String>>,
+    #[serde(default)]
+    flavours: BTreeMap<String, Spanned<Table>>,
 }
 
 impl Config {
@@ -159,53 +165,29 @@ impl Config {
         tables.into_iter().filter_map(|(name, table)| Profile::read(name, table.get_ref()).ok()).collect()
     }
 
-    /// The settings in `text` with the named profiles laid over in the order given, and the mochi.toml text they
-    /// parse from (no `profile` tables in it), for `bits::resolve::resolve`. Errors name the profile and the line of
-    /// its table.
+    /// The settings in `text` with the chosen flavour laid under and the named profiles laid over in the order
+    /// given, and the mochi.toml text they parse from (no `profile`, `flavour` or `flavours` in it), for
+    /// `bits::resolve::resolve`. With no names these are the everyday settings in effect. Errors name the profile
+    /// (or the flavour) and the line of its table.
     pub fn with_profiles(text: &str, names: &[&str]) -> Result<(Config, String), ConfigError> {
-        let toml_error = |error: toml::de::Error| ConfigError {
-            line: error.span().map_or(0, |span| line_of(text, span.start)),
-            message: error.message().trim().to_string(),
-        };
-        let mut settings: Table = toml::from_str(text).map_err(toml_error)?;
-        settings.remove("profile");
-        let profiles: Profiles =
-            if names.is_empty() { Profiles::default() } else { toml::from_str(text).map_err(toml_error)? };
-        let line = |name: &str| profiles.profile.get(name).map_or(0, |table| line_of(text, table.span().start));
+        let settings: Table = toml::from_str(text).map_err(|error| toml_error(text, error))?;
+        let layers: Layers = toml::from_str(text).map_err(|error| toml_error(text, error))?;
+        let line = |name: &str| layers.profile.get(name).map_or(0, |table| line_of(text, table.span().start));
+        let mut profiles = Vec::with_capacity(names.len());
         for name in names {
             let blame =
                 |message: String| ConfigError { line: line(name), message: format!("profile \"{name}\": {message}") };
-            let table = profiles.profile.get(*name).ok_or_else(|| blame("there is no such profile".into()))?;
-            let table = table.get_ref();
-            Profile::read(name, table).map_err(blame)?;
-            for change in CHANGES {
-                let Some(Value::Table(changes)) = table.get(change) else { continue };
-                if !settings.contains_key(change) {
-                    match change {
-                        "bar" => {
-                            settings.insert(
-                                "bar".into(),
-                                Value::Table(Table::from_iter([("main".into(), Value::Table(Table::new()))])),
-                            );
-                        }
-                        "keys" => {
-                            let keys = Config::default()
-                                .keys
-                                .into_iter()
-                                .map(|(command, key)| (command, Value::String(key.into_inner())));
-                            settings.insert("keys".into(), Value::Table(keys.collect()));
-                        }
-                        _ => {}
-                    }
-                }
-                merge(settings.entry(change).or_insert_with(|| Value::Table(Table::new())), changes);
-            }
+            let table = layers.profile.get(*name).ok_or_else(|| blame("there is no such profile".into()))?;
+            Profile::read(name, table.get_ref()).map_err(blame)?;
+            profiles.push(table.get_ref());
         }
-        let merged = write(&settings);
-        let config = Config::parse(&merged).map_err(|error| match names {
-            [] => ConfigError { line: 0, message: error.message },
-            [name] => ConfigError { line: line(name), message: format!("profile \"{name}\": {}", error.message) },
-            [.., last] => ConfigError {
+        let chosen = flavour::chosen(text, layers.flavour.as_ref(), &layers.flavours)?;
+        let merged = layer(settings, chosen.as_ref().map(|chosen| &chosen.changes), &profiles);
+        let config = Config::parse(&merged).map_err(|error| match (names, &chosen) {
+            ([], None) => ConfigError { line: 0, message: error.message },
+            ([], Some(chosen)) => chosen.blame(text, &merged, error),
+            ([name], _) => ConfigError { line: line(name), message: format!("profile \"{name}\": {}", error.message) },
+            ([.., last], _) => ConfigError {
                 line: line(last),
                 message: format!("profiles {} together: {}", names.join(", "), error.message),
             },
@@ -227,8 +209,50 @@ impl Config {
     }
 }
 
+/// mochi.toml text for `settings` with a flavour's `changes` laid under and each of the `profiles`' changes laid
+/// over in order; `profile`, `flavour` and `flavours` are left out.
+pub(crate) fn layer(mut settings: Table, flavour: Option<&Table>, profiles: &[&Table]) -> String {
+    for key in ["profile", "flavour", "flavours"] {
+        settings.remove(key);
+    }
+    if let Some(changes) = flavour {
+        flavour::lay_under(&mut settings, changes);
+    }
+    for profile in profiles {
+        for change in CHANGES {
+            let Some(Value::Table(changes)) = profile.get(change) else { continue };
+            if !settings.contains_key(change) {
+                match change {
+                    "bar" => {
+                        settings.insert("bar".into(), main_bar());
+                    }
+                    "keys" => {
+                        settings.insert("keys".into(), Value::Table(default_keys()));
+                    }
+                    _ => {}
+                }
+            }
+            merge(settings.entry(change).or_insert_with(|| Value::Table(Table::new())), changes);
+        }
+    }
+    if let Some(Value::Table(bar)) = flavour.and_then(|changes| changes.get("bar")) {
+        flavour::lay_under_bars(&mut settings, bar);
+    }
+    write(&settings)
+}
+
+/// The `bar` table when none is written: the default main Bar alone.
+pub(crate) fn main_bar() -> Value {
+    Value::Table(Table::from_iter([("main".into(), Value::Table(Table::new()))]))
+}
+
+/// The default shortcuts as a `[keys]` table.
+pub(crate) fn default_keys() -> Table {
+    Config::default().keys.into_iter().map(|(command, key)| (command, Value::String(key.into_inner()))).collect()
+}
+
 /// Lays `changes` over `base`: tables in both are merged, anything else is replaced whole.
-fn merge(base: &mut Value, changes: &Table) {
+pub(crate) fn merge(base: &mut Value, changes: &Table) {
     let Value::Table(base) = base else {
         *base = Value::Table(changes.clone());
         return;
@@ -244,13 +268,14 @@ fn merge(base: &mut Value, changes: &Table) {
 }
 
 /// mochi.toml text for `table`: its values first, then a `[header]` for every table inside, however deep.
-fn write(table: &Table) -> String {
+pub(crate) fn write(table: &Table) -> String {
     let mut out = String::new();
     write_table(&mut out, &mut Vec::new(), table);
     out
 }
 
-fn write_table(out: &mut String, path: &mut Vec<String>, table: &Table) {
+/// `table` written under `[path]` (keys already in `key_text` form), then every table inside it.
+pub(crate) fn write_table(out: &mut String, path: &mut Vec<String>, table: &Table) {
     if !path.is_empty() {
         let _ = writeln!(out, "[{}]", path.join("."));
     }
@@ -267,7 +292,7 @@ fn write_table(out: &mut String, path: &mut Vec<String>, table: &Table) {
 }
 
 /// A key bare when TOML allows it, else quoted.
-fn key_text(key: &str) -> String {
+pub(crate) fn key_text(key: &str) -> String {
     if valid_name(key) { key.to_string() } else { string(key) }
 }
 

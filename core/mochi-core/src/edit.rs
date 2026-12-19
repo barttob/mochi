@@ -153,6 +153,63 @@ pub fn remove_table(text: &str, table: &str) -> String {
     join(&lines, eol(text))
 }
 
+/// `text` with `key = value` among the keys before the first table (such as `flavour`): replaces the key's line
+/// when there is one, keeping its comment, else adds the line after the file's opening comments.
+pub fn set_root(text: &str, key: &str, value: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let end = lines
+        .iter()
+        .position(|line| header(line).is_some() || line.trim_start().starts_with("[["))
+        .unwrap_or(lines.len());
+    match root_key(&lines, end, key) {
+        Some(at) => {
+            let line = format!("{}{key} = {value}{}", indentation(&lines[at]), comment_tail(&lines[at]));
+            lines[at] = line;
+        }
+        None => {
+            // After the comments that open the file and a blank line, so they stay a heading.
+            let opening = lines[..end].iter().take_while(|l| l.trim_start().starts_with('#')).count();
+            let mut at = opening;
+            if opening > 0 && lines.get(at).is_some_and(|l| l.trim().is_empty()) {
+                at += 1;
+            }
+            lines.insert(at, format!("{key} = {value}"));
+            if at == opening && opening > 0 {
+                lines.insert(at, String::new());
+                at += 1;
+            }
+            if lines.get(at + 1).is_some_and(|l| header(l).is_some()) {
+                lines.insert(at + 1, String::new());
+            }
+        }
+    }
+    join(&lines, eol(text))
+}
+
+/// `text` without the root key `key`; unchanged when it is not there.
+pub fn remove_root(text: &str, key: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let end = lines
+        .iter()
+        .position(|line| header(line).is_some() || line.trim_start().starts_with("[["))
+        .unwrap_or(lines.len());
+    let Some(at) = root_key(&lines, end, key) else { return text.to_string() };
+    lines.remove(at);
+    let blank = |i: usize| lines.get(i).is_some_and(|l: &String| l.trim().is_empty());
+    if blank(at) && (at == 0 || blank(at - 1)) {
+        lines.remove(at);
+    }
+    join(&lines, eol(text))
+}
+
+/// The line of root key `key` (one line values only, as root keys in mochi.toml are), before line `end`.
+fn root_key(lines: &[String], end: usize, key: &str) -> Option<usize> {
+    lines[..end].iter().position(|line| {
+        let code = strip_comment(line);
+        code.split_once('=').is_some_and(|(name, _)| name.trim().trim_matches('"') == key)
+    })
+}
+
 /// TOML literal for a string.
 pub fn string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
@@ -323,6 +380,24 @@ mod tests {
     use crate::config::Config;
 
     const FILE: &str = "# my settings\n[bar.main]\nright = [\"clock\"]   # just the clock\n\n[blob]\n# the island\nstyle = \"pill\"\nbits = [\n  \"media\",\n  \"timers\", # later\n]\n\n[keys]\n\"blob.open\" = \"Win+Alt+O\"\n";
+
+    #[test]
+    fn root_keys_go_before_every_table() {
+        let out = set_root(FILE, "flavour", &string("kuro"));
+        assert!(out.starts_with("# my settings\n\nflavour = \"kuro\"\n\n[bar.main]\n"), "{out}");
+        let again = set_root(&out, "flavour", &string("mochi"));
+        assert_eq!(again, out.replace("kuro", "mochi"), "replaced in place");
+        assert_eq!(remove_root(&out, "flavour"), "# my settings\n\n".to_string() + &FILE[14..]);
+        assert_eq!(set_root("", "flavour", "\"a\""), "flavour = \"a\"\n");
+        assert_eq!(set_root("[glaze]\n", "flavour", "\"a\""), "flavour = \"a\"\n\n[glaze]\n");
+        assert_eq!(set_root("# c\n\n[glaze]\n", "flavour", "\"a\""), "# c\n\nflavour = \"a\"\n\n[glaze]\n");
+        let commented = "flavour = \"kuro\" # dark\r\n[glaze]\r\nflavour = 1\r\n";
+        assert_eq!(
+            set_root(commented, "flavour", "\"yuzu\""),
+            "flavour = \"yuzu\" # dark\r\n[glaze]\r\nflavour = 1\r\n"
+        );
+        assert_eq!(remove_root("[glaze]\nflavour = 1\n", "flavour"), "[glaze]\nflavour = 1\n", "only root keys");
+    }
 
     #[test]
     fn replaces_a_value_and_keeps_the_rest() {

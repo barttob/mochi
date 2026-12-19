@@ -21,12 +21,12 @@ const UNINSTALL: Spec =
 
 /// Runs the settings window for `config` (mochi.toml) until it is closed. A second Tune brings the first to the
 /// front instead.
-pub fn run_tune(config: PathBuf, theme: Theme) -> Result<(), String> {
+pub fn run_tune(config: PathBuf, theme: Theme, palette: settings::PaletteFor) -> Result<(), String> {
     if let Some(open) = toplevel::find_by_title(TUNE.title) {
         toplevel::bring_to_front(open);
         return Ok(());
     }
-    kit::run(&TUNE, theme, settings::Settings::new(config, mochi_windows::locale::names()))
+    kit::run(&TUNE, theme, settings::Settings::new(config, mochi_windows::locale::names(), palette))
 }
 
 /// Runs the setup window: Install (with "Start Mochi when I sign in"), then Start Mochi. With `update`, installs at

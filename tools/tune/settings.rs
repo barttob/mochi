@@ -1,5 +1,6 @@
 //! Mochi Tune's settings window: sections of switches and choices that edit mochi.toml, the Bar's layout with a
-//! live preview, shortcuts, profiles, search across every setting, undo, updates and crash reports.
+//! live preview, flavours with their import, export and colour templates, shortcuts, profiles, search across every
+//! setting, undo, updates and crash reports.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -9,11 +10,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use mochi_bits::resolve::resolve;
 use mochi_bits::{Bit, KINDS};
 use mochi_core::command::{Action, BUILT_IN, Invocation};
-use mochi_core::config::{BLOB, Config};
+use mochi_core::config::{BLOB, Config, GlazeConfig};
+use mochi_core::flavour::{self, Flavour};
+use mochi_core::profile::valid_name;
 use mochi_core::time::LocaleNames;
 use mochi_fresh::update::Manifest;
 use mochi_fresh::{crash, install, update};
-use mochi_glaze::TextSize;
+use mochi_glaze::{Palette, TextSize, templates};
 use mochi_ui::{HitTarget, ItemState, Node, Tone, glyph};
 use mochi_windows::shell;
 use mochi_windows::window::{Modifiers, Waker};
@@ -29,6 +32,8 @@ const MAX_REPORTS: usize = 6;
 const MAX_RESULTS: usize = 4;
 /// Changes Undo can take back.
 const MAX_UNDO: usize = 50;
+/// Lines of what an imported flavour would run, shown at once; Next shows the rest.
+const RUNS_PAGE: usize = 8;
 const VK_F: u16 = 0x46;
 const VK_Y: u16 = 0x59;
 const VK_Z: u16 = 0x5A;
@@ -39,6 +44,7 @@ pub(crate) enum Section {
     Elements,
     Layout,
     Style,
+    Flavours,
     Shortcuts,
     Profiles,
     Updates,
@@ -46,11 +52,12 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Elements,
         Self::Layout,
         Self::Style,
+        Self::Flavours,
         Self::Shortcuts,
         Self::Profiles,
         Self::Updates,
@@ -63,6 +70,7 @@ impl Section {
             Self::Elements => "Elements",
             Self::Layout => "Bar layout",
             Self::Style => "Style",
+            Self::Flavours => "Flavours",
             Self::Shortcuts => "Shortcuts",
             Self::Profiles => "Profiles",
             Self::Updates => "Updates",
@@ -130,6 +138,47 @@ impl Entry {
     }
 }
 
+/// A flavour file opened for import, waiting for the user to say yes.
+struct Review {
+    flavour: Flavour,
+    /// Every command it would run and address it would reach.
+    runs: Vec<String>,
+    /// Which page of `runs` shows.
+    page: usize,
+    /// An imported flavour of the same name is there already.
+    replaces: bool,
+}
+
+/// The colours of the theme a `[glaze]` table gives, with Windows' own colours, for the colour templates.
+pub type PaletteFor = Box<dyn Fn(&GlazeConfig) -> Palette>;
+
+/// `text` with its first letter capitalised, for a flavour's name.
+fn title(name: &str) -> String {
+    capital(name)
+}
+
+/// A file in `folder` named `stem.extension`, or `stem-2.extension` and so on when taken; created empty, so no
+/// other file is ever written over.
+fn new_file(folder: &Path, stem: &str, extension: &str) -> io::Result<PathBuf> {
+    std::fs::create_dir_all(folder)?;
+    for n in 1.. {
+        let name = if n == 1 { format!("{stem}.{extension}") } else { format!("{stem}-{n}.{extension}") };
+        let path = folder.join(name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("some number is free")
+}
+
+/// Where Windows Terminal reads Mochi's colour scheme from: its fragments folder for other apps.
+fn terminal_fragment() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    Some(PathBuf::from(local).join("Microsoft\\Windows Terminal\\Fragments\\MochiShell\\mochi.json"))
+}
+
 /// The profile being typed in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct NewProfile {
@@ -161,6 +210,10 @@ fn encode(edit: &Edit) -> String {
             format!("profile:{name}\u{1f}{screens}\u{1f}{time}\u{1f}{apps}")
         }
         Edit::RemoveProfile(name) => format!("unprofile:{name}"),
+        Edit::Flavour(name) => format!("flavour:{name}"),
+        Edit::FlavourLook => "flavour-look:".into(),
+        Edit::Import { name, text } => format!("import:{name}\u{1f}{text}"),
+        Edit::RemoveFlavour(name) => format!("unflavour:{name}"),
     }
 }
 
@@ -212,6 +265,13 @@ fn decode(text: &str) -> Option<Edit> {
             Edit::AddProfile { name, screens, time, apps }
         }
         "unprofile" => Edit::RemoveProfile(rest.into()),
+        "flavour" => Edit::Flavour(rest.into()),
+        "flavour-look" if rest.is_empty() => Edit::FlavourLook,
+        "import" => {
+            let (name, text) = rest.split_once('\u{1f}')?;
+            Edit::Import { name: name.into(), text: text.into() }
+        }
+        "unflavour" => Edit::RemoveFlavour(rest.into()),
         _ => return None,
     })
 }
@@ -291,6 +351,10 @@ fn describe(edit: &Edit) -> String {
         Edit::Reset(setting) => format!("Reset {}", setting_name(setting)),
         Edit::AddProfile { name, .. } => format!("New profile {name}"),
         Edit::RemoveProfile(name) => format!("Removing profile {name}"),
+        Edit::Flavour(name) => format!("Flavour {}", title(name)),
+        Edit::FlavourLook => "Using the flavour's look".into(),
+        Edit::Import { name, .. } => format!("Importing {}", title(name)),
+        Edit::RemoveFlavour(name) => format!("Removing {}", title(name)),
     }
 }
 
@@ -454,6 +518,16 @@ pub(crate) struct Settings {
     /// Each Bit's look on the main Bar, with sample data.
     looks: BTreeMap<String, Node>,
     locale: LocaleNames,
+    palette: PaletteFor,
+    /// The name typed for an export.
+    export_name: String,
+    /// The path typed for an import.
+    import_path: String,
+    review: Option<Review>,
+    /// The last file Tune wrote for the user (an export, a colour template), to show in Explorer.
+    saved: Option<PathBuf>,
+    /// What the last action did, when there is more to say than the window shows.
+    notice: Option<String>,
     updating: Updating,
     reports: Vec<crash::Report>,
     waker: Option<Waker>,
@@ -462,8 +536,8 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    /// Settings for mochi.toml at `path`, nothing read yet; Bits' looks use `locale`.
-    pub fn new(path: PathBuf, locale: LocaleNames) -> Self {
+    /// Settings for mochi.toml at `path`, nothing read yet; Bits' looks use `locale`, colour templates `palette`.
+    pub fn new(path: PathBuf, locale: LocaleNames, palette: PaletteFor) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
             path,
@@ -486,6 +560,12 @@ impl Settings {
             selected: None,
             looks: BTreeMap::new(),
             locale,
+            palette,
+            export_name: String::new(),
+            import_path: String::new(),
+            review: None,
+            saved: None,
+            notice: None,
             updating: Updating::Idle,
             reports: Vec::new(),
             waker: None,
@@ -623,6 +703,7 @@ impl Settings {
     fn open_section(&mut self, section: Section) {
         self.section = section;
         self.message = None;
+        self.notice = None;
         self.query.clear();
         if section == Section::Crashes {
             crash::mark_seen();
@@ -1005,6 +1086,220 @@ impl Settings {
         vec![Entry { words: "crash reports errors send delete folder".into(), node, tall: Some("Crash reports") }]
     }
 
+    /// The folder next to mochi.toml where Tune puts what it writes for the user.
+    fn folder(&self, name: &str) -> PathBuf {
+        self.path.parent().map_or_else(|| PathBuf::from(name), |dir| dir.join(name))
+    }
+
+    fn flavours(&self) -> Vec<Entry> {
+        if let Some(review) = &self.review {
+            return vec![self.review_entry(review)];
+        }
+        let base = &self.base;
+        let current = base.flavour_name();
+        let all = base.flavours();
+        let buttons = all
+            .iter()
+            .map(|f| {
+                let name = title(&f.name);
+                labelled_button(
+                    &name,
+                    format!("Flavour: {name}"),
+                    set(&Edit::Flavour(f.name.clone())),
+                    f.name == current,
+                )
+            })
+            .collect();
+        let mut look =
+            vec![label("Flavour: a look laid under your own settings"), Node::Grid { columns: 5, cells: buttons }];
+        if let Some(chosen) = all.iter().find(|f| f.name == current) {
+            let lines = wrap(&chosen.description, 50).into_iter().map(|l| Node::text(l).tone(Tone::Muted).into());
+            let mut row =
+                vec![Node::Column { children: lines.collect(), gap: Some(0.0), align: mochi_ui::Align::Start }];
+            if !flavour::BUILT_IN.contains(&chosen.name.as_str()) {
+                let action = set(&Edit::RemoveFlavour(chosen.name.clone()));
+                row.push(labelled_button("Remove", format!("Remove the flavour {}", chosen.name), action, false));
+            }
+            look.push(Node::row(row));
+        }
+        let hidden = edits::overridden(&self.text, base);
+        if !hidden.is_empty() {
+            // The key, and its table when that is not obvious: `colour`, `style (blob)`, `edge (bar.main)`.
+            let keys: Vec<String> = hidden
+                .iter()
+                .map(|(table, key)| if table == "glaze" { key.clone() } else { format!("{key} ({table})") })
+                .collect();
+            let sentence = format!("Your own settings hide some of {}'s: {}", title(current), keys.join(", "));
+            look.extend(wrap(&sentence, 64).iter().map(|l| line(l)));
+            look.push(labelled_button(
+                &format!("Use {}'s", title(current)),
+                format!("Remove your own {} so {}'s show", keys.join(", "), title(current)),
+                set(&Edit::FlavourLook),
+                false,
+            ));
+        }
+        let names: Vec<String> = all.iter().map(|f| f.name.clone()).collect();
+        let mut export = vec![
+            label("Share this look as a file"),
+            Node::row([
+                Node::input(&self.export_name, "Name, e.g. my-look", "export-name", 180.0).on_submit("export"),
+                button("Export", Action::command("export"), false),
+            ]),
+        ];
+        if let Some(saved) = &self.saved {
+            export.push(Node::row([
+                Node::text(saved.to_string_lossy()).size(TextSize::Caption).tone(Tone::Muted).max_width(300.0).into(),
+                button("Show it", Action::command("show-saved"), false),
+            ]));
+        }
+        vec![
+            Entry::new(&format!("flavour flavours look theme {}", names.join(" ")), Node::column(look)),
+            Entry::new("export share flavour file look", Node::column(export)),
+            Entry::new(
+                "import open flavour file",
+                Node::column([
+                    label("Import a flavour file: Tune shows what it would run first"),
+                    Node::row([
+                        Node::input(&self.import_path, "Path to a .toml file", "import-path", 280.0)
+                            .on_submit("import-open"),
+                        button("Open", Action::command("import-open"), false),
+                    ]),
+                ]),
+            ),
+            Entry::new(
+                "colours colors templates windows terminal vs code vscode theme scheme",
+                Node::column([
+                    label("These colours in other apps"),
+                    Node::row([
+                        button("Windows Terminal", Action::command("template-terminal"), false),
+                        button("VS Code", Action::command("template-vscode"), false),
+                    ]),
+                ]),
+            ),
+        ]
+    }
+
+    /// What an opened flavour file would change and run, with Import and Cancel.
+    fn review_entry(&self, review: &Review) -> Entry {
+        let f = &review.flavour;
+        let mut out = vec![
+            Node::text(format!("Import the flavour {}?", title(&f.name))).bold().max_width(LINE).into(),
+            line(&f.description),
+        ];
+        let tables: Vec<&str> = f.changes.keys().map(String::as_str).collect();
+        out.push(label(&if tables.is_empty() {
+            "It changes nothing.".to_string()
+        } else {
+            format!("It changes: {}", tables.join(", "))
+        }));
+        if review.runs.is_empty() {
+            out.push(line("It runs no commands and reaches no addresses."));
+        } else {
+            let pages = review.runs.len().div_ceil(RUNS_PAGE);
+            out.push(label(&format!("Everything it would run or reach ({}):", review.runs.len())));
+            out.extend(review.runs.iter().skip(review.page * RUNS_PAGE).take(RUNS_PAGE).map(|run| line(run)));
+            if pages > 1 {
+                out.push(Node::row([
+                    caption(&format!("Page {} of {pages}", review.page + 1)),
+                    button("Next", Action::command("review-next"), false),
+                ]));
+            }
+        }
+        if review.replaces {
+            out.push(
+                Node::text(format!("It replaces the flavour {} you have.", title(&f.name))).tone(Tone::Warning).into(),
+            );
+        }
+        out.push(Node::row([
+            labelled_button(
+                "Import and use",
+                format!("Import and use {}", f.name),
+                Action::command("import-yes"),
+                true,
+            ),
+            button("Cancel", Action::command("import-no"), false),
+        ]));
+        let node = Node::Column { children: out, gap: Some(8.0), align: mochi_ui::Align::Start };
+        Entry::new("import flavour", node)
+    }
+
+    /// Opens the flavour file typed for import and shows what it would do.
+    fn open_import(&mut self) {
+        let path = self.import_path.trim().trim_matches('"').to_string();
+        if path.is_empty() {
+            self.message = Some("Type the path of a flavour file first.".into());
+            return;
+        }
+        let read = std::fs::read_to_string(&path).map_err(|e| format!("Cannot read {path}: {e}"));
+        match read.and_then(|text| {
+            flavour::read_file(&text)
+                .map_err(|e| format!("{path}: {}", e.to_string().replacen("mochi.toml", "flavour file", 1)))
+        }) {
+            Ok(f) => {
+                let replaces = self.base.flavours.contains_key(&f.name);
+                self.review = Some(Review { runs: flavour::runs(&f), flavour: f, page: 0, replaces });
+                self.message = None;
+                self.notice = None;
+            }
+            Err(e) => self.message = Some(e),
+        }
+    }
+
+    /// Writes the current look to a new flavour file next to mochi.toml.
+    fn export(&mut self) {
+        let name = self.export_name.trim().to_string();
+        if !valid_name(&name) || flavour::BUILT_IN.contains(&name.as_str()) {
+            self.message =
+                Some("Name it with one word of letters, digits, - and _, not a built-in flavour's name.".into());
+            return;
+        }
+        let saved = flavour::export(&self.text, &name, "A look exported from Mochi Tune")
+            .map_err(|e| e.to_string())
+            .and_then(|f| {
+                let path = new_file(&self.folder("flavours"), &name, "toml").map_err(|e| e.to_string())?;
+                write_atomically(&path, &flavour::file_text(&f)).map_err(|e| e.to_string())?;
+                Ok(path)
+            });
+        match saved {
+            Ok(path) => {
+                self.notice = Some(format!("Saved {}: anyone can import it in Tune.", path.display()));
+                self.saved = Some(path);
+                self.export_name.clear();
+                self.message = None;
+            }
+            Err(e) => self.message = Some(format!("Cannot export: {e}")),
+        }
+    }
+
+    /// Writes the colours in use as a colour scheme for Windows Terminal, or settings for VS Code.
+    fn template(&mut self, terminal: bool) {
+        let palette = (self.palette)(&self.config.glaze);
+        let written = if terminal {
+            terminal_fragment().ok_or_else(|| "Cannot find the local app data folder".to_string()).and_then(|path| {
+                write_atomically(&path, &templates::windows_terminal("Mochi Shell", &palette))
+                    .map(|()| path)
+                    .map_err(|e| e.to_string())
+            })
+        } else {
+            let path = self.folder("templates").join("vscode-colours.json");
+            write_atomically(&path, &templates::vscode(&palette)).map(|()| path).map_err(|e| e.to_string())
+        };
+        match written {
+            Ok(path) => {
+                self.notice = Some(if terminal {
+                    "Windows Terminal now has a colour scheme called Mochi Shell: choose it in a profile's \
+                     Appearance (restart Terminal if it is open)."
+                        .into()
+                } else {
+                    format!("Copy the colours in {} into VS Code's settings.json.", path.display())
+                });
+                self.saved = Some(path);
+                self.message = None;
+            }
+            Err(e) => self.message = Some(format!("Cannot write the colours: {e}")),
+        }
+    }
+
     fn entries(&self, section: Section) -> Vec<Entry> {
         match section {
             Section::General => self.general(),
@@ -1013,6 +1308,7 @@ impl Settings {
             Section::Style => self.style(),
             Section::Shortcuts => self.shortcuts(),
             Section::Profiles => self.profiles(),
+            Section::Flavours => self.flavours(),
             Section::Updates => self.updates(),
             Section::Crashes => self.crashes(),
         }
@@ -1137,6 +1433,12 @@ impl App for Settings {
             out.push(heading("Search"));
             out.extend(self.scope_banner());
             out.extend(self.results());
+        }
+        if let Some(notice) = self.notice.as_ref().filter(|_| self.message.is_none()) {
+            out.push(Node::row([
+                Node::icon_sized(glyph::INFO, TextSize::Body, Tone::Accent),
+                Node::column(wrap(notice, 70).iter().map(|l| Node::text(l).max_width(LINE - 30.0).into())),
+            ]));
         }
         if let Some(message) = &self.message {
             out.push(Node::row([
@@ -1280,6 +1582,35 @@ impl App for Settings {
             "profile-screens" => self.new_profile.screens = arg,
             "profile-time" => self.new_profile.time = arg,
             "profile-apps" => self.new_profile.apps = arg,
+            "export-name" => self.export_name = arg,
+            "import-path" => self.import_path = arg,
+            "export" => self.export(),
+            "import-open" => self.open_import(),
+            "review-next" => {
+                if let Some(review) = &mut self.review {
+                    review.page = (review.page + 1) % review.runs.len().div_ceil(RUNS_PAGE).max(1);
+                }
+            }
+            "import-yes" => {
+                if let Some(review) = self.review.take() {
+                    let name = review.flavour.name.clone();
+                    self.change(&Edit::Import { name: name.clone(), text: flavour::config_text(&review.flavour) });
+                    if self.message.is_none() {
+                        self.import_path.clear();
+                        self.notice = Some(format!("{} is imported and in use.", title(&name)));
+                    } else {
+                        self.review = Some(review);
+                    }
+                }
+            }
+            "import-no" => self.review = None,
+            "show-saved" => {
+                if let Some(path) = &self.saved {
+                    self.message = shell::reveal(&path.to_string_lossy()).err().map(|e| format!("Cannot show it: {e}"));
+                }
+            }
+            "template-terminal" => self.template(true),
+            "template-vscode" => self.template(false),
             "profile-add" => {
                 let p = self.new_profile.clone();
                 self.change(&Edit::AddProfile { name: p.name, screens: p.screens, time: p.time, apps: p.apps });
@@ -1355,7 +1686,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("mochi.toml");
         std::fs::write(&path, text).unwrap();
-        let mut s = Settings::new(path, LocaleNames::english());
+        let mut s = Settings::new(
+            path,
+            LocaleNames::english(),
+            Box::new(|_| Palette::new(mochi_glaze::Scheme::Dark, mochi_glaze::Rgba::rgb(76, 194, 255))),
+        );
         s.take(text.to_string());
         s.reset_drafts();
         s
@@ -1517,13 +1852,14 @@ mod tests {
     /// Settings with something in every list, for the longest look of each section.
     fn busy() -> Settings {
         let text = concat!(
-            "[glaze]\ncolour = \"dark\"\nsurface = \"solid\"\nmotion = false\n",
+            "flavour = \"night-owl\"\n[glaze]\ncolour = \"dark\"\nsurface = \"solid\"\nmotion = false\n",
             "[puff]\nposition = \"top\"\n[blob]\nstyle = \"notch\"\nbits = [\"media\", \"timers\"]\n",
             "[bar.main]\nleft = [\"launcher\", \"window\"]\nright = [\"status\", \"system\", \"clock\", \"power\"]\n",
             "[keys]\n\"bar.focus\" = \"Win+Alt+Y\"\n\"blob.open\" = \"Win+Alt+O\"\n\"pop.open\" = \"Alt+Space\"\n",
             "\"bit.clock.open\" = \"Win+Alt+C\"\n",
             "[profile.laptop]\nscreens = 1\napps = [\"code\", \"teams\"]\ntime = \"09:00-17:00\"\n",
             "[profile.night]\ntime = \"22:00-07:00\"\n",
+            "[flavours.night-owl]\ndescription = \"Dark, small and quiet, for late work\"\n[flavours.night-owl.glaze]\ncolour = \"dark\"\nradius = 2\nsurface = \"solid\"\n",
         );
         let mut s = on_file("busy", text);
         s.sign_in = Some(true);
@@ -1575,6 +1911,62 @@ mod tests {
     }
 
     #[test]
+    fn a_flavour_is_reviewed_before_it_is_imported() {
+        let mut s = on_file("import", "[glaze]\nmotion = false\n");
+        let path = s.path.parent().unwrap().join("night.toml");
+        let night = concat!(
+            "name = \"night\"\ndescription = \"Dark\"\n[glaze]\ncolour = \"dark\"\n",
+            "[bit.vpn]\ntype = \"custom\"\nsource = \"pwsh -File vpn.ps1\"\n",
+        );
+        std::fs::write(&path, night).unwrap();
+        s.act(Invocation::with_arg("import-path", format!("\"{}\"", path.display())));
+        s.act(Invocation::new("import-open"));
+        let review = s.review.as_ref().expect("the flavour is shown first");
+        assert!(review.runs.iter().any(|r| r.contains("pwsh -File vpn.ps1")), "{:?}", review.runs);
+        assert!(!file(&s).contains("night"), "nothing is written before Import");
+        let texts: Vec<String> = Node::column(s.entries(Section::Flavours).into_iter().map(|e| e.node))
+            .texts()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert!(texts.iter().any(|t| t.contains("pwsh -File vpn.ps1")), "the review lists it: {texts:?}");
+        s.act(Invocation::new("import-yes"));
+        assert_eq!((s.base.flavour_name(), s.message.as_deref()), ("night", None));
+        assert_eq!(Choice::Colour.current(&s.config), "dark");
+        assert!(!s.config.glaze.motion, "the user's own settings stay");
+        s.restore(false);
+        assert!(!file(&s).contains("night"), "Undo takes the whole import back");
+
+        std::fs::write(&path, "name = \"kuro\"\n").unwrap();
+        s.act(Invocation::new("import-open"));
+        assert!(s.review.is_none() && s.message.is_some(), "a built-in name is refused");
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn exports_and_templates_never_write_over_a_file() {
+        let mut s = on_file("export", "flavour = \"kuro\"\n[glaze]\nradius = 2\n");
+        s.export_name = "mine".into();
+        s.export();
+        let first = s.saved.clone().expect("saved");
+        s.export_name = "mine".into();
+        s.export();
+        let second = s.saved.clone().unwrap();
+        assert!(first.ends_with("flavours/mine.toml") && second.ends_with("flavours/mine-2.toml"), "{second:?}");
+        let exported = flavour::read_file(&std::fs::read_to_string(&first).unwrap()).unwrap();
+        assert_eq!(exported.name, "mine");
+        assert!(flavour::file_text(&exported).contains("radius = 2"), "the user's own look goes along");
+        s.export_name = "kuro".into();
+        s.export();
+        assert!(s.message.as_deref().is_some_and(|m| m.contains("built-in")));
+
+        s.template(false);
+        let vscode = std::fs::read_to_string(s.saved.as_ref().unwrap()).unwrap();
+        assert!(vscode.contains("workbench.colorCustomizations"));
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
     fn focus_stays_on_a_move_button_after_the_move() {
         let theme = Theme::default();
         let mut s = on_file("move-focus", "");
@@ -1615,6 +2007,20 @@ mod tests {
                 check(&s, &format!("{section:?} in {:?}", s.scope));
             }
         }
+        // A flavour file with many commands, under review.
+        let mut changes = toml::Table::new();
+        let keys: toml::Table =
+            (0..12).map(|i| (format!("bit.c{i}.refresh"), toml::Value::String(format!("Win+Alt+{i}")))).collect();
+        changes.insert("keys".into(), toml::Value::Table(keys));
+        let f = Flavour { name: "busy".into(), description: "Many shortcuts. ".repeat(3), changes };
+        s.review = Some(Review { runs: flavour::runs(&f), flavour: f, page: 0, replaces: true });
+        s.section = Section::Flavours;
+        check(&s, "a review");
+        s.review = None;
+        s.notice = Some("Windows Terminal now has a colour scheme called Mochi Shell: choose it in a profile's Appearance (restart Terminal if it is open).".into());
+        s.saved = Some(PathBuf::from("C:\\Users\\someone\\AppData\\Roaming\\MochiShell\\flavours\\my-look.toml"));
+        check(&s, "Flavours with a notice");
+        s.notice = None;
         // Searches that match a lot show only as many settings as fit.
         for query in ["e", "o", "s", "on"] {
             s.query = query.into();

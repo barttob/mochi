@@ -284,10 +284,10 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] Settings written back without losing comments in `mochi.toml`
 
 ### Flavours
-- [ ] Five built-in looks
-- [ ] Export and import as one file
-- [ ] Show every command a Flavour would run, and ask before importing
-- [ ] Colour templates for Windows Terminal and VS Code
+- [x] Five built-in looks
+- [x] Export and import as one file
+- [x] Show every command a Flavour would run, and ask before importing
+- [x] Colour templates for Windows Terminal and VS Code
 
 ### Mods
 - [ ] Separate process per plugin, with a documented message format

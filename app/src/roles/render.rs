@@ -301,6 +301,24 @@ mod tests {
         }
     }
 
+    /// Every built-in flavour's Bar holds every Bit's closed look, with the flavour's own fonts and sizes.
+    #[test]
+    fn every_closed_look_fits_each_flavours_bar() {
+        use crate::theme::{SystemColours, theme};
+        use mochi_core::config::Config;
+        let measure = TextMeasurer::new().unwrap();
+        let system = SystemColours { dark: true, accent: Rgba::rgb(0x4c, 0xc2, 0xff), wallpaper: None };
+        for name in mochi_core::flavour::BUILT_IN {
+            let (config, _) = Config::with_profiles(&format!("flavour = \"{name}\"\n"), &[]).unwrap();
+            let theme = theme(&config.glaze, &system, true);
+            let room = config.bar["main"].thickness.get_ref() - 2.0 * mochi_bar::geometry::PILL_INSET;
+            for kind in KINDS {
+                let laid = sample_look(kind, false, None, &theme, &measure).expect("every Bit has a closed look");
+                assert!(laid.height <= room, "{name}: {} is {} DIPs tall, the Bar has {room}", kind.name, laid.height);
+            }
+        }
+    }
+
     #[test]
     fn open_looks_have_reachable_controls() {
         let measure = TextMeasurer::new().unwrap();

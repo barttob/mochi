@@ -278,9 +278,14 @@ fn same_file(a: &Path, b: &Path) -> bool {
     full(a) == full(b)
 }
 
-/// The settings and state folders, which the uninstaller removes unless asked to keep them.
-fn data_dirs(appdata: &Path, local_appdata: &Path) -> [PathBuf; 2] {
-    [appdata.join("MochiShell"), local_appdata.join("MochiShell")]
+/// The settings and state folders, and the colour scheme Tune gave Windows Terminal, which the uninstaller removes
+/// unless asked to keep them.
+fn data_dirs(appdata: &Path, local_appdata: &Path) -> [PathBuf; 3] {
+    [
+        appdata.join("MochiShell"),
+        local_appdata.join("MochiShell"),
+        local_appdata.join(r"Microsoft\Windows Terminal\Fragments\MochiShell"),
+    ]
 }
 
 fn remove_dir(dir: &Path) -> io::Result<()> {
@@ -349,7 +354,11 @@ mod tests {
         assert!(!runs(r#""C:\Other\mochi.exe""#, &exe));
         assert_eq!(
             data_dirs(Path::new(r"C:\A\Roaming"), Path::new(r"C:\A\Local")),
-            [PathBuf::from(r"C:\A\Roaming\MochiShell"), PathBuf::from(r"C:\A\Local\MochiShell")]
+            [
+                PathBuf::from(r"C:\A\Roaming\MochiShell"),
+                PathBuf::from(r"C:\A\Local\MochiShell"),
+                PathBuf::from(r"C:\A\Local\Microsoft\Windows Terminal\Fragments\MochiShell"),
+            ]
         );
     }
 

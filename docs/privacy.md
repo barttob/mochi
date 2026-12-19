@@ -48,6 +48,9 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%LOCALAPPDATA%\MochiShell\crashes\` | Crash reports: Mochi's version, which part was running, the time, the error and where in Mochi's code it happened. An error message can include a file name or text Mochi was handling, so read a report before you send it |
 | `%LOCALAPPDATA%\MochiShell\update\` | A downloaded update, until it is installed |
 | `%LOCALAPPDATA%\MochiShell\taskbar.state`, `bounce.log`, `fresh-check.txt` | How to put the taskbar back, a log of doing so, and when updates were last checked |
+| `%APPDATA%\MochiShell\flavours\` | Looks you exported from Tune's Flavours section, to share as you like |
+| `%APPDATA%\MochiShell\templates\vscode-colours.json` | After VS Code in Tune's Flavours section: your colours as VS Code settings |
+| `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\MochiShell\mochi.json` | After Windows Terminal in Tune's Flavours section: the Mochi Shell colour scheme, which Terminal reads from there |
 
 Nothing in these files leaves your PC. Uninstalling removes the program, its Start menu shortcuts, its identity
 package and its entry in Settings → Apps; you choose whether the settings and data above go too.

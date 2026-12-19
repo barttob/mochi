@@ -37,12 +37,12 @@ impl Scope {
         }
     }
 
-    /// The settings this scope shows: the everyday ones, or those with the profile laid over; with the text they
-    /// parse from. An error is the message to show.
+    /// The settings this scope shows: the everyday ones (over the flavour in use), or those with the profile laid
+    /// over; with the text they parse from. An error is the message to show.
     pub fn config(&self, text: &str) -> Result<(Config, String), String> {
         let base = Config::parse(text).map_err(|e| e.to_string())?;
         match self {
-            Self::Everyday => Ok((base, text.to_string())),
+            Self::Everyday => Config::with_profiles(text, &[]).map_err(|e| e.to_string()),
             Self::Profile(name) if !base.profile.contains_key(name) => Err(format!("There is no profile \"{name}\".")),
             Self::Profile(name) => Config::with_profiles(text, &[name.as_str()]).map_err(|e| e.to_string()),
         }
@@ -91,6 +91,18 @@ pub enum Edit {
         apps: String,
     },
     RemoveProfile(String),
+    /// Chooses the flavour in use.
+    Flavour(String),
+    /// Takes away the user's own values that hide the flavour's (`overridden`).
+    FlavourLook,
+    /// Adds an imported flavour (its `[flavours.<name>]` text, `flavour::config_text`), replacing one of the same
+    /// name, and chooses it.
+    Import {
+        name: String,
+        text: String,
+    },
+    /// Removes an imported flavour, going back to Mochi's own look when it was in use.
+    RemoveFlavour(String),
 }
 
 /// A setting that can be reset on its own.
@@ -181,12 +193,7 @@ pub fn main_bar(config: &Config) -> Option<(&str, &BarConfig)> {
 
 /// The table of the main Bar (in the everyday settings), its name quoted when it is not a bare key.
 fn main_table(config: &Config) -> String {
-    let name = main_bar(config).map_or("main", |(name, _)| name);
-    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        format!("bar.{name}")
-    } else {
-        format!("bar.{}", edit::string(name))
-    }
+    bar_table(main_bar(config).map_or("main", |(name, _)| name))
 }
 
 pub fn blob_on(config: &Config) -> bool {
@@ -224,12 +231,14 @@ pub fn apply(text: &str, scope: &Scope, change: &Edit) -> Result<String, String>
     Ok(out)
 }
 
-/// Whether `text` is mochi.toml the shell would take: it parses, and the Bits of the everyday settings and of each
-/// profile can be made.
+/// Whether `text` is mochi.toml the shell would take: it parses, and the Bits of the everyday settings (as written
+/// and over their flavour) and of each profile can be made.
 fn check(text: &str) -> Result<(), String> {
     let config = Config::parse(text).map_err(|e| sentence(&e.message))?;
     let locale = LocaleNames::english();
     resolve(&config, text, &locale).map_err(|e| sentence(&e.message))?;
+    let (everyday, everyday_text) = Config::with_profiles(text, &[]).map_err(|e| sentence(&e.message))?;
+    resolve(&everyday, &everyday_text, &locale).map_err(|e| sentence(&e.message))?;
     for profile in config.profiles() {
         let (merged, merged_text) =
             Config::with_profiles(text, &[profile.name.as_str()]).map_err(|e| sentence(&e.message))?;
@@ -268,6 +277,53 @@ fn owned(config: &Config, scope: &Scope, setting: &Setting) -> Vec<(String, Stri
         Setting::Shortcut(command) => one("keys", &edit::string(command)),
         Setting::Shortcuts => Vec::new(),
     }
+}
+
+/// The keys mochi.toml sets itself (as `(table, key)`) that the flavour in use also sets, so the flavour's value
+/// does not show. Shortcuts are left out: a flavour's only add to the user's.
+pub fn overridden(text: &str, base: &Config) -> Vec<(String, String)> {
+    let Some(flavour) = base.flavours().into_iter().find(|f| f.name == base.flavour_name()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut take = |table: String, key: &str| {
+        if edit::remove(text, &table, key) != text {
+            out.push((table, key.to_string()));
+        }
+    };
+    for (table, value) in &flavour.changes {
+        let Some(options) = value.as_table() else { continue };
+        match table.as_str() {
+            "keys" => {}
+            "bar" => {
+                for name in base.bar.keys() {
+                    let table = bar_table(name);
+                    options.keys().for_each(|key| take(table.clone(), key));
+                }
+            }
+            "bit" => {
+                for (id, bit) in options {
+                    let table = format!("bit.{}", key_name(id));
+                    bit.as_table().into_iter().flat_map(|b| b.keys()).for_each(|key| take(table.clone(), key));
+                }
+            }
+            _ => options.keys().for_each(|key| take(table.clone(), key)),
+        }
+    }
+    out
+}
+
+/// A table key as mochi.toml writes it: bare when it can be, else quoted.
+fn key_name(name: &str) -> String {
+    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        name.to_string()
+    } else {
+        edit::string(name)
+    }
+}
+
+fn bar_table(name: &str) -> String {
+    format!("bar.{}", key_name(name))
 }
 
 /// The message with a capital first letter.
@@ -477,6 +533,28 @@ fn edited(text: &str, base: &Config, config: &Config, scope: &Scope, change: &Ed
             out
         }
         Edit::RemoveProfile(name) => edit::remove_table(text, &format!("profile.{name}")),
+        Edit::Flavour(name) if name == "mochi" => edit::remove_root(text, "flavour"),
+        Edit::Flavour(name) => edit::set_root(text, "flavour", &edit::string(name)),
+        Edit::FlavourLook => {
+            overridden(text, base).iter().fold(text.to_string(), |out, (t, k)| edit::remove(&out, t, k))
+        }
+        Edit::Import { name, text: tables } => {
+            let mut out = edit::remove_table(text, &format!("flavours.{name}"));
+            let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+            if !out.is_empty() && !out.ends_with(&eol.repeat(2)) {
+                out.push_str(eol);
+            }
+            if text.contains("\r\n") {
+                out.push_str(&tables.replace("\r\n", "\n").replace('\n', "\r\n"));
+            } else {
+                out.push_str(tables);
+            }
+            edit::set_root(&out, "flavour", &edit::string(name))
+        }
+        Edit::RemoveFlavour(name) => {
+            let out = edit::remove_table(text, &format!("flavours.{name}"));
+            if base.flavour_name() == name { edit::remove_root(&out, "flavour") } else { out }
+        }
     })
 }
 
@@ -736,9 +814,42 @@ mod tests {
             &Edit::AddProfile { name: "laptop".into(), screens: "2".into(), time: String::new(), apps: String::new() },
         );
         assert!(refused.unwrap_err().contains("already"));
-        let (text, c) = run(&text, Edit::RemoveProfile("laptop".into()));
-        assert!(c.profile.is_empty() && !text.contains("profile"), "{text}");
+        let (text, _) = run(&text, Edit::RemoveProfile("laptop".into()));
+        assert!(Config::parse(&text).unwrap().profile.is_empty() && !text.contains("profile"), "{text}");
         assert!(text.starts_with("# mine\n"), "{text}");
+    }
+
+    #[test]
+    fn flavours_lay_under_the_users_own_settings() {
+        let sakura = mochi_core::flavour::built_in("sakura").unwrap();
+        let colour = sakura.changes["glaze"]["colour"].as_str().unwrap().to_string();
+        let text = "# mine\n[glaze]\ncolour = \"dark\" # mine\nmotion = false\n";
+        let (out, c) = run(text, Edit::Flavour("sakura".into()));
+        assert!(out.starts_with("# mine\n\nflavour = \"sakura\"\n"), "{out}");
+        assert_eq!(Choice::Colour.current(&c), "dark", "the user's own colour wins");
+        let base = Config::parse(&out).unwrap();
+        assert_eq!(overridden(&out, &base), [("glaze".to_string(), "colour".to_string())]);
+        let (out, c) = run(&out, Edit::FlavourLook);
+        assert_eq!(Choice::Colour.current(&c), colour);
+        assert!(!c.glaze.motion, "what the flavour leaves alone stays");
+        assert!(overridden(&out, &Config::parse(&out).unwrap()).is_empty());
+        let (out, c) = run(&out, Edit::Flavour("mochi".into()));
+        assert!(!out.contains("flavour") && Choice::Colour.current(&c) == "system", "{out}");
+    }
+
+    #[test]
+    fn imported_flavours_replace_their_namesake() {
+        use mochi_core::flavour;
+        let file = "name = \"night\"\ndescription = \"Dark and quiet\"\n[glaze]\ncolour = \"dark\"\n";
+        let night = flavour::read_file(file).unwrap();
+        let import = Edit::Import { name: night.name.clone(), text: flavour::config_text(&night) };
+        let (out, c) = run("[glaze]\r\nmotion = false\r\n", import.clone());
+        assert_eq!((Choice::Colour.current(&c), c.glaze.motion), ("dark".to_string(), false));
+        assert!(!out.replace("\r\n", "").contains('\n'), "the file keeps its line endings: {out:?}");
+        let (out, _) = run(&out, import);
+        assert_eq!(out.matches("[flavours.night]").count(), 1, "{out}");
+        let (out, c) = run(&out, Edit::RemoveFlavour("night".into()));
+        assert!(!out.contains("night") && Choice::Colour.current(&c) == "system", "{out}");
     }
 
     #[test]
@@ -754,7 +865,7 @@ mod tests {
         assert!(refuse(add("my work", "1", "")).contains("one word"));
         assert!(refuse(add("work", "two", "")).contains("not a number"));
         assert!(refuse(add("work", "", "late")).contains("work"), "the config's own message names the profile");
-        let (_, c) = run("", add("evening", "", "20:00-07:00"));
-        assert_eq!(c.profiles()[0].name, "evening");
+        let (text, _) = run("", add("evening", "", "20:00-07:00"));
+        assert_eq!(Config::parse(&text).unwrap().profiles()[0].name, "evening");
     }
 }

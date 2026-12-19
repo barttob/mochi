@@ -190,6 +190,12 @@ settings window in its own process. It has these sections:
   in front of it, or onto a zone's **+** to put it at the end; or select it and use the arrows or Remove; the
   buttons below add Bits that are not on the Bar.
 - **Style:** colour, surface, Blob style, Bar edge, Puff position, motion.
+- **Flavours:** choose one of the five looks or an imported one (and, when your own settings hide some of its
+  values, **Use <flavour>'s** takes yours away); **Export** writes the current look to
+  `%APPDATA%\MochiShell\flavours\<name>.toml` (never over an existing file); **Open** reads a flavour file and shows
+  everything it would change, run and reach before **Import and use**; **Windows Terminal** adds a colour scheme
+  called Mochi Shell to Terminal (`%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\MochiShell\mochi.json`), and
+  **VS Code** writes `%APPDATA%\MochiShell\templates\vscode-colours.json` to copy into VS Code's settings.json.
 - **Shortcuts:** `[keys]`.
 - **Profiles:** `[profile.<name>]`: add one with its conditions, remove one, or Edit it. While a profile is being
   edited, Elements, Bar layout, Style and Shortcuts show the settings with it laid over and write to its tables.
@@ -250,6 +256,70 @@ shortcut this way.
 
 `mochi commands` lists every command. With the Bar focused, arrows (or Tab) move between pills, Enter or Space
 clicks, the menu key or Shift+F10 right-clicks, and Escape gives focus back to the window that had it.
+
+## `flavour` and `[flavours.<name>]`
+
+A flavour is a whole look laid under your own settings. Choose one with `flavour` before the first table:
+
+```toml
+flavour = "kuro"
+```
+
+| Flavour | What it changes |
+| --- | --- |
+| `mochi` | nothing: Windows' colours and glass pills (the default) |
+| `matcha` | deep green `colour`, `solid` surface, radius 14; Bars get a `solid` rail |
+| `sakura` | pale pink `colour`, `glass` surface, radius 18, gap 10, font Segoe UI Variable Display; Bars get margin 6 |
+| `kuro` | `dark` colour, `solid` surface, radius 4, gap 3; Bars get a `solid` rail; the Blob's style is `notch` |
+| `yuzu` | warm yellow `colour`, `glass` surface; Bars get a `glass` rail; the Blob's style is `notch`; Puff at `top-right` |
+
+Settings are laid in this order, each over the one before: the defaults, the flavour, your own mochi.toml, then the
+profiles that apply. So anything you write yourself wins over the flavour: with `flavour = "kuro"` and
+`radius = 12` in `[glaze]`, pills are dark and solid with a radius of 12.
+
+A flavour changes the same tables as a profile (`glaze`, `bar`, `blob`, `puff`, `pop`, `bit`, `keys`), with two
+differences:
+
+- Its `[bar]` holds Bar options (`edge`, `rail`, `thickness`, `margin`, `left` …), not Bars: they go under every Bar
+  you have, or under the default `[bar.main]` when you have none. A table inside a flavour's `[bar]` is a mistake.
+- Its `[keys]` only adds shortcuts: your own `[keys]` (or the default shortcuts, when you have none) win, and the
+  flavour's fill in commands they leave out.
+
+Imported flavours live in mochi.toml as `[flavours.<name>]`, a description first, then their tables. A name may hold
+letters, digits, `_` and `-`, and cannot be a built-in flavour's:
+
+```toml
+flavour = "night"
+
+[flavours.night]
+description = "Dark blue glass on a bottom Bar."
+[flavours.night.glaze]
+colour = "#1e2a44"
+[flavours.night.bar]
+edge = "bottom"
+```
+
+Each imported flavour is checked laid under the default settings, and the chosen one laid under yours, as mochi.toml
+is: one that would not work is a mistake in the file, named by its line.
+
+To share a flavour, it is written as a file of its own: a root `name` and `description`, then the same tables
+without the `flavours.<name>.` part:
+
+```toml
+# A Mochi Shell flavour: import it in Tune's Flavours section.
+name = "night"
+description = "Dark blue glass on a bottom Bar."
+[bar]
+edge = "bottom"
+[glaze]
+colour = "#1e2a44"
+```
+
+Tune's Flavours section chooses a flavour, exports the current look (the chosen flavour with your `glaze`, `blob`,
+`puff`, `pop`, `bit` and `keys` over it, and your main Bar's options as `[bar]`; profiles stay out) and imports a
+file. A flavour can carry commands, such as a Bit's `source`, a click's command, a shortcut or a Pop script, and
+addresses it opens or fetches: before importing, Tune lists every one of them in plain words and asks first. It also
+writes colour schemes for Windows Terminal and VS Code from the current look.
 
 ## `[profile.<name>]`
 

@@ -2,6 +2,7 @@
 //! restyles the shell.
 
 mod palette;
+pub mod templates;
 
 pub use palette::{Palette, Scheme, dominant};
 

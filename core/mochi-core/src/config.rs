@@ -34,6 +34,14 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// A TOML reading error in `text` as a `ConfigError` naming its line.
+pub(crate) fn toml_error(text: &str, error: toml::de::Error) -> ConfigError {
+    ConfigError {
+        line: error.span().map_or(0, |span| line_of(text, span.start)),
+        message: error.message().trim().to_string(),
+    }
+}
+
 /// 1-based line of byte `offset`; 0 for values that came from defaults (empty span at 0 of an empty prefix).
 pub fn line_of(text: &str, offset: usize) -> usize {
     let offset = offset.min(text.len());
@@ -410,8 +418,10 @@ impl Default for GlazeConfig {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
-    /// Accepted for forward compatibility; only `mochi` exists until Flavours arrive.
+    /// The flavour laid under these settings: a built-in one or one of `flavours`; None for `mochi`.
     pub flavour: Option<Spanned<String>>,
+    /// Imported flavours by name, as written; read by `Config::flavours`.
+    pub flavours: BTreeMap<String, Spanned<toml::Table>>,
     pub bar: BTreeMap<String, BarConfig>,
     /// Options per Bit id; `type` picks the kind when the id is not a kind's own name.
     pub bit: BTreeMap<String, Spanned<toml::Table>>,
@@ -434,6 +444,7 @@ impl Default for Config {
         keys.insert("pop.open".to_string(), spanned("Alt+Space".to_string()));
         Self {
             flavour: None,
+            flavours: BTreeMap::new(),
             bar: BTreeMap::from([("main".to_string(), BarConfig::default())]),
             bit: BTreeMap::new(),
             blob: BlobConfig::default(),
@@ -448,13 +459,12 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Reads mochi.toml and checks every value that does not depend on which Bits exist.
+    /// Reads mochi.toml as written and checks every value that does not depend on which Bits exist, the flavours
+    /// and the profiles included.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let config: Self = toml::from_str(text).map_err(|error| ConfigError {
-            line: error.span().map_or(0, |span| line_of(text, span.start)),
-            message: error.message().trim().to_string(),
-        })?;
+        let config: Self = toml::from_str(text).map_err(|error| toml_error(text, error))?;
         config.check(text)?;
+        config.check_flavours(text)?;
         config.check_profiles(text)?;
         Ok(config)
     }
@@ -468,11 +478,6 @@ impl Config {
                 Err(ConfigError::at(text, value.span().start, format!("{name} must be from {min} to {max}, not {v}")))
             }
         };
-        if let Some(flavour) = &self.flavour
-            && flavour.get_ref() != "mochi"
-        {
-            return Err(ConfigError::at(text, flavour.span().start, "the only flavour so far is \"mochi\""));
-        }
         if self.bar.is_empty() {
             return Err(ConfigError { line: 0, message: "at least one [bar.<name>] is needed".into() });
         }
@@ -705,6 +710,8 @@ pub fn parse_hex(text: &str) -> Option<[u8; 3]> {
 pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes apply at once.
 # Options you leave out keep the default shown here.
 
+# flavour = "mochi"             # mochi | matcha | sakura | kuro | yuzu | an imported one; your settings go over it
+
 # [bar.main]
 # edge = "top"                  # top | bottom | left | right
 # screens = "all"               # all | main
@@ -873,7 +880,7 @@ radius = 14
             ("[keys]\n\"bar.focus\" = \"Win+Nope\"\n", 2, "not a key name"),
             ("[keys]\n\"bar.dance\" = \"Win+D\"\n", 2, "not a command"),
             ("[keys]\n\"bar.dance\" = \"\"\n", 2, "not a command"),
-            ("flavour = \"sakura\"\n", 1, "only flavour"),
+            ("flavour = \"sakura2\"\n", 1, "no such flavour"),
             ("[glaze\n", 1, ""),
         ];
         for (text, line, words) in cases {

@@ -5,6 +5,7 @@ pub mod config;
 pub mod drag;
 pub mod edit;
 pub mod events;
+pub mod flavour;
 pub mod geometry;
 pub mod hotkey;
 pub mod json;

@@ -94,9 +94,11 @@ struct Controller {
     ready: bool,
 }
 
-/// mochi.toml's settings as written, before any profile.
+/// mochi.toml's everyday settings: as written (for the places of its tables), and in effect with the chosen flavour
+/// laid under, before any profile.
 struct Everyday {
     text: String,
+    written: Config,
     config: Config,
     specs: BTreeMap<String, Spec>,
     profiles: Vec<Profile>,
@@ -308,18 +310,29 @@ impl Controller {
         if self.applied_text.as_deref() == Some(text.as_str()) {
             return;
         }
-        let checked = Config::parse(&text).and_then(|config| {
-            let specs = resolve(&config, &text, &self.locale)?;
-            let profiles = config.profiles();
+        let checked = Config::parse(&text).and_then(|written| {
+            // As written first, so mistakes in the user's own Bits name their lines.
+            resolve(&written, &text, &self.locale)?;
+            let (config, config_text) = Config::with_profiles(&text, &[])?;
+            let specs = resolve(&config, &config_text, &self.locale).map_err(|error| {
+                let name = written.flavour_name();
+                let place =
+                    written.flavours.get(name).map(|table| table.span()).or(written.flavour.as_ref().map(|f| f.span()));
+                ConfigError {
+                    line: place.map_or(0, |span| line_of(&text, span.start)),
+                    message: format!("flavour \"{name}\": {}", error.message),
+                }
+            })?;
+            let profiles = written.profiles();
             // Each profile on its own has to work; together they are tried when they apply.
             for profile in &profiles {
                 let (merged, merged_text) = Config::with_profiles(&text, &[&profile.name])?;
                 resolve(&merged, &merged_text, &self.locale).map_err(|error| ConfigError {
-                    line: config.profile.get(&profile.name).map_or(0, |table| line_of(&text, table.span().start)),
+                    line: written.profile.get(&profile.name).map_or(0, |table| line_of(&text, table.span().start)),
                     message: format!("profile \"{}\": {}", profile.name, error.message),
                 })?;
             }
-            Ok(Everyday { text: text.clone(), config, specs, profiles })
+            Ok(Everyday { text: text.clone(), written, config, specs, profiles })
         });
         match checked {
             Ok(everyday) => {
@@ -399,7 +412,7 @@ impl Controller {
             let names: Vec<&str> = self.active.iter().map(String::as_str).collect();
             Config::with_profiles(&everyday.text, &names).and_then(|(config, text)| {
                 let specs = resolve(&config, &text, &self.locale).map_err(|error| {
-                    let last = names.last().and_then(|name| everyday.config.profile.get(*name));
+                    let last = names.last().and_then(|name| everyday.written.profile.get(*name));
                     let message = match names[..] {
                         [name] => format!("profile \"{name}\": {}", error.message),
                         _ => format!("profiles {} together: {}", names.join(", "), error.message),
