@@ -6,19 +6,21 @@
 
 /// `text` with `key = value` in `[table]`: replaces the key's line when the table has it, adds the line at the end
 /// of the table otherwise, and adds the table at the end of the file when there is none. A value that spans lines
-/// (an array written over several lines) is replaced whole.
+/// (an array written over several lines) is replaced whole. A replaced line keeps its indentation and its trailing
+/// comment, and the file keeps its line endings.
 pub fn set(text: &str, table: &str, key: &str, value: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let line = format!("{key} = {value}");
     match table_range(&lines, table) {
         Some((start, end)) => match find_key(&lines, start, end, key) {
             Some((first, last)) => {
+                let indent = indentation(&lines[first]);
+                let line = format!("{indent}{key} = {value}{}", comment_tail(&lines[last]));
                 lines.splice(first..=last, [line]);
             }
             None => {
                 // After the table's last non-blank line, so blank lines between tables stay where they are.
                 let at = (start + 1..end).rev().find(|&i| !lines[i].trim().is_empty()).map_or(start + 1, |i| i + 1);
-                lines.insert(at, line);
+                lines.insert(at, format!("{key} = {value}"));
             }
         },
         None => {
@@ -26,12 +28,80 @@ pub fn set(text: &str, table: &str, key: &str, value: &str) -> String {
                 lines.push(String::new());
             }
             lines.push(format!("[{table}]"));
-            lines.push(line);
+            lines.push(format!("{key} = {value}"));
         }
     }
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
+    join(&lines, eol(text))
+}
+
+/// `text` with `key` in `[table]` set to the array of strings `values`. Like `set` with `strings(values)`, except
+/// that an array already written over several lines with at most one string per line keeps that layout: its first
+/// and closing lines stay, items still listed keep their line and comment, new items get a line of their own, the
+/// lines of items no longer listed go, and the items follow the order of `values`. Comment lines inside the array
+/// stay before the item that followed them (or before the `]`).
+pub fn set_strings<S: AsRef<str>>(text: &str, table: &str, key: &str, values: &[S]) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let Some((first, last)) =
+        table_range(&lines, table).and_then(|(start, end)| find_key(&lines, start, end, key)).filter(|(f, l)| f < l)
+    else {
+        return set(text, table, key, &strings(values));
+    };
+    let opens = strip_comment(&lines[first]).split_once('=').is_some_and(|(_, v)| v.trim() == "[");
+    if !opens || strip_comment(&lines[last]).trim() != "]" {
+        return set(text, table, key, &strings(values));
+    }
+    // Each item with the comment lines before it; comment lines after the last item stay before the `]`.
+    let mut items: Vec<(String, Vec<String>, Option<String>)> = Vec::new();
+    let mut pending: Vec<String> = Vec::new();
+    for line in &lines[first + 1..last] {
+        let code = strip_comment(line).trim();
+        if code.is_empty() {
+            pending.push(line.clone());
+            continue;
+        }
+        let literal = code.strip_suffix(',').unwrap_or(code).trim_end();
+        let Some(item) = string_literal(literal) else { return set(text, table, key, &strings(values)) };
+        let indent = indentation(line);
+        let line = format!("{indent}{literal},{}", comment_tail(line));
+        items.push((item, std::mem::take(&mut pending), Some(line)));
+    }
+    let indent = items.iter().find_map(|(_, _, line)| line.as_deref().map(indentation)).unwrap_or("    ").to_string();
+    let mut body = Vec::new();
+    // Comments of items that go move on to the next item (in file order) that stays, or to before the `]`.
+    let mut carried: Vec<String> = Vec::new();
+    let mut used = vec![false; items.len()];
+    let mut chosen: Vec<Option<usize>> = Vec::with_capacity(values.len());
+    for value in values {
+        let at = (0..items.len()).find(|&i| !used[i] && items[i].0 == value.as_ref());
+        if let Some(i) = at {
+            used[i] = true;
+        }
+        chosen.push(at);
+    }
+    // Comments belong to the item that followed them in the file, wherever that item now goes.
+    for (i, item) in items.iter_mut().enumerate() {
+        if used[i] {
+            let mut comments = std::mem::take(&mut carried);
+            comments.append(&mut item.1);
+            item.1 = comments;
+        } else {
+            carried.append(&mut item.1);
+        }
+    }
+    pending.splice(0..0, carried);
+    for (value, at) in values.iter().zip(&chosen) {
+        match at {
+            Some(i) => {
+                let (_, comments, line) = &mut items[*i];
+                body.append(comments);
+                body.extend(line.take());
+            }
+            None => body.push(format!("{indent}{},", string(value.as_ref()))),
+        }
+    }
+    body.append(&mut pending);
+    lines.splice(first + 1..last, body);
+    join(&lines, eol(text))
 }
 
 /// `text` without `key` in `[table]`, so it takes its default again; unchanged when it is not there.
@@ -40,9 +110,47 @@ pub fn remove(text: &str, table: &str, key: &str) -> String {
     let Some((start, end)) = table_range(&lines, table) else { return text.to_string() };
     let Some((first, last)) = find_key(&lines, start, end, key) else { return text.to_string() };
     lines.drain(first..=last);
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
+    join(&lines, eol(text))
+}
+
+/// `text` without `[table]` and the tables inside it (`[table.<sub>]`); unchanged when there are none. Comment lines
+/// right above a header are taken to be about that table: they go with a removed one and stay with one that stays.
+pub fn remove_table(text: &str, table: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let inside = |line: &str| header(line).is_some_and(|name| within(&name, table));
+    let mut changed = false;
+    let mut i = lines.len();
+    while i > 0 {
+        i -= 1;
+        if !inside(&lines[i]) {
+            continue;
+        }
+        let next = (i + 1..lines.len()).find(|&j| header(&lines[j]).is_some()).unwrap_or(lines.len());
+        let mut end = next;
+        if next < lines.len() && !inside(&lines[next]) {
+            while end > i + 1 && lines[end - 1].trim_start().starts_with('#') {
+                end -= 1;
+            }
+        }
+        // Comment lines right above the header are about this table and go with it.
+        while i > 0 && lines[i - 1].trim_start().starts_with('#') {
+            i -= 1;
+        }
+        lines.drain(i..end);
+        changed = true;
+        // Collapse the blank lines that now meet, and drop them at the start and the end of the file.
+        while i < lines.len() && lines[i].trim().is_empty() && (i == 0 || lines[i - 1].trim().is_empty()) {
+            lines.remove(i);
+        }
+        while i == lines.len() && i > 0 && lines[i - 1].trim().is_empty() {
+            lines.pop();
+            i -= 1;
+        }
+    }
+    if !changed {
+        return text.to_string();
+    }
+    join(&lines, eol(text))
 }
 
 /// TOML literal for a string.
@@ -74,6 +182,51 @@ fn table_range(lines: &[String], table: &str) -> Option<(usize, usize)> {
     let start = lines.iter().position(|line| header(line).is_some_and(|name| same_table(&name, table)))?;
     let end = (start + 1..lines.len()).find(|&i| header(&lines[i]).is_some()).unwrap_or(lines.len());
     Some((start, end))
+}
+
+/// Whether table `found` is `table` or one inside it.
+fn within(found: &str, table: &str) -> bool {
+    let wanted: Vec<&str> = table.split('.').map(|part| part.trim().trim_matches('"')).collect();
+    let found: Vec<&str> = found.split('.').collect();
+    found.len() >= wanted.len() && found[..wanted.len()] == wanted[..]
+}
+
+/// The line ending `text` uses: `\r\n` when it has any, `\n` otherwise.
+fn eol(text: &str) -> &'static str {
+    if text.contains("\r\n") { "\r\n" } else { "\n" }
+}
+
+/// The lines joined with `eol`, ending with one; empty for no lines.
+fn join(lines: &[String], eol: &str) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut out = lines.join(eol);
+    out.push_str(eol);
+    out
+}
+
+/// The whitespace a line starts with.
+fn indentation(line: &str) -> &str {
+    &line[..line.len() - line.trim_start().len()]
+}
+
+/// A line's trailing comment with the whitespace before it, empty when it has none.
+fn comment_tail(line: &str) -> &str {
+    let code = strip_comment(line);
+    if code.len() == line.len() { "" } else { &line[code.trim_end().len()..] }
+}
+
+/// The string a lone TOML string literal stands for; None for anything else.
+fn string_literal(literal: &str) -> Option<String> {
+    if !literal.starts_with(['"', '\'']) {
+        return None;
+    }
+    let mut table: toml::Table = toml::from_str(&format!("v = {literal}")).ok()?;
+    match table.remove("v")? {
+        toml::Value::String(value) => Some(value),
+        _ => None,
+    }
 }
 
 /// The table a header line opens (`[bar.main]` gives `bar.main`), without spaces; None for other lines and for
@@ -216,9 +369,99 @@ mod tests {
         let out = set(text, "blob", "style", &string("notch"));
         assert!(out.contains("# style = \"hidden\"") && out.ends_with("rest = \"a # b\"\nstyle = \"notch\"\n"));
         let out = set(text, "blob", "width", "200");
-        assert!(out.contains("width = 200\nrest"), "{out}");
+        assert!(out.contains("width = 200 # [not an array\nrest"), "{out}");
         assert_eq!(remove(text, "puff", "stay"), text, "no such table: unchanged");
         assert_eq!(remove(text, "blob", "peek"), text, "no such key: unchanged");
+    }
+
+    #[test]
+    fn keeps_trailing_comments_and_indentation() {
+        let text = "[glaze]\n  colour = \"dark\" # easy\nmotion = true\n";
+        let out = set(text, "glaze", "colour", &string("accent"));
+        assert_eq!(out, "[glaze]\n  colour = \"accent\" # easy\nmotion = true\n");
+        assert_eq!(Config::parse(&out).unwrap().glaze.colour.get_ref(), "accent");
+        let out = set(FILE, "bar.main", "right", &strings(&["power"]));
+        assert!(out.contains("right = [\"power\"]   # just the clock\n"), "{out}");
+        let out = set(FILE, "blob", "bits", "[]");
+        assert!(out.contains("bits = []\n\n[keys]"), "{out}");
+    }
+
+    #[test]
+    fn keeps_crlf_line_endings() {
+        let text = FILE.replace('\n', "\r\n");
+        let out = set(&text, "blob", "style", &string("notch"));
+        assert_eq!(out, set(FILE, "blob", "style", &string("notch")).replace('\n', "\r\n"));
+        let out = set(&out, "glaze", "motion", "false");
+        assert!(out.ends_with("\r\n\r\n[glaze]\r\nmotion = false\r\n") && !out.replace("\r\n", "").contains('\n'));
+        assert!(!Config::parse(&out).unwrap().glaze.motion);
+        let out = remove(&text, "keys", "\"blob.open\"");
+        assert!(out.ends_with("]\r\n\r\n[keys]\r\n") && !out.replace("\r\n", "").contains('\n'), "{out:?}");
+        let out = set_strings(&text, "blob", "bits", &["timers", "clipboard"]);
+        assert!(out.contains("bits = [\r\n  \"timers\", # later\r\n  \"clipboard\",\r\n]\r\n"), "{out:?}");
+        let out = remove_table(&text, "blob");
+        assert_eq!(
+            out,
+            "# my settings\r\n[bar.main]\r\nright = [\"clock\"]   # just the clock\r\n\r\n[keys]\r\n\"blob.open\" = \"Win+Alt+O\"\r\n"
+        );
+    }
+
+    fn bits(text: &str) -> Vec<String> {
+        Config::parse(text).unwrap().blob.bits.iter().map(|b| b.get_ref().clone()).collect()
+    }
+
+    #[test]
+    fn set_strings_keeps_a_multi_line_layout() {
+        let text = "[blob]\nbits = [ # what shows\n  # music first\n  \"media\"\n  \"timers\", # later\n  # cut\n  'clipboard',\n  # end\n] # done\n";
+        // Adding: a new line with the same indentation; every item gets a comma.
+        let out = set_strings(text, "blob", "bits", &["media", "timers", "clipboard", "power"]);
+        assert_eq!(
+            out,
+            "[blob]\nbits = [ # what shows\n  # music first\n  \"media\",\n  \"timers\", # later\n  # cut\n  'clipboard',\n  \"power\",\n  # end\n] # done\n"
+        );
+        assert_eq!(bits(&out), ["media", "timers", "clipboard", "power"]);
+        // Removing: the line goes, its comment moves on to the next item that stays.
+        let out = set_strings(text, "blob", "bits", &["media", "clipboard"]);
+        assert_eq!(
+            out,
+            "[blob]\nbits = [ # what shows\n  # music first\n  \"media\",\n  # cut\n  'clipboard',\n  # end\n] # done\n"
+        );
+        assert_eq!(bits(&out), ["media", "clipboard"]);
+        // Reordering: each item takes its comments along.
+        let out = set_strings(text, "blob", "bits", &["clipboard", "timers", "media"]);
+        assert_eq!(
+            out,
+            "[blob]\nbits = [ # what shows\n  # cut\n  'clipboard',\n  \"timers\", # later\n  # music first\n  \"media\",\n  # end\n] # done\n"
+        );
+        assert_eq!(bits(&out), ["clipboard", "timers", "media"]);
+        // Emptying keeps the frame and the closing comments.
+        let out = set_strings(text, "blob", "bits", &[] as &[&str]);
+        assert_eq!(out, "[blob]\nbits = [ # what shows\n  # music first\n  # cut\n  # end\n] # done\n");
+        assert!(out.parse::<toml::Table>().unwrap()["blob"]["bits"].as_array().unwrap().is_empty());
+        // No items before: four spaces.
+        let out = set_strings("[blob]\nbits = [\n]\n", "blob", "bits", &["media"]);
+        assert_eq!(out, "[blob]\nbits = [\n    \"media\",\n]\n");
+    }
+
+    #[test]
+    fn set_strings_falls_back_to_one_line() {
+        let out = set_strings(FILE, "bar.main", "right", &["clock", "power"]);
+        assert!(out.contains("right = [\"clock\", \"power\"]   # just the clock\n"), "{out}");
+        let text = "[blob]\nbits = [\n  \"media\", \"timers\",\n]\n";
+        assert_eq!(set_strings(text, "blob", "bits", &["power"]), "[blob]\nbits = [\"power\"]\n");
+        assert_eq!(set_strings("", "blob", "bits", &["power"]), "[blob]\nbits = [\"power\"]\n");
+    }
+
+    #[test]
+    fn removes_a_table_and_the_tables_inside_it() {
+        let text = "[keys]\n\"blob.open\" = \"Win+Alt+O\"\n\n[profile.work]\nscreens = 2\n\n[profile.work.glaze]\nmotion = false\n\n[profile.workshop]\nscreens = 1\n\n# the bar at work\n[profile.work.bar.main]\nedge = \"bottom\"\n\n# looks\n[glaze]\nmotion = true\n";
+        let out = remove_table(text, "profile.work");
+        assert_eq!(
+            out,
+            "[keys]\n\"blob.open\" = \"Win+Alt+O\"\n\n[profile.workshop]\nscreens = 1\n\n# looks\n[glaze]\nmotion = true\n"
+        );
+        assert_eq!(remove_table(text, "profile.home"), text);
+        assert_eq!(remove_table("[glaze]\nmotion = true\n", "glaze"), "");
+        assert_eq!(remove_table("[a]\nx = 1\n\n[glaze]\nmotion = true\n", "glaze"), "[a]\nx = 1\n");
     }
 
     #[test]

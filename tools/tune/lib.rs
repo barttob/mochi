@@ -26,7 +26,7 @@ pub fn run_tune(config: PathBuf, theme: Theme) -> Result<(), String> {
         toplevel::bring_to_front(open);
         return Ok(());
     }
-    kit::run(&TUNE, theme, settings::Settings::new(config))
+    kit::run(&TUNE, theme, settings::Settings::new(config, mochi_windows::locale::names()))
 }
 
 /// Runs the setup window: Install (with "Start Mochi when I sign in"), then Start Mochi. With `update`, installs at

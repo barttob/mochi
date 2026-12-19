@@ -278,10 +278,10 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 **Goal:** make everything adjustable without editing files, and finish.
 
 ### Tune
-- [ ] Live preview with Bits dragged between zones
-- [ ] Search across all settings, undo, and reset per setting
-- [ ] Profiles by screen setup, time or app
-- [ ] Settings written back without losing comments in `mochi.toml`
+- [x] Live preview with Bits dragged between zones
+- [x] Search across all settings, undo, and reset per setting
+- [x] Profiles by screen setup, time or app (screens checked with two screens only, see `docs/decisions/0020-full-tune.md`)
+- [x] Settings written back without losing comments in `mochi.toml`
 
 ### Flavours
 - [ ] Five built-in looks

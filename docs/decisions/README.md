@@ -24,6 +24,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0017](0017-panel.md) | Panel: the Status Bit's open look, five services, Windows' settings pages when a switch fails | Accepted |
 | [0018](0018-pop.md) | Pop: a launcher surface, one service that searches and learns, a small SQLite reader for browser history | Accepted |
 | [0019](0019-pings.md) | Pings: Windows' notification listener, a signed identity package registered per user, peeks with quiet times | Accepted, signing certificate pending |
+| [0020](0020-full-tune.md) | Full Tune: Bar layout with live looks, search, undo and reset, profiles laid over the everyday settings | Accepted |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.

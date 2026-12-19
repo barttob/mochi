@@ -1,10 +1,14 @@
 //! The changes Tune makes to mochi.toml: which key of which table to write, worked out from the parsed settings,
-//! and the edited text checked with `Config::parse` before anything is saved.
+//! for the everyday settings or one profile's changes, and the edited text checked before anything is saved.
 
+use mochi_bits::resolve::resolve;
 use mochi_core::command::is_command;
 use mochi_core::config::{BLOB, BarConfig, BlobStyle, Config, Edge, PuffPosition, Surface, UpdateCheck};
 use mochi_core::edit;
+use mochi_core::events::PuffKind;
 use mochi_core::hotkey::Hotkey;
+use mochi_core::profile::valid_name;
+use mochi_core::time::LocaleNames;
 use toml::Spanned;
 
 /// The Blob's tabs Tune switches, in their usual order.
@@ -12,6 +16,38 @@ pub const TABS: [&str; 5] = ["media", "calendar", "timers", "clipboard", "pocket
 
 /// The Bar Bits Tune switches.
 pub const BAR_BITS: [&str; 4] = ["window", "system", "clock", "power"];
+
+/// A Bar's zones, as mochi.toml names them, in order.
+pub const ZONES: [&str; 3] = ["left", "centre", "right"];
+
+/// Where Tune writes: the everyday settings, or the changes one profile makes to them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Scope {
+    #[default]
+    Everyday,
+    Profile(String),
+}
+
+impl Scope {
+    /// The table that holds `table`'s settings in this scope.
+    fn table(&self, table: &str) -> String {
+        match self {
+            Self::Everyday => table.to_string(),
+            Self::Profile(name) => format!("profile.{name}.{table}"),
+        }
+    }
+
+    /// The settings this scope shows: the everyday ones, or those with the profile laid over; with the text they
+    /// parse from. An error is the message to show.
+    pub fn config(&self, text: &str) -> Result<(Config, String), String> {
+        let base = Config::parse(text).map_err(|e| e.to_string())?;
+        match self {
+            Self::Everyday => Ok((base, text.to_string())),
+            Self::Profile(name) if !base.profile.contains_key(name) => Err(format!("There is no profile \"{name}\".")),
+            Self::Profile(name) => Config::with_profiles(text, &[name.as_str()]).map_err(|e| e.to_string()),
+        }
+    }
+}
 
 /// One setting Tune changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,7 +64,7 @@ pub enum Edit {
     BarBit(String, bool),
     Choice(Choice, String),
     Motion(bool),
-    /// `[fresh] check = "daily"` (true) or `"manual"`.
+    /// `[fresh] check = "daily"` (true) or `"manual"`; the same in every profile.
     DailyCheck(bool),
     /// Sets the shortcut of a command, adding the entry when it is new.
     Shortcut {
@@ -36,6 +72,43 @@ pub enum Edit {
         shortcut: String,
     },
     RemoveShortcut(String),
+    /// Moves the entry at `from` (zone, index) of the main Bar to `to`, counted once it has left its place.
+    Move {
+        from: (usize, usize),
+        to: (usize, usize),
+    },
+    /// Takes the entry at (zone, index) off the main Bar.
+    Unplace(usize, usize),
+    /// Puts a Bit (or the Blob) at the end of a zone of the main Bar.
+    Place(String, usize),
+    /// Gives a setting its default back, or in a profile, the everyday value.
+    Reset(Setting),
+    /// A new profile with its conditions, as typed: a number of screens, a time span and apps, any may be empty.
+    AddProfile {
+        name: String,
+        screens: String,
+        time: String,
+        apps: String,
+    },
+    RemoveProfile(String),
+}
+
+/// A setting that can be reset on its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// The main Bar's zones: where the Blob and every Bit are.
+    Zones,
+    /// The Blob's tabs, with their priority and mute lists.
+    Tabs,
+    Puff,
+    Pop,
+    Choice(Choice),
+    Motion,
+    DailyCheck,
+    /// One command's shortcut.
+    Shortcut(String),
+    /// Every shortcut.
+    Shortcuts,
 }
 
 /// A setting with a few named values.
@@ -89,7 +162,7 @@ impl Choice {
         }
     }
 
-    /// The table and key it lives in.
+    /// The table (in the everyday settings) and key it lives in.
     fn place(self, config: &Config) -> (String, &'static str) {
         match self {
             Self::Colour => ("glaze".into(), "colour"),
@@ -106,7 +179,7 @@ pub fn main_bar(config: &Config) -> Option<(&str, &BarConfig)> {
     config.bar.get_key_value("main").or_else(|| config.bar.iter().next()).map(|(name, bar)| (name.as_str(), bar))
 }
 
-/// The table of the main Bar, its name quoted when it is not a bare key.
+/// The table of the main Bar (in the everyday settings), its name quoted when it is not a bare key.
 fn main_table(config: &Config) -> String {
     let name = main_bar(config).map_or("main", |(name, _)| name);
     if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
@@ -129,21 +202,71 @@ pub fn puff_on(config: &Config) -> bool {
 }
 
 pub fn bar_bit_on(config: &Config, id: &str) -> bool {
-    main_bar(config).is_some_and(|(_, bar)| zones(bar).iter().any(|(_, ids)| ids.iter().any(|i| i == id)))
+    zones(config).iter().any(|ids| ids.iter().any(|i| i == id))
 }
 
 pub fn daily_check(config: &Config) -> bool {
     config.fresh.check == UpdateCheck::Daily
 }
 
-/// `text` with `change` made, when the result is valid mochi.toml; otherwise the message to show, and nothing
-/// may be written. A file that is already broken must be fixed first.
-pub fn apply(text: &str, change: &Edit) -> Result<String, String> {
-    let config = Config::parse(text).map_err(|e| format!("Fix this first: {e}"))?;
-    let out = edited(text, &config, change)?;
-    match Config::parse(&out) {
-        Ok(_) => Ok(out),
-        Err(e) => Err(sentence(&e.message)),
+/// The shortcuts in use, without the ones a profile switched off (`""`).
+pub fn shortcuts(config: &Config) -> impl Iterator<Item = (&String, &Spanned<String>)> {
+    config.keys.iter().filter(|(_, shortcut)| !shortcut.get_ref().is_empty())
+}
+
+/// `text` with `change` made in `scope`, when the result is valid mochi.toml and every Bit in it can be made;
+/// otherwise the message to show, and nothing may be written. A file that is already broken must be fixed first.
+pub fn apply(text: &str, scope: &Scope, change: &Edit) -> Result<String, String> {
+    let base = Config::parse(text).map_err(|e| format!("Fix this first: {e}"))?;
+    let (config, _) = scope.config(text)?;
+    let out = edited(text, &base, &config, scope, change)?;
+    check(&out)?;
+    Ok(out)
+}
+
+/// Whether `text` is mochi.toml the shell would take: it parses, and the Bits of the everyday settings and of each
+/// profile can be made.
+fn check(text: &str) -> Result<(), String> {
+    let config = Config::parse(text).map_err(|e| sentence(&e.message))?;
+    let locale = LocaleNames::english();
+    resolve(&config, text, &locale).map_err(|e| sentence(&e.message))?;
+    for profile in config.profiles() {
+        let (merged, merged_text) =
+            Config::with_profiles(text, &[profile.name.as_str()]).map_err(|e| sentence(&e.message))?;
+        resolve(&merged, &merged_text, &locale)
+            .map_err(|e| format!("In profile \"{}\": {}", profile.name, e.message))?;
+    }
+    Ok(())
+}
+
+/// Whether `setting` is written in `scope`, so resetting it would change something. `config` is the scope's.
+pub fn is_set(text: &str, config: &Config, scope: &Scope, setting: &Setting) -> bool {
+    match (setting, scope) {
+        (Setting::Shortcut(command), Scope::Everyday) => {
+            let default = Config::default().keys.get(command).map(|s| s.get_ref().clone());
+            default.is_some_and(|d| config.keys.get(command).map(|s| s.get_ref()) != Some(&d))
+        }
+        (Setting::Shortcuts, _) => edit::remove_table(text, &scope.table("keys")) != text,
+        _ => owned(config, scope, setting).iter().any(|(table, key)| edit::remove(text, table, key) != text),
+    }
+}
+
+/// The keys `setting` writes in `scope`, by table.
+fn owned(config: &Config, scope: &Scope, setting: &Setting) -> Vec<(String, String)> {
+    let one = |table: &str, key: &str| vec![(scope.table(table), key.to_string())];
+    match setting {
+        Setting::Zones => ZONES.iter().map(|z| (scope.table(&main_table(config)), z.to_string())).collect(),
+        Setting::Tabs => ["bits", "priority", "mute"].iter().map(|k| (scope.table("blob"), k.to_string())).collect(),
+        Setting::Puff => one("puff", "show"),
+        Setting::Pop => one("pop", "enabled"),
+        Setting::Choice(choice) => {
+            let (table, key) = choice.place(config);
+            one(&table, key)
+        }
+        Setting::Motion => one("glaze", "motion"),
+        Setting::DailyCheck => vec![("fresh".into(), "check".into())],
+        Setting::Shortcut(command) => one("keys", &edit::string(command)),
+        Setting::Shortcuts => Vec::new(),
     }
 }
 
@@ -157,9 +280,11 @@ fn ids(list: &[Spanned<String>]) -> Vec<String> {
     list.iter().map(|s| s.get_ref().clone()).collect()
 }
 
-/// The Bar's zones by key, with their ids.
-fn zones(bar: &BarConfig) -> [(&'static str, Vec<String>); 3] {
-    [("left", ids(&bar.left)), ("centre", ids(&bar.centre)), ("right", ids(&bar.right))]
+/// The main Bar's zones (`ZONES`), with their ids; a default Bar's when there is none.
+pub fn zones(config: &Config) -> [Vec<String>; 3] {
+    let default = BarConfig::default();
+    let bar = main_bar(config).map_or(&default, |(_, bar)| bar);
+    [ids(&bar.left), ids(&bar.centre), ids(&bar.right)]
 }
 
 /// Puts `id` into `list` where it usually goes: after the last entry that `usual` lists before it, else first.
@@ -173,38 +298,70 @@ fn insert_usual(list: &mut Vec<String>, id: &str, usual: &[&str]) {
     list.insert(at, id.to_string());
 }
 
-fn set_list(text: &str, table: &str, key: &str, list: &[String]) -> String {
-    edit::set(text, table, key, &edit::strings(list))
-}
-
-/// Writes every Bar zone that holds `id` again without it.
-fn remove_from_zones(text: &str, config: &Config, id: &str) -> String {
-    let Some((_, bar)) = main_bar(config) else { return text.to_string() };
-    let table = main_table(config);
+/// Writes the zones of the main Bar that differ from `before`.
+fn write_zones(
+    text: &str,
+    config: &Config,
+    scope: &Scope,
+    before: &[Vec<String>; 3],
+    after: &[Vec<String>; 3],
+) -> String {
+    let table = scope.table(&main_table(config));
     let mut out = text.to_string();
-    for (key, mut list) in zones(bar) {
-        if list.iter().any(|i| i == id) {
-            list.retain(|i| i != id);
-            out = set_list(&out, &table, key, &list);
+    for (i, key) in ZONES.iter().enumerate() {
+        if before[i] != after[i] {
+            out = edit::set_strings(&out, &table, key, &after[i]);
         }
     }
     out
 }
 
-/// Adds `id` to zone `key` of the main Bar, where `usual` puts it.
-fn add_to_zone(text: &str, config: &Config, key: &str, id: &str, usual: &[&str]) -> String {
-    let bar = main_bar(config).map(|(_, bar)| bar.clone()).unwrap_or_default();
-    let Some((_, mut list)) = zones(&bar).into_iter().find(|(k, _)| *k == key) else { return text.to_string() };
-    insert_usual(&mut list, id, usual);
-    set_list(text, &main_table(config), key, &list)
+/// Where the entry at `from` would go after one step left (`-1`) or right (`1`): along its zone, then to the end of
+/// the zone before or the start of the zone after. None at either end of the Bar.
+pub fn step(zones: &[Vec<String>; 3], from: (usize, usize), direction: i32) -> Option<(usize, usize)> {
+    let (zone, index) = from;
+    if direction < 0 {
+        match (index, zone) {
+            (0, 0) => None,
+            (0, _) => Some((zone - 1, zones[zone - 1].len())),
+            _ => Some((zone, index - 1)),
+        }
+    } else if index + 1 < zones[zone].len() {
+        Some((zone, index + 1))
+    } else if zone + 1 < zones.len() {
+        Some((zone + 1, 0))
+    } else {
+        None
+    }
 }
 
-/// The edited text, not yet checked.
-fn edited(text: &str, config: &Config, change: &Edit) -> Result<String, String> {
+/// Where an entry dragged from `from` lands when dropped on `onto`: in front of the entry at `onto`, or at the
+/// end of zone `onto.0` when `onto.1` is past its end. Counted once it has left its place, as `Edit::Move` wants.
+pub fn landing(from: (usize, usize), onto: (usize, usize)) -> (usize, usize) {
+    if from.0 == onto.0 && from.1 < onto.1 { (onto.0, onto.1 - 1) } else { onto }
+}
+
+/// The edited text, not yet checked. `base` is the everyday settings, `config` the scope's.
+fn edited(text: &str, base: &Config, config: &Config, scope: &Scope, change: &Edit) -> Result<String, String> {
+    let everyday = *scope == Scope::Everyday;
+    let mut zone_lists = zones(config);
+    let before = zone_lists.clone();
+    let set_list =
+        |text: &str, table: &str, key: &str, list: &[String]| edit::set_strings(text, &scope.table(table), key, list);
     Ok(match change {
         Edit::Blob(true) if blob_on(config) => text.to_string(),
-        Edit::Blob(true) => add_to_zone(text, config, "centre", BLOB, &[BLOB]),
-        Edit::Blob(false) => remove_from_zones(text, config, BLOB),
+        Edit::Blob(true) => {
+            insert_usual(&mut zone_lists[1], BLOB, &[BLOB]);
+            write_zones(text, config, scope, &before, &zone_lists)
+        }
+        Edit::Blob(false) | Edit::BarBit(_, false) => {
+            let id = match change {
+                Edit::BarBit(id, _) => id.as_str(),
+                _ => BLOB,
+            };
+            zone_lists.iter_mut().for_each(|list| list.retain(|i| i != id));
+            write_zones(text, config, scope, &before, &zone_lists)
+        }
         Edit::Tab(id, on) if *on == tab_on(config, id) => text.to_string(),
         Edit::Tab(id, true) => {
             let mut bits = ids(&config.blob.bits);
@@ -227,19 +384,28 @@ fn edited(text: &str, config: &Config, change: &Edit) -> Result<String, String> 
             out
         }
         Edit::Puff(true) if puff_on(config) => text.to_string(),
-        Edit::Puff(true) => edit::remove(text, "puff", "show"),
-        Edit::Puff(false) => edit::set(text, "puff", "show", "[]"),
-        Edit::Pop(true) => edit::remove(text, "pop", "enabled"),
-        Edit::Pop(false) => edit::set(text, "pop", "enabled", "false"),
-        Edit::BarBit(id, on) if *on == bar_bit_on(config, id) => text.to_string(),
-        Edit::BarBit(id, true) if id == "window" => add_to_zone(text, config, "left", id, &["window"]),
-        Edit::BarBit(id, true) => add_to_zone(text, config, "right", id, &["system", "clock", "power"]),
-        Edit::BarBit(id, false) => remove_from_zones(text, config, id),
+        Edit::Puff(true) if everyday => edit::remove(text, "puff", "show"),
+        Edit::Puff(true) => {
+            let all: Vec<&str> = PuffKind::ALL.iter().map(|k| k.name()).collect();
+            set_list(text, "puff", "show", &all.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        }
+        Edit::Puff(false) => edit::set(text, &scope.table("puff"), "show", "[]"),
+        Edit::Pop(true) if everyday => edit::remove(text, "pop", "enabled"),
+        Edit::Pop(on) => edit::set(text, &scope.table("pop"), "enabled", if *on { "true" } else { "false" }),
+        Edit::BarBit(id, true) if bar_bit_on(config, id) => text.to_string(),
+        Edit::BarBit(id, true) => {
+            if id == "window" {
+                insert_usual(&mut zone_lists[0], id, &["window"]);
+            } else {
+                insert_usual(&mut zone_lists[2], id, &["system", "clock", "power"]);
+            }
+            write_zones(text, config, scope, &before, &zone_lists)
+        }
         Edit::Choice(choice, value) => {
             let (table, key) = choice.place(config);
-            edit::set(text, &table, key, &edit::string(value))
+            edit::set(text, &scope.table(&table), key, &edit::string(value))
         }
-        Edit::Motion(on) => edit::set(text, "glaze", "motion", if *on { "true" } else { "false" }),
+        Edit::Motion(on) => edit::set(text, &scope.table("glaze"), "motion", if *on { "true" } else { "false" }),
         Edit::DailyCheck(on) => edit::set(text, "fresh", "check", &edit::string(if *on { "daily" } else { "manual" })),
         Edit::Shortcut { command, shortcut } => {
             let command = command.trim();
@@ -247,10 +413,70 @@ fn edited(text: &str, config: &Config, change: &Edit) -> Result<String, String> 
                 return Err(format!("'{command}' is not a command. `mochi commands` lists them all."));
             }
             let hotkey = Hotkey::parse(shortcut).map_err(|e| sentence(&e))?;
-            let out = with_keys_written(text, config);
-            edit::set(&out, "keys", &edit::string(command), &edit::string(&hotkey.to_string()))
+            let out = if everyday { with_keys_written(text, config) } else { text.to_string() };
+            edit::set(&out, &scope.table("keys"), &edit::string(command), &edit::string(&hotkey.to_string()))
+        }
+        // A profile cannot take a shortcut away by leaving it out, since it only adds to the everyday ones.
+        Edit::RemoveShortcut(command) if !everyday => {
+            edit::set(text, &scope.table("keys"), &edit::string(command), "\"\"")
         }
         Edit::RemoveShortcut(command) => edit::remove(&with_keys_written(text, config), "keys", &edit::string(command)),
+        Edit::Move { from, to } => {
+            let entry = zone_lists.get_mut(from.0).filter(|list| from.1 < list.len()).map(|list| list.remove(from.1));
+            let Some(entry) = entry else { return Ok(text.to_string()) };
+            let Some(list) = zone_lists.get_mut(to.0) else { return Ok(text.to_string()) };
+            list.insert(to.1.min(list.len()), entry);
+            write_zones(text, config, scope, &before, &zone_lists)
+        }
+        Edit::Unplace(zone, index) => {
+            if let Some(list) = zone_lists.get_mut(*zone).filter(|list| *index < list.len()) {
+                list.remove(*index);
+            }
+            write_zones(text, config, scope, &before, &zone_lists)
+        }
+        Edit::Place(id, zone) => {
+            let Some(list) = zone_lists.get_mut(*zone) else { return Ok(text.to_string()) };
+            list.push(id.clone());
+            write_zones(text, config, scope, &before, &zone_lists)
+        }
+        Edit::Reset(Setting::Shortcut(command)) if everyday => {
+            let Some(default) = Config::default().keys.get(command).map(|s| s.get_ref().clone()) else {
+                return Ok(text.to_string());
+            };
+            edit::set(&with_keys_written(text, config), "keys", &edit::string(command), &edit::string(&default))
+        }
+        Edit::Reset(Setting::Shortcuts) => edit::remove_table(text, &scope.table("keys")),
+        Edit::Reset(setting) => owned(config, scope, setting)
+            .iter()
+            .fold(text.to_string(), |out, (table, key)| edit::remove(&out, table, key)),
+        Edit::AddProfile { name, screens, time, apps } => {
+            let name = name.trim();
+            if !valid_name(name) {
+                return Err("A profile's name is one word of letters, digits, - and _.".into());
+            }
+            if base.profile.contains_key(name) {
+                return Err(format!("There is already a profile \"{name}\"."));
+            }
+            let table = format!("profile.{name}");
+            let (screens, time) = (screens.trim(), time.trim());
+            let apps: Vec<&str> = apps.split(',').map(str::trim).filter(|a| !a.is_empty()).collect();
+            if screens.is_empty() && time.is_empty() && apps.is_empty() {
+                return Err("A profile needs a number of screens, a time or an app.".into());
+            }
+            let mut out = text.to_string();
+            if !screens.is_empty() {
+                let count: u8 = screens.parse().map_err(|_| format!("\"{screens}\" is not a number of screens."))?;
+                out = edit::set(&out, &table, "screens", &count.to_string());
+            }
+            if !time.is_empty() {
+                out = edit::set(&out, &table, "time", &edit::string(time));
+            }
+            if !apps.is_empty() {
+                out = edit::set(&out, &table, "apps", &edit::strings(&apps));
+            }
+            out
+        }
+        Edit::RemoveProfile(name) => edit::remove_table(text, &format!("profile.{name}")),
     })
 }
 
@@ -276,14 +502,19 @@ mod tests {
     }
 
     fn zone(config: &Config, key: &str) -> Vec<String> {
-        let (_, bar) = main_bar(config).unwrap();
-        zones(bar).into_iter().find(|(k, _)| *k == key).unwrap().1
+        let i = ZONES.iter().position(|z| *z == key).unwrap();
+        zones(config)[i].clone()
     }
 
-    /// Applies `edit` and returns the text and what it parses to.
+    /// Applies `edit` to the everyday settings and returns the text and what it parses to.
     fn run(text: &str, change: Edit) -> (String, Config) {
-        let out = apply(text, &change).unwrap_or_else(|e| panic!("{change:?}: {e}"));
-        let config = Config::parse(&out).unwrap();
+        run_in(text, &Scope::Everyday, change)
+    }
+
+    /// Applies `edit` in `scope` and returns the text and the scope's settings.
+    fn run_in(text: &str, scope: &Scope, change: Edit) -> (String, Config) {
+        let out = apply(text, scope, &change).unwrap_or_else(|e| panic!("{change:?}: {e}"));
+        let (config, _) = scope.config(&out).unwrap();
         (out, config)
     }
 
@@ -332,9 +563,9 @@ mod tests {
         assert_eq!(c.keys.len(), 3);
 
         let bad = Edit::Shortcut { command: "blob.dance".into(), shortcut: "Win+D".into() };
-        assert!(apply("", &bad).unwrap_err().contains("not a command"));
+        assert!(apply("", &Scope::Everyday, &bad).unwrap_err().contains("not a command"));
         let bad = Edit::Shortcut { command: "blob.open".into(), shortcut: "K".into() };
-        assert!(apply("", &bad).unwrap_err().starts_with("A shortcut needs"));
+        assert!(apply("", &Scope::Everyday, &bad).unwrap_err().starts_with("A shortcut needs"));
     }
 
     const COMMENTED: &str = "# My Mochi\n[glaze]\ncolour = \"dark\" # easy on the eyes\n\n[blob]\n# tabs I use\nbits = [\n  \"media\", # music\n  \"pocket\",\n]\npriority = [\"pocket\"]\n\n[keys]\n# focus the Bar\n\"bar.focus\" = \"Win+Alt+Z\"\n";
@@ -352,7 +583,7 @@ mod tests {
         assert_eq!(c.keys.len(), 2, "a [keys] table already lists everything: {text}");
         let (text, c) = run(&text, Edit::BarBit("window".into(), false));
         assert!(!bar_bit_on(&c, "window"));
-        for comment in ["# My Mochi", "# tabs I use", "# focus the Bar"] {
+        for comment in ["# My Mochi", "# tabs I use", "# focus the Bar", "# easy on the eyes", "# music"] {
             assert!(text.contains(comment), "{comment} is gone from:\n{text}");
         }
     }
@@ -368,28 +599,38 @@ mod tests {
         assert_eq!(zone(&c, "right"), ["system", "clock", "power"]);
         let (out, c) = run(&out, Edit::Blob(true));
         assert!(blob_on(&c));
-        assert!(!out.contains("[bar.main]") && out.contains("# just one Bar"), "{out}");
+        assert!(!out.contains("[bar.main]") && out.contains("# just one Bar") && out.contains("# the time"), "{out}");
         assert_eq!(Choice::Edge.current(&c), "bottom");
 
-        let refused = apply(&out, &Edit::Choice(Choice::Edge, "left".into())).unwrap_err();
+        let refused = apply(&out, &Scope::Everyday, &Edit::Choice(Choice::Edge, "left".into())).unwrap_err();
         assert!(refused.contains("top or bottom"), "{refused}");
     }
 
     #[test]
     fn keeps_the_last_blob_tab() {
         let text = "[blob]\nbits = [\"timers\"] # only timers\n";
-        assert!(apply(text, &Edit::Tab("timers".into(), false)).is_err());
+        assert!(apply(text, &Scope::Everyday, &Edit::Tab("timers".into(), false)).is_err());
         let (out, c) = run(text, Edit::Tab("media".into(), true));
         assert_eq!(tab_ids(&c), ["media", "timers"]);
         let (out, c) = run(&out, Edit::Tab("timers".into(), false));
         assert_eq!(tab_ids(&c), ["media"]);
-        assert!(apply(&out, &Edit::Tab("media".into(), false)).unwrap_err().contains("at least one"));
+        assert!(apply(&out, &Scope::Everyday, &Edit::Tab("media".into(), false)).unwrap_err().contains("at least one"));
     }
 
     #[test]
     fn a_broken_file_is_left_alone() {
-        let err = apply("[glaze]\nradius = 99\n", &Edit::Motion(false)).unwrap_err();
+        let err = apply("[glaze]\nradius = 99\n", &Scope::Everyday, &Edit::Motion(false)).unwrap_err();
         assert!(err.starts_with("Fix this first: mochi.toml line 2"), "{err}");
+    }
+
+    #[test]
+    fn bits_that_cannot_be_made_are_refused() {
+        // The shell would refuse the whole file: a shortcut names a Bit that is no longer anywhere.
+        let text = "[keys]\n\"bit.clock.open\" = \"Win+Alt+C\"\n";
+        let refused = apply(text, &Scope::Everyday, &Edit::BarBit("clock".into(), false)).unwrap_err();
+        assert!(refused.contains("names no Bit in use"), "{refused}");
+        let refused = apply("", &Scope::Everyday, &Edit::Place("dragon".into(), 0)).unwrap_err();
+        assert!(refused.contains("no Bit \"dragon\""), "{refused}");
     }
 
     #[test]
@@ -399,5 +640,121 @@ mod tests {
         insert_usual(&mut list, "timers", &TABS);
         insert_usual(&mut list, "custom", &TABS);
         assert_eq!(list, ["media", "timers", "pocket", "mine", "custom"]);
+    }
+
+    #[test]
+    fn moves_bits_between_zones() {
+        // Default zones: [window] [blob] [system, clock, power].
+        let (text, c) = run("", Edit::Move { from: (2, 1), to: landing((2, 1), (0, 0)) });
+        assert_eq!(zones(&c), [vec!["clock", "window"], vec!["blob"], vec!["system", "power"]]);
+        let (text, c) = run(&text, Edit::Move { from: (0, 0), to: landing((0, 0), (0, 2)) });
+        assert_eq!(zone(&c, "left"), ["window", "clock"], "dropped past the end of its own zone");
+        let (text, c) = run(&text, Edit::Unplace(1, 0));
+        assert!(!blob_on(&c));
+        let (text, c) = run(&text, Edit::Place("blob".into(), 1));
+        assert!(blob_on(&c));
+        let (_, c) = run(&text, Edit::Place("media".into(), 2));
+        assert_eq!(zone(&c, "right"), ["system", "power", "media"]);
+        assert_eq!(landing((2, 0), (2, 2)), (2, 1), "in front of the third, once the first has gone");
+        assert_eq!(landing((2, 2), (2, 0)), (2, 0));
+    }
+
+    #[test]
+    fn steps_along_the_bar() {
+        let zones = [vec!["window".to_string()], vec![], vec!["clock".to_string(), "power".to_string()]];
+        assert_eq!(step(&zones, (0, 0), -1), None);
+        assert_eq!(step(&zones, (0, 0), 1), Some((1, 0)), "into an empty zone");
+        assert_eq!(step(&zones, (2, 0), -1), Some((1, 0)), "to the end of the zone before");
+        assert_eq!(step(&zones, (2, 0), 1), Some((2, 1)));
+        assert_eq!(step(&zones, (2, 1), 1), None);
+    }
+
+    #[test]
+    fn resets_one_setting() {
+        let text = "[glaze]\ncolour = \"dark\"\nmotion = false\n";
+        let (config, _) = Scope::Everyday.config(text).unwrap();
+        let colour = Setting::Choice(Choice::Colour);
+        assert!(is_set(text, &config, &Scope::Everyday, &colour));
+        assert!(!is_set(text, &config, &Scope::Everyday, &Setting::Puff));
+        let (text, c) = run(text, Edit::Reset(colour.clone()));
+        assert_eq!(Choice::Colour.current(&c), "system");
+        assert!(!c.glaze.motion, "the rest stays");
+        assert!(!is_set(&text, &c, &Scope::Everyday, &colour));
+
+        let (text, c) = run("", Edit::Shortcut { command: "blob.open".into(), shortcut: "Ctrl+Alt+B".into() });
+        let one = Setting::Shortcut("blob.open".into());
+        assert!(is_set(&text, &c, &Scope::Everyday, &one));
+        assert!(!is_set(&text, &c, &Scope::Everyday, &Setting::Shortcut("pop.open".into())));
+        let (text, c) = run(&text, Edit::Reset(one));
+        assert_eq!(c.keys["blob.open"].get_ref(), "Win+Alt+O");
+        let (text, c) = run(&text, Edit::Shortcut { command: "tune.open".into(), shortcut: "Win+Alt+T".into() });
+        assert!(is_set(&text, &c, &Scope::Everyday, &Setting::Shortcuts));
+        let (_, c) = run(&text, Edit::Reset(Setting::Shortcuts));
+        assert_eq!(c.keys, Config::default().keys);
+
+        let (text, _) = run("", Edit::BarBit("clock".into(), false));
+        let (_, c) = run(&text, Edit::Reset(Setting::Zones));
+        assert_eq!(zones(&c), zones(&Config::default()));
+    }
+
+    #[test]
+    fn profiles_change_only_their_own_tables() {
+        let add = Edit::AddProfile {
+            name: "laptop".into(),
+            screens: "1".into(),
+            time: String::new(),
+            apps: "code, Teams.exe".into(),
+        };
+        let (text, _) = run("# mine\n[glaze]\ncolour = \"dark\"\n", add);
+        let laptop = Scope::Profile("laptop".into());
+        let (text, c) = run_in(&text, &laptop, Edit::Choice(Choice::Colour, "light".into()));
+        assert_eq!(Choice::Colour.current(&c), "light");
+        let (everyday, _) = Scope::Everyday.config(&text).unwrap();
+        assert_eq!(Choice::Colour.current(&everyday), "dark", "the everyday colour stays");
+        assert!(text.contains("[profile.laptop.glaze]\ncolour = \"light\""), "{text}");
+
+        // Turning Puff and Pop back on must say so, since leaving it out would keep the everyday value.
+        let (text, _) = run(&text, Edit::Pop(false));
+        let (text, c) = run_in(&text, &laptop, Edit::Pop(true));
+        assert!(c.pop.enabled);
+        let (text, c) = run_in(&text, &laptop, Edit::BarBit("clock".into(), false));
+        assert!(!bar_bit_on(&c, "clock"));
+        assert!(bar_bit_on(&Scope::Everyday.config(&text).unwrap().0, "clock"));
+        let (text, c) = run_in(&text, &laptop, Edit::RemoveShortcut("bar.focus".into()));
+        assert!(!shortcuts(&c).any(|(command, _)| command == "bar.focus"));
+        assert!(Scope::Everyday.config(&text).unwrap().0.keys.contains_key("bar.focus"));
+
+        // Reset in a profile gives back the everyday value.
+        let colour = Setting::Choice(Choice::Colour);
+        assert!(is_set(&text, &c, &laptop, &colour));
+        let (text, c) = run_in(&text, &laptop, Edit::Reset(colour));
+        assert_eq!(Choice::Colour.current(&c), "dark");
+
+        let refused = apply(
+            &text,
+            &Scope::Everyday,
+            &Edit::AddProfile { name: "laptop".into(), screens: "2".into(), time: String::new(), apps: String::new() },
+        );
+        assert!(refused.unwrap_err().contains("already"));
+        let (text, c) = run(&text, Edit::RemoveProfile("laptop".into()));
+        assert!(c.profile.is_empty() && !text.contains("profile"), "{text}");
+        assert!(text.starts_with("# mine\n"), "{text}");
+    }
+
+    #[test]
+    fn profiles_need_a_condition_and_a_good_name() {
+        let add = |name: &str, screens: &str, time: &str| Edit::AddProfile {
+            name: name.into(),
+            screens: screens.into(),
+            time: time.into(),
+            apps: String::new(),
+        };
+        let refuse = |edit: Edit| apply("", &Scope::Everyday, &edit).unwrap_err();
+        assert!(refuse(add("work", "", "")).contains("needs"));
+        assert!(refuse(add("my work", "1", "")).contains("one word"));
+        assert!(refuse(add("work", "two", "")).contains("not a number"));
+        assert!(refuse(add("work", "", "late")).contains("work"), "the config's own message names the profile");
+        let (_, c) = run("", add("evening", "", "20:00-07:00"));
+        assert_eq!(c.profiles()[0].name, "evening");
     }
 }

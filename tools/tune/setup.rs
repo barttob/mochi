@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use mochi_core::command::{Action, Invocation};
 use mochi_fresh::install;
 use mochi_glaze::TextSize;
-use mochi_ui::{Align, Node, Tone};
+use mochi_ui::{Align, HitTarget, Node, Tone};
 use mochi_windows::window::{Modifiers, Waker};
 
 use crate::kit::{App, Flow, VK_ESCAPE};
@@ -164,7 +164,7 @@ impl App for Setup {
         Flow::Stay
     }
 
-    fn key(&mut self, vk: u16, _: Modifiers, _: Option<&str>) -> Option<Flow> {
+    fn key(&mut self, vk: u16, _: Modifiers, _: Option<&HitTarget>) -> Option<Flow> {
         (vk == VK_ESCAPE && self.step != Step::Working).then_some(Flow::Close)
     }
 
@@ -231,7 +231,7 @@ impl App for Uninstall {
         Flow::Stay
     }
 
-    fn key(&mut self, vk: u16, _: Modifiers, _: Option<&str>) -> Option<Flow> {
+    fn key(&mut self, vk: u16, _: Modifiers, _: Option<&HitTarget>) -> Option<Flow> {
         (vk == VK_ESCAPE && self.step != Step::Working).then_some(Flow::Close)
     }
 

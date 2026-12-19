@@ -52,7 +52,8 @@ ask.
 | Win+Alt+O | Open or close the Blob |
 | Win+Alt+Z | Move keyboard focus to the Bar; arrows move, Enter opens, Escape leaves |
 
-Open **Mochi Tune** from the Start menu to choose what shows, the style and the shortcuts. Every option, and every
+Open **Mochi Tune** from the Start menu to choose what shows, arrange the Bar by dragging its Bits, pick the style
+and the shortcuts, and set up profiles that change settings by screen setup, time or app. Every option, and every
 Bit, is in [docs/config.md](docs/config.md). Every action has a command name that a shortcut or a script can use:
 
 ```powershell

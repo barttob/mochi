@@ -11,6 +11,7 @@ publish.workspace = true
 path = "lib.rs"
 
 [dependencies]
+mochi-bits.workspace = true
 mochi-core.workspace = true
 mochi-glaze.workspace = true
 mochi-ui.workspace = true

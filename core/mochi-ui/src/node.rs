@@ -103,6 +103,12 @@ pub enum Node {
         children: Vec<Node>,
         gap: Option<f32>,
     },
+    /// Children side by side like a row, going on in a new line (centred vertically in it) when the next one
+    /// would not fit the width.
+    Wrap {
+        children: Vec<Node>,
+        gap: Option<f32>,
+    },
     /// Children stacked.
     Column {
         children: Vec<Node>,
@@ -241,6 +247,35 @@ impl Node {
         self
     }
 
+    /// The same look with nothing to press, type in or drag: buttons and items become their content, sliders a
+    /// progress bar, text fields their text, list items lose their action. For a look shown as a picture of itself,
+    /// such as a Bit in Tune's preview of the Bar.
+    pub fn inert(self) -> Self {
+        let all = |nodes: Vec<Node>| nodes.into_iter().map(Node::inert).collect();
+        match self {
+            Node::Row { children, gap } => Node::Row { children: all(children), gap },
+            Node::Wrap { children, gap } => Node::Wrap { children: all(children), gap },
+            Node::Column { children, gap, align } => Node::Column { children: all(children), gap, align },
+            Node::Grid { columns, cells } => Node::Grid { columns, cells: all(cells) },
+            Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.inert(),
+            Node::Slider { value, width, .. } => Node::Progress { value, width, tone: Tone::Normal },
+            Node::Input { value, placeholder, width, .. } => {
+                let empty = value.is_empty();
+                Node::text(if empty { placeholder } else { value })
+                    .tone(if empty { Tone::Muted } else { Tone::Normal })
+                    .max_width(width)
+                    .into()
+            }
+            Node::List(items) => Node::List(
+                items.into_iter().map(|i| ListItem { content: i.content.inert(), action: None, ..i }).collect(),
+            ),
+            Node::Badged { base, badge } => {
+                Node::Badged { base: Box::new(base.inert()), badge: Box::new(badge.inert()) }
+            }
+            other => other,
+        }
+    }
+
     /// Every piece of text in the tree, depth first. Handy in tests.
     pub fn texts(&self) -> Vec<&str> {
         let mut out = Vec::new();
@@ -271,9 +306,10 @@ impl Node {
     fn visit<'a>(&'a self, f: &mut impl FnMut(&'a Node)) {
         f(self);
         match self {
-            Node::Row { children, .. } | Node::Column { children, .. } | Node::Grid { cells: children, .. } => {
-                children.iter().for_each(|c| c.visit(f))
-            }
+            Node::Row { children, .. }
+            | Node::Wrap { children, .. }
+            | Node::Column { children, .. }
+            | Node::Grid { cells: children, .. } => children.iter().for_each(|c| c.visit(f)),
             Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.visit(f),
             Node::Badged { base, badge } => {
                 base.visit(f);

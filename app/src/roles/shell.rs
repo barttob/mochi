@@ -7,7 +7,7 @@
 //! Bits on screen need them.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
@@ -15,14 +15,15 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use mochi_bar::Host;
-use mochi_bits::resolve::resolve;
+use mochi_bits::resolve::{Spec, resolve};
 use mochi_blob::Blob;
 use mochi_core::command::{Action, Invocation, Outgoing};
-use mochi_core::config::{Config, TEMPLATE, UpdateCheck};
+use mochi_core::config::{Config, ConfigError, TEMPLATE, UpdateCheck, line_of};
 use mochi_core::drag::{Carried, Effect};
 use mochi_core::events::{ConfigFile, Event, Need, PuffKind, PuffNews, ServiceCommand, TrayClick, TrayRule};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
+use mochi_core::profile::{self, Profile, Situation};
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Rgba, Theme, dominant};
 use mochi_pop::Pop;
@@ -32,7 +33,7 @@ use mochi_windows::composition::{self, Compositor};
 use mochi_windows::paint::Painter;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{self, Waker, Window, WindowEvent, WindowKind, WindowSpec};
-use mochi_windows::{clipboard, colours, hotkey, keyboard, locale, power, process, shell, system, tasks};
+use mochi_windows::{clipboard, colours, hotkey, keyboard, locale, monitors, power, process, shell, system, tasks};
 
 use crate::args::ShellOptions;
 use crate::paths;
@@ -46,6 +47,8 @@ const RETHEME_TIMER: usize = 3;
 /// Looks again whether a daily update check is due.
 const FRESH_TIMER: usize = 4;
 const FRESH_EVERY_MS: u32 = 3 * 60 * 60 * 1000;
+/// Fires when a profile's time starts or ends.
+const PROFILE_TIMER: usize = 5;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct Controller {
@@ -68,6 +71,12 @@ struct Controller {
     config: Option<Config>,
     /// The mochi.toml text last applied, to skip saves that change nothing.
     applied_text: Option<String>,
+    /// The last working settings without profiles; profiles are laid over them.
+    everyday: Option<Everyday>,
+    /// The profiles that applied when last looked, in file order; shown unless `profile_problem` says why not.
+    active: Vec<String>,
+    /// The app in front, for profiles with `apps`; Mochi's own windows leave it as it was.
+    app: Option<String>,
     locale: LocaleNames,
     system: SystemColours,
     theme: Theme,
@@ -79,8 +88,18 @@ struct Controller {
     /// as Windows' quick settings show no pop-up for theirs.
     puff_quiet: Vec<(PuffKind, std::time::Instant)>,
     config_problem: Option<String>,
+    /// The active profiles together do not work; the settings shown are older.
+    profile_problem: Option<String>,
     shortcut_problem: Option<String>,
     ready: bool,
+}
+
+/// mochi.toml's settings as written, before any profile.
+struct Everyday {
+    text: String,
+    config: Config,
+    specs: BTreeMap<String, Spec>,
+    profiles: Vec<Profile>,
 }
 
 pub fn run(options: ShellOptions) -> crate::Result {
@@ -134,6 +153,9 @@ pub fn run(options: ShellOptions) -> crate::Result {
         config_path,
         config: None,
         applied_text: None,
+        everyday: None,
+        active: Vec::new(),
+        app: None,
         locale: locale::names(),
         system,
         theme: Theme::default(),
@@ -142,6 +164,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         focusing: false,
         puff_quiet: Vec::new(),
         config_problem: None,
+        profile_problem: None,
         shortcut_problem: None,
         ready: false,
     };
@@ -185,11 +208,20 @@ impl Controller {
                 for seconds in [false, true] {
                     self.services.command(&Need::Clock { seconds }, ServiceCommand::Refresh);
                 }
+                self.profiles_changed();
+                self.set_profile_timer();
+                self.wake();
             }
             WindowEvent::Timer(SCREENS_TIMER) => {
                 window.kill_timer(SCREENS_TIMER);
                 self.host.screens_changed();
                 self.place_blob(true);
+                self.profiles_changed();
+                self.wake();
+            }
+            WindowEvent::Timer(PROFILE_TIMER) => {
+                self.profiles_changed();
+                self.set_profile_timer();
                 self.wake();
             }
             WindowEvent::Timer(EXIT_TIMER) => window::quit(),
@@ -210,6 +242,9 @@ impl Controller {
                     Event::Puff(news) => self.show_puff(&news),
                     Event::Pop(results) => self.pop.results(results),
                     other => {
+                        if let Event::Foreground(summary) = &other {
+                            self.foreground(summary.as_ref().map(|s| s.app.as_str()));
+                        }
                         self.host.event(&other);
                         self.blob.event(&other);
                     }
@@ -252,6 +287,7 @@ impl Controller {
             .chain(self.blob.needs())
             .chain(self.puff.needs())
             .chain(self.pop.needs())
+            .chain(self.profiles().iter().any(|p| !p.apps.is_empty()).then_some(Need::Foreground))
             .collect();
         if needs != self.needs {
             self.services.reconcile(needs.iter().cloned());
@@ -274,13 +310,27 @@ impl Controller {
         }
         let checked = Config::parse(&text).and_then(|config| {
             let specs = resolve(&config, &text, &self.locale)?;
-            Ok((config, specs))
+            let profiles = config.profiles();
+            // Each profile on its own has to work; together they are tried when they apply.
+            for profile in &profiles {
+                let (merged, merged_text) = Config::with_profiles(&text, &[&profile.name])?;
+                resolve(&merged, &merged_text, &self.locale).map_err(|error| ConfigError {
+                    line: config.profile.get(&profile.name).map_or(0, |table| line_of(&text, table.span().start)),
+                    message: format!("profile \"{}\": {}", profile.name, error.message),
+                })?;
+            }
+            Ok(Everyday { text: text.clone(), config, specs, profiles })
         });
         match checked {
-            Ok((config, specs)) => {
+            Ok(everyday) => {
                 self.applied_text = Some(text);
                 self.config_problem = None;
-                self.show(config, specs);
+                self.everyday = Some(everyday);
+                self.set_profile_timer();
+                let active = self.situation_profiles();
+                self.log_profiles(&active);
+                self.active = active;
+                self.show_profiles(true);
             }
             Err(error) => {
                 eprintln!("mochi: {error}; keeping the last working settings");
@@ -305,7 +355,100 @@ impl Controller {
         }
     }
 
-    fn show(&mut self, config: Config, specs: std::collections::BTreeMap<String, mochi_bits::resolve::Spec>) {
+    fn profiles(&self) -> &[Profile] {
+        self.everyday.as_ref().map_or(&[], |everyday| &everyday.profiles)
+    }
+
+    /// Names of the profiles that apply now: the screens, the time and the app in front.
+    fn situation_profiles(&self) -> Vec<String> {
+        let profiles = self.profiles();
+        if profiles.is_empty() {
+            return Vec::new();
+        }
+        let time = locale::now();
+        let now =
+            Situation { screens: monitors::all().len(), hour: time.hour, minute: time.minute, app: self.app.clone() };
+        profile::active(profiles, &now).into_iter().map(str::to_string).collect()
+    }
+
+    fn log_profiles(&self, active: &[String]) {
+        if *active != self.active {
+            let names = if active.is_empty() { "none".to_string() } else { active.join(", ") };
+            eprintln!("mochi: profiles now: {names}");
+        }
+    }
+
+    /// Looks again which profiles apply, and shows the settings again when that changed.
+    fn profiles_changed(&mut self) {
+        let active = self.situation_profiles();
+        if active == self.active {
+            return;
+        }
+        self.log_profiles(&active);
+        self.active = active;
+        self.show_profiles(false);
+    }
+
+    /// Shows the everyday settings with the active profiles laid over. When those do not work together, says why
+    /// and keeps the settings shown, or shows the everyday settings of a `new_file`.
+    fn show_profiles(&mut self, new_file: bool) {
+        let Some(everyday) = &self.everyday else { return };
+        let built = if self.active.is_empty() {
+            Ok((everyday.config.clone(), everyday.specs.clone()))
+        } else {
+            let names: Vec<&str> = self.active.iter().map(String::as_str).collect();
+            Config::with_profiles(&everyday.text, &names).and_then(|(config, text)| {
+                let specs = resolve(&config, &text, &self.locale).map_err(|error| {
+                    let last = names.last().and_then(|name| everyday.config.profile.get(*name));
+                    let message = match names[..] {
+                        [name] => format!("profile \"{name}\": {}", error.message),
+                        _ => format!("profiles {} together: {}", names.join(", "), error.message),
+                    };
+                    ConfigError { line: last.map_or(0, |table| line_of(&everyday.text, table.span().start)), message }
+                })?;
+                Ok((config, specs))
+            })
+        };
+        match built {
+            Ok((config, specs)) => {
+                self.profile_problem = None;
+                self.show(config, specs);
+            }
+            Err(error) => {
+                eprintln!("mochi: {error}; keeping the settings shown");
+                self.profile_problem = Some(error.to_string());
+                if new_file || self.config.is_none() {
+                    let (config, specs) = (everyday.config.clone(), everyday.specs.clone());
+                    self.show(config, specs);
+                }
+            }
+        }
+        self.update_notice();
+    }
+
+    /// The app in front changed; profiles with `apps` may apply now.
+    fn foreground(&mut self, app: Option<&str>) {
+        if app.is_some_and(|app| app.eq_ignore_ascii_case("mochi")) || app == self.app.as_deref() {
+            return;
+        }
+        self.app = app.map(str::to_string);
+        if self.profiles().iter().any(|p| !p.apps.is_empty()) {
+            self.profiles_changed();
+        }
+    }
+
+    /// Wakes when the next profile's time starts or ends; off while no profile has a time.
+    fn set_profile_timer(&self) {
+        self.window.kill_timer(PROFILE_TIMER);
+        let time = locale::now();
+        if let Some(minutes) = profile::next_change(self.profiles(), time.hour, time.minute) {
+            // A moment past the minute, so the new minute has begun.
+            let ms = minutes * 60_000 - u32::from(time.second) * 1000 + 500;
+            self.window.set_timer(PROFILE_TIMER, ms);
+        }
+    }
+
+    fn show(&mut self, config: Config, specs: BTreeMap<String, Spec>) {
         if config.glaze.colour.get_ref() == "wallpaper" && self.system.wallpaper.is_none() {
             self.read_wallpaper();
         }
@@ -341,7 +484,8 @@ impl Controller {
     }
 
     fn update_notice(&self) {
-        self.host.set_notice(self.config_problem.clone().or_else(|| self.shortcut_problem.clone()));
+        let problem = self.config_problem.as_ref().or(self.profile_problem.as_ref()).or(self.shortcut_problem.as_ref());
+        self.host.set_notice(problem.cloned());
     }
 
     fn register_hotkeys(&mut self, config: &Config) {

@@ -106,7 +106,7 @@ pub fn resolve(config: &Config, text: &str, locale: &LocaleNames) -> Result<BTre
         specs.insert(name.clone(), spec);
     }
 
-    for (command, shortcut) in &config.keys {
+    for (command, shortcut) in config.keys.iter().filter(|(_, shortcut)| !shortcut.get_ref().is_empty()) {
         let invocation = Invocation::parse(command);
         if let Some(id) = invocation.name.strip_prefix("bit.").and_then(|rest| rest.rsplit_once('.')).map(|(id, _)| id)
             && !specs.contains_key(id)
@@ -160,6 +160,7 @@ mod tests {
 
         let error = run("[keys]\n\"bit.vpn.refresh\" = \"Win+Alt+V\"\n").unwrap_err();
         assert_eq!(error.line, 2, "{error}");
+        assert!(run("[keys]\n\"bit.vpn.refresh\" = \"\"\n").is_ok(), "\"\" is no shortcut");
 
         let error = run("[blob]\nbits = [\"media\",\n \"weather\"]\n").unwrap_err();
         assert_eq!(error.line, 3, "{error}");

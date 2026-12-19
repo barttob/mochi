@@ -67,6 +67,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             Laid { width: side, height: side, ops: vec![DrawOp::AppIcon { rect, icon: *icon }], hits: Vec::new() }
         }
         Node::Row { children, gap } => lay_row(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
+        Node::Wrap { children, gap } => lay_wrap(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
         Node::Column { children, gap, align } => {
             lay_column(children, gap.unwrap_or(ctx.theme.gap), *align, max_width, ctx)
         }
@@ -276,6 +277,40 @@ fn lay_row(children: &[Node], gap: f32, max_width: f32, ctx: &Ctx) -> Laid {
     out
 }
 
+fn lay_wrap(children: &[Node], gap: f32, max_width: f32, ctx: &Ctx) -> Laid {
+    let mut lines: Vec<Vec<Laid>> = vec![Vec::new()];
+    let mut used = 0.0f32;
+    for child in children {
+        let child = lay(child, max_width, ctx);
+        let line = lines.last_mut().expect("a line");
+        if !line.is_empty() && used + gap + child.width > max_width {
+            used = child.width;
+            lines.push(vec![child]);
+        } else {
+            used += if line.is_empty() { child.width } else { gap + child.width };
+            line.push(child);
+        }
+    }
+    let mut out = Laid::default();
+    let mut y = 0.0;
+    for (n, line) in lines.into_iter().enumerate() {
+        if n > 0 {
+            y += gap;
+        }
+        let height = line.iter().map(|c| c.height).fold(0.0, f32::max);
+        let mut x = 0.0f32;
+        for child in line {
+            let (w, h) = (child.width, child.height);
+            place(&mut out, child, x, y + ((height - h) / 2.0).round());
+            x += w + gap;
+        }
+        out.width = out.width.max((x - gap).max(0.0));
+        y += height;
+    }
+    out.height = y;
+    out
+}
+
 fn lay_column(children: &[Node], gap: f32, align: Align, max_width: f32, ctx: &Ctx) -> Laid {
     let laid: Vec<Laid> = children.iter().map(|c| lay(c, max_width, ctx)).collect();
     let width = laid.iter().map(|c| c.width).fold(0.0, f32::max);
@@ -417,6 +452,18 @@ pub(crate) mod tests {
         let narrow = run(&row, 40.0);
         assert!(narrow.width <= 40.0);
         assert!(text_rects(&narrow).iter().all(|r| r.right() <= 40.0));
+    }
+
+    #[test]
+    fn wraps_go_on_in_a_new_line_when_full() {
+        let word = || Node::from(Node::text("abcd"));
+        let wrap = Node::Wrap { children: vec![word(), word(), word()], gap: Some(4.0) };
+        let laid = run(&wrap, 60.0);
+        let rects = text_rects(&laid);
+        assert_eq!((rects[0].y, rects[1].x, rects[1].y), (0.0, 30.0, 0.0));
+        assert_eq!((rects[2].x, rects[2].y), (0.0, 21.0), "the third goes under the first");
+        assert_eq!((laid.width, laid.height), (56.0, 38.0));
+        assert_eq!(run(&wrap, 500.0).height, 17.0, "one line when there is room");
     }
 
     #[test]

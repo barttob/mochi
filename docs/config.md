@@ -186,13 +186,24 @@ settings window in its own process. It has these sections:
 
 - **General:** start at sign-in, daily update checks, and Edit mochi.toml.
 - **Elements:** the Blob, its tabs, Puff, Pop and the Bar's Bits on or off.
+- **Bar layout:** the main Bar's zones with each Bit as it looks (sample data). Drag a Bit onto another to put it
+  in front of it, or onto a zone's **+** to put it at the end; or select it and use the arrows or Remove; the
+  buttons below add Bits that are not on the Bar.
 - **Style:** colour, surface, Blob style, Bar edge, Puff position, motion.
 - **Shortcuts:** `[keys]`.
+- **Profiles:** `[profile.<name>]`: add one with its conditions, remove one, or Edit it. While a profile is being
+  edited, Elements, Bar layout, Style and Shortcuts show the settings with it laid over and write to its tables.
 - **Updates.**
 - **Crash reports.**
 
-Tune changes only the line it needs in mochi.toml, keeps your comments, and writes nothing the shell would reject;
-the shell applies each change at once.
+**Search settings** (Ctrl+F) shows the settings of every section whose name or values match every word typed.
+**Reset** beside a setting gives it its default back (in a profile, the everyday value); it shows only when the
+setting is written in mochi.toml. **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) take back and make again Tune's last 50
+changes, as long as mochi.toml has not been changed elsewhere since.
+
+Tune changes only the lines it needs in mochi.toml and keeps your comments (also those after a value and beside
+the items of a list written over several lines), the indentation and the line endings. It writes nothing the shell
+would reject; the shell applies each change at once.
 
 `MochiShellSetup.exe` installs for the current user, without administrator rights:
 
@@ -234,8 +245,51 @@ letter, digit, `F1`–`F24` or a key name (`Space`, `Enter`, `Tab`, `Escape`, `L
 "bit.clock.open" = "Win+Alt+C"
 ```
 
+A shortcut of `""` means none: `"pop.open" = ""` leaves Alt+Space to other programs, and a profile can drop a
+shortcut this way.
+
 `mochi commands` lists every command. With the Bar focused, arrows (or Tab) move between pills, Enter or Space
 clicks, the menu key or Shift+F10 right-clicks, and Escape gives focus back to the window that had it.
+
+## `[profile.<name>]`
+
+A profile changes some settings while all its conditions hold: a laptop on its own screen, working hours, an app in
+front. Its name may hold letters, digits, `_` and `-`.
+
+| Condition | Holds when |
+| --- | --- |
+| `screens` | exactly this many screens are connected, 1 to 16 |
+| `time` | the time of day is in `"HH:MM-HH:MM"`, start included, end not; `"22:00-07:00"` crosses midnight |
+| `apps` | one of these apps is in front, by executable name, in any case, `.exe` optional: `["code", "Teams.exe"]` |
+
+A profile needs at least one condition. Its changes are the tables `bar`, `bit`, `blob`, `puff`, `pop`, `glaze` and
+`keys` inside it, written as `[profile.<name>.<table>]`:
+
+```toml
+[profile.laptop]
+screens = 1
+[profile.laptop.bar.main]
+edge = "bottom"
+[profile.laptop.glaze]
+colour = "dark"
+
+[profile.meetings]
+apps = ["Teams.exe", "zoom"]
+[profile.meetings.bit.pings]
+quiet_in_focus = false
+[profile.meetings.keys]
+"pop.open" = ""
+```
+
+Changes are laid over your everyday settings table by table: options a profile leaves out keep their everyday value,
+and a list (such as a Bar zone) or a value is replaced whole. When no `[bar.*]` is written, a profile's `bar` changes
+the default `[bar.main]`; when no `[keys]` is written, a profile's `[keys]` adds to the default shortcuts or changes
+them. When several profiles apply, they are laid over in the order they appear in the file, so later ones win. Each
+profile is checked with the everyday settings as mochi.toml is: one that would not work is a mistake in the file. If
+profiles that apply together do not work, Mochi keeps the settings it shows and says why on the warning pill.
+
+Mochi looks again when screens are connected or removed, when a profile's time starts or ends, and when another app
+comes to the front (only while some profile has `apps`). Tune's Profiles section adds, edits and removes profiles.
 
 ## `[bit.<id>]`
 

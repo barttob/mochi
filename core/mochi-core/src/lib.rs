@@ -12,6 +12,7 @@ pub mod keys;
 pub mod panel;
 pub mod pings;
 pub mod pop;
+pub mod profile;
 pub mod taskbar;
 pub mod time;
 pub mod when;

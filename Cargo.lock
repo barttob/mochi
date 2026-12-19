@@ -127,6 +127,7 @@ dependencies = [
 name = "mochi-tune"
 version = "0.0.1"
 dependencies = [
+ "mochi-bits",
  "mochi-core",
  "mochi-fresh",
  "mochi-glaze",

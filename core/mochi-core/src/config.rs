@@ -420,8 +420,10 @@ pub struct Config {
     pub pop: PopConfig,
     pub fresh: FreshConfig,
     pub glaze: GlazeConfig,
-    /// Command name to shortcut, e.g. `"bar.focus" = "Win+Alt+Z"`.
+    /// Command name to shortcut, e.g. `"bar.focus" = "Win+Alt+Z"`; `""` for none.
     pub keys: BTreeMap<String, Spanned<String>>,
+    /// Profiles by name, read by `Config::profiles` and laid over by `Config::with_profiles`.
+    pub profile: BTreeMap<String, Spanned<toml::Table>>,
 }
 
 impl Default for Config {
@@ -440,6 +442,7 @@ impl Default for Config {
             fresh: FreshConfig::default(),
             glaze: GlazeConfig::default(),
             keys,
+            profile: BTreeMap::new(),
         }
     }
 }
@@ -452,6 +455,7 @@ impl Config {
             message: error.message().trim().to_string(),
         })?;
         config.check(text)?;
+        config.check_profiles(text)?;
         Ok(config)
     }
 
@@ -495,6 +499,9 @@ impl Config {
         for (command, shortcut) in &self.keys {
             if !crate::command::is_command(command) {
                 return Err(ConfigError::at(text, shortcut.span().start, format!("'{command}' is not a command")));
+            }
+            if shortcut.get_ref().is_empty() {
+                continue;
             }
             crate::hotkey::Hotkey::parse(shortcut.get_ref())
                 .map_err(|reason| ConfigError::at(text, shortcut.span().start, reason))?;
@@ -758,6 +765,15 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # "bar.focus" = "Win+Alt+Z"
 # "blob.open" = "Win+Alt+O"
 # "pop.open" = "Alt+Space"
+# "power.lock" = ""             # "" for no shortcut
+
+# A profile changes some settings while all its conditions hold (later profiles win):
+# [profile.laptop]
+# screens = 1                   # exactly this many screens
+# time = "09:00-17:00"          # may cross midnight
+# apps = ["code", "Teams.exe"]  # one of these apps in front
+# [profile.laptop.bar.main]     # any of [bar.*], [bit.*], [blob], [puff], [pop], [glaze], [keys]
+# edge = "bottom"
 
 # [bit.clock]
 # format = "HH:mm  ddd d MMM"   # Windows date and time pictures
@@ -856,6 +872,7 @@ radius = 14
             ("[glaze]\n\ncolour = \"pink\"\n", 3, "colour must be one of"),
             ("[keys]\n\"bar.focus\" = \"Win+Nope\"\n", 2, "not a key name"),
             ("[keys]\n\"bar.dance\" = \"Win+D\"\n", 2, "not a command"),
+            ("[keys]\n\"bar.dance\" = \"\"\n", 2, "not a command"),
             ("flavour = \"sakura\"\n", 1, "only flavour"),
             ("[glaze\n", 1, ""),
         ];
