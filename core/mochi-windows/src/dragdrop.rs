@@ -726,10 +726,19 @@ mod tests {
             }
             Ok(read_back)
         });
-        std::fs::remove_dir_all(&dir).unwrap();
         for (read_back, items) in result.unwrap() {
-            assert_eq!(read_back, items);
+            assert_eq!(read_back.len(), items.len());
+            for (actual, expected) in read_back.iter().zip(&items) {
+                match (actual, expected) {
+                    // Explorer can expand an 8.3 alias in the temp directory path.
+                    (Carried::File(actual), Carried::File(expected)) => {
+                        assert_eq!(std::fs::canonicalize(actual).unwrap(), std::fs::canonicalize(expected).unwrap());
+                    }
+                    _ => assert_eq!(actual, expected),
+                }
+            }
         }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
