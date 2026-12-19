@@ -38,6 +38,7 @@ fn main() -> ExitCode {
         Role::Install { update } => roles::fresh::install(update),
         Role::Uninstall => roles::fresh::uninstall(),
         Role::Release(command) => roles::fresh::release(command),
+        Role::Identity(command) => roles::identity::run(command),
         Role::Run(line) => roles::run::run(&line),
         Role::Commands => roles::run::list(),
         Role::Render(options) => roles::render::run(options),

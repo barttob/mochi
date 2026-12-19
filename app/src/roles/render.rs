@@ -113,6 +113,7 @@ fn sample_bit(kind: &Kind, mut options: Options) -> Option<Box<dyn Bit>> {
 fn pages(kind: &Kind) -> &'static [&'static str] {
     match kind.name {
         "status" => &mochi_bits::status::PAGES,
+        "pings" => &mochi_bits::pings::PAGES,
         _ => &[],
     }
 }
@@ -128,8 +129,8 @@ pub fn sample_look(kind: &Kind, open: bool, page: Option<&str>, theme: &Theme, m
     Some(layout(&node, MAX_WIDTH, theme, measure))
 }
 
-/// The Blob's four looks with sample Bits: a song and a live Custom Bit side by side, a text peek, and the media
-/// tab open. Each with its box and its laid-out content.
+/// The Blob's four looks with sample Bits: a song and a live Custom Bit side by side, a text peek and a
+/// notification's peek, and the media tab open. Each with its box and its laid-out content.
 pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mode, Boxed, Laid)> {
     let media = sample_bit(&mochi_bits::media::KIND, Options::new()).expect("media");
     let mut live = Options::new();
@@ -139,10 +140,12 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
     let sourced = |id: &str, bit: &dyn Bit| Sourced { id: Some(id.into()), activity: bit.live().expect("live") };
     let activities = [sourced("media", media.as_ref()), sourced("custom", custom.as_ref())];
     let tabs = [("media".to_string(), media.title()), ("clock".to_string(), clock.title())];
+    let ping = Sourced { id: Some("pings".into()), activity: ping_peek() };
     let looks = [
         ("rest", Mode::Rest, view::line()),
         ("live", Mode::Live, view::live(&activities)),
         ("peek", Mode::Peek, view::peek(&Sourced { id: None, activity: view::text_peek("Download finished") })),
+        ("peek-ping", Mode::Peek, view::peek(&ping)),
         ("open", Mode::Open, view::open(&tabs, 0, media.open().expect("an open look"))),
     ];
     looks
@@ -153,6 +156,26 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
             (name, mode, boxed, laid)
         })
         .collect()
+}
+
+/// The Pings Bit's peek for a login code arriving after its sample notifications.
+fn ping_peek() -> mochi_bits::Activity {
+    use mochi_core::events::{Event, Ping};
+    let mut bit = sample_bit(&mochi_bits::pings::KIND, Options::new()).expect("pings");
+    let mut state = (mochi_bits::pings::KIND.sample)()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Pings(state) => Some(state),
+            _ => None,
+        })
+        .expect("a sample state");
+    let newest = state.pings[0].clone();
+    let code = "Your Microsoft account security code is 7741";
+    let ping =
+        Ping { id: 100, app_name: "Microsoft account".into(), title: code.into(), code: Some("7741".into()), ..newest };
+    state.pings.insert(0, ping);
+    bit.update(&Event::Pings(state));
+    bit.take_peek().expect("a new notification peeks")
 }
 
 fn render_blob(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {

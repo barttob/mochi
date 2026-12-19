@@ -3,6 +3,7 @@
 
 pub mod crash;
 mod hex;
+pub mod identity;
 pub mod install;
 pub mod release;
 pub mod update;

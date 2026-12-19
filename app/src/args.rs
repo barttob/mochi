@@ -17,6 +17,13 @@ roles:
   uninstall          remove Mochi, keeping or removing the settings
   release keygen     maintainer: make the update signing key, print its public half
   release sign FILE  maintainer: sign an update manifest, writing FILE.sig
+  identity           whether Mochi has package identity (Pings needs it to read
+                     notifications) and where its identity package is registered
+  identity register  register this build's signed identity package for this exe's folder
+      --package FILE     register this signed .msix instead (e.g. signed with a test
+                         certificate trusted on this PC); its publisher must be this build's
+  identity remove    remove the identity package registered for this exe's folder
+  identity pack FILE maintainer: write the unsigned identity package, for signing
   run COMMAND [ARG]  send a command to the running shell, e.g. `mochi run power.lock`
   commands           list every command and every kind of Bit
   render [BIT]       draw Bits with sample data into PNG files (all of them by default);
@@ -97,12 +104,24 @@ pub enum ReleaseCommand {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdentityCommand {
+    Status,
+    /// The package file to register instead of the one this build carries.
+    Register {
+        package: Option<String>,
+    },
+    Remove,
+    Pack(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
     Shell(ShellOptions),
     Tune,
     Install { update: bool },
     Uninstall,
     Release(ReleaseCommand),
+    Identity(IdentityCommand),
     Run(String),
     Commands,
     Render(RenderOptions),
@@ -177,6 +196,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
                 "install" => "install",
                 "uninstall" => "uninstall",
                 "release" => "release",
+                "identity" => "identity",
                 "run" => "run",
                 "commands" => "commands",
                 "render" => "render",
@@ -227,6 +247,28 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             Some(other) => Err(o.unknown(other.to_string())),
             None => Err(ArgError::Missing("keygen, or sign FILE")),
         },
+        "identity" => {
+            let command = match o.next().as_deref() {
+                None => return Ok(Role::Identity(IdentityCommand::Status)),
+                Some("register") => {
+                    let mut package = None;
+                    while let Some(option) = o.next() {
+                        match option.as_str() {
+                            "--package" => package = Some(o.text(&option)?),
+                            _ => return Err(o.unknown(option)),
+                        }
+                    }
+                    return Ok(Role::Identity(IdentityCommand::Register { package }));
+                }
+                Some("remove") => IdentityCommand::Remove,
+                Some("pack") => IdentityCommand::Pack(o.text("pack")?),
+                Some(other) => return Err(o.unknown(other.to_string())),
+            };
+            match o.next() {
+                Some(option) => Err(o.unknown(option)),
+                None => Ok(Role::Identity(command)),
+            }
+        }
         "run" => {
             let words: Vec<String> = o.args.collect();
             if words.is_empty() {
@@ -374,6 +416,26 @@ mod tests {
         assert!(parse_str("release").is_err());
         assert!(parse_str("release sign").is_err());
         assert!(parse_str("tune --x").is_err());
+    }
+
+    #[test]
+    fn identity_commands() {
+        assert_eq!(parse_str("identity"), Ok(Role::Identity(IdentityCommand::Status)));
+        assert_eq!(parse_str("identity register"), Ok(Role::Identity(IdentityCommand::Register { package: None })));
+        assert_eq!(
+            parse_str("identity register --package signed.msix"),
+            Ok(Role::Identity(IdentityCommand::Register { package: Some("signed.msix".into()) }))
+        );
+        assert_eq!(parse_str("identity register --package"), Err(ArgError::MissingValue("--package".into())));
+        assert_eq!(parse_str("identity remove"), Ok(Role::Identity(IdentityCommand::Remove)));
+        assert_eq!(parse_str("identity pack out.msix"), Ok(Role::Identity(IdentityCommand::Pack("out.msix".into()))));
+        assert_eq!(parse_str("identity pack"), Err(ArgError::MissingValue("pack".into())));
+        assert_eq!(
+            parse_str("identity register --unsigned"),
+            Err(ArgError::UnknownOption { role: "identity", option: "--unsigned".into() })
+        );
+        assert!(matches!(parse_str("identity remove now"), Err(ArgError::UnknownOption { .. })));
+        assert!(matches!(parse_str("identity grant"), Err(ArgError::UnknownOption { .. })));
     }
 
     #[test]

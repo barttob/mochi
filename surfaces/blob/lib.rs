@@ -247,6 +247,11 @@ impl Blob {
         })
     }
 
+    /// Whether a Bit in the Blob is in a focus session's focus phase.
+    pub fn focusing(&self) -> bool {
+        self.with(|inner| inner.entries.iter().any(|e| e.bit.focusing()))
+    }
+
     /// The services Bit `id` in the Blob needs.
     pub fn needs_of(&self, id: &str) -> Vec<Need> {
         self.with(|inner| inner.entries.iter().filter(|e| e.id == id).flat_map(|e| e.bit.needs()).collect())

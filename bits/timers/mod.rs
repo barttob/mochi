@@ -190,6 +190,10 @@ impl Bit for Timers {
         }
     }
 
+    fn focusing(&self) -> bool {
+        self.focus.is_some_and(|f| f.phase == Phase::Focus)
+    }
+
     fn closed(&self) -> Node {
         let first = self.running_list().into_iter().next();
         view::closed(first.as_ref().map(|r| r.short.as_str()))
@@ -389,7 +393,9 @@ mod tests {
     fn focus_sessions_cycle_and_announce_each_phase() {
         let mut bit = bit("rounds = 2");
         bit.update(&tick(0));
+        assert!(!bit.focusing());
         assert!(bit.command("focus_start", None));
+        assert!(bit.focusing(), "other Bits keep quiet during focus");
         bit.update(&tick(0));
         bit.update(&tick(98));
         assert_eq!(live_texts(bit.as_ref()), Some((vec!["Focus 23:22 · 1/2".into()], Level::Running)));
@@ -400,6 +406,7 @@ mod tests {
         assert_eq!(peek(&mut bit, 1500).as_deref(), Some("Break time · 5 min"));
         assert_eq!(peek(&mut bit, 1501), None);
         assert_eq!(bit.closed().texts(), ["Break 4:59"]);
+        assert!(!bit.focusing(), "breaks are not quiet");
         assert_eq!(peek(&mut bit, 1800).as_deref(), Some("Back to focus · 2/2"));
         assert_eq!(peek(&mut bit, 3300).as_deref(), Some("Break time · 15 min"));
         assert!(bit.tooltip().unwrap().starts_with("Long break 15:00"));
@@ -407,6 +414,7 @@ mod tests {
         assert!(bit.command("focus_skip", None));
         assert_eq!(bit.closed().texts(), ["Break 5:00"]);
         assert!(bit.command("focus_stop", None));
+        assert!(!bit.focusing());
         assert!(!bit.command("focus_skip", None));
         assert_eq!(bit.needs(), []);
     }

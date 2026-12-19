@@ -464,6 +464,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_button_inside_another_takes_its_own_clicks() {
+        let copy = Node::button(Node::text("482913").into(), "Copy", Action::command("text.copy"));
+        let node = Node::button(Node::row([Node::text("Mail").into(), copy]), "Open", Action::command("blob.open"));
+        let laid = run(&node, 300.0);
+        let [outer, inner] = [&laid.hits[0], &laid.hits[1]];
+        assert_eq!((outer.label.as_str(), inner.label.as_str()), ("Open", "Copy"));
+        assert_eq!(laid.hit_at(inner.rect.x + 1.0, inner.rect.y + 1.0).unwrap().1.label, "Copy");
+        assert_eq!(laid.hit_at(outer.rect.x + 1.0, outer.rect.y + 1.0).unwrap().1.label, "Open");
+    }
+
+    #[test]
     fn filled_buttons_use_the_accent_and_its_text_colour() {
         let theme = Theme::default();
         let node = Node::Button {

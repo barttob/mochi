@@ -113,6 +113,12 @@ pub trait Bit: Send {
         None
     }
 
+    /// Whether the user is in a focus session's focus phase (the Timers Bit), so other Bits keep quiet: the
+    /// controller tells every Bit through `Event::Focus`.
+    fn focusing(&self) -> bool {
+        false
+    }
+
     /// Whether things dragged onto the Blob are for this Bit: its tab opens while something is dragged over the
     /// Blob, and what is dropped goes out as `Outgoing::Dropped`. The first such tab takes them.
     fn takes_drops(&self) -> bool {

@@ -28,6 +28,9 @@ cookies of its own. Like any web request, it shows the server your IP address.
   address, with what you typed in it. Typing alone sends nothing: Pop's apps, files, bookmarks, history and answers
   come from this PC (the Start menu, Everything or Windows' search index, and the browsers' own files, read without
   changing them).
+- **Notifications.** The pings Bit reads the notifications apps show through Windows (only after Windows asked you
+  and you allowed it), to list them on this PC. Its identity package, which lets Windows ask, is registered from the
+  installer's own copy; registering it goes nowhere.
 - **Crash reports.** When Mochi crashes it writes a report on this PC. **Send** in Tune opens your browser at a new
   GitHub issue with the report filled in, for you to read and submit; nothing is sent unless you submit it there.
 
@@ -39,13 +42,15 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%LOCALAPPDATA%\MochiShell\clipboard.bin` | Pinned clipboard entries, and with `save = true` the whole history; encrypted for your Windows user. Text only. Password managers' copies are skipped by default |
 | `%LOCALAPPDATA%\MochiShell\pocket.txt` and `pocket\` | What you put in Pocket: paths to your files, text, links, and copies of pictures dropped from apps |
 | `%LOCALAPPDATA%\MochiShell\reminders.txt` | Your reminders |
+| `%LOCALAPPDATA%\MochiShell\pings.txt` | With the pings Bit: the apps you gave a rule (no peeks, or hidden), by their app id and name |
+| `%LOCALAPPDATA%\MochiShell\pings.bin` | With the pings Bit and `save = true`: the notifications in its history (app, title, text, time), encrypted for your Windows user |
 | `%LOCALAPPDATA%\MochiShell\pop.txt` | What you picked in Pop, how often and after typing what, so it ranks higher next time (with `[pop] learn = true`, the default) |
 | `%LOCALAPPDATA%\MochiShell\crashes\` | Crash reports: Mochi's version, which part was running, the time, the error and where in Mochi's code it happened. An error message can include a file name or text Mochi was handling, so read a report before you send it |
 | `%LOCALAPPDATA%\MochiShell\update\` | A downloaded update, until it is installed |
 | `%LOCALAPPDATA%\MochiShell\taskbar.state`, `bounce.log`, `fresh-check.txt` | How to put the taskbar back, a log of doing so, and when updates were last checked |
 
-Nothing in these files leaves your PC. Uninstalling removes the program, its Start menu shortcuts and its entry in
-Settings → Apps; you choose whether the settings and data above go too.
+Nothing in these files leaves your PC. Uninstalling removes the program, its Start menu shortcuts, its identity
+package and its entry in Settings → Apps; you choose whether the settings and data above go too.
 
 ## Changes
 

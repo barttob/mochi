@@ -68,6 +68,8 @@ pub const PERSON: char = '\u{E77B}';
 pub const CALCULATOR: char = '\u{E8EF}';
 pub const COLOUR: char = '\u{E790}';
 pub const LIGHTNING: char = '\u{E945}';
+pub const BELL: char = '\u{EA8F}';
+pub const BELL_OFF: char = '\u{E7ED}';
 
 /// Reads an icon written in mochi.toml: a hex code point (`E705`) or a single character.
 pub fn parse(text: &str) -> Option<char> {

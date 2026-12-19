@@ -10,6 +10,7 @@ pub mod hotkey;
 pub mod json;
 pub mod keys;
 pub mod panel;
+pub mod pings;
 pub mod pop;
 pub mod taskbar;
 pub mod time;

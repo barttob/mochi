@@ -229,6 +229,11 @@ impl Host {
         })
     }
 
+    /// Whether a Bit on a Bar is in a focus session's focus phase.
+    pub fn focusing(&self) -> bool {
+        self.with(|inner| inner.bars.iter().any(Bar::focusing))
+    }
+
     /// The services Bit `id` needs (to send it `ServiceCommand::Refresh`).
     pub fn needs_of(&self, id: &str) -> Vec<Need> {
         self.with(|inner| inner.bars.iter().flat_map(|b| b.needs_of(id)).collect())

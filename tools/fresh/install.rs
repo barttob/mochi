@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use mochi_windows::{process, registry, shortcut};
 
+use crate::identity::{self, Outcome};
 use crate::{DETACHED_PROCESS, VERSION};
 
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MochiShell";
@@ -71,21 +72,31 @@ pub fn running_installed() -> bool {
     }
 }
 
+/// What `install` did.
+#[derive(Debug)]
+pub struct Installed {
+    pub exe: PathBuf,
+    /// Whether the identity package (which Pings needs to read notifications) is in place for the program folder;
+    /// a failure here never fails the install.
+    pub identity: Result<Outcome, String>,
+}
+
 /// Installs (or updates) from this running executable: quits a running shell, copies `mochi.exe`, adds the Start
-/// menu shortcuts and the Apps entry, and sets start at sign-in. Returns the installed executable.
-pub fn install(start_at_sign_in: bool) -> Result<PathBuf, String> {
+/// menu shortcuts and the Apps entry, sets start at sign-in, and registers this build's signed identity package for
+/// the program folder (an update keeps the one already there).
+pub fn install(start_at_sign_in: bool) -> Result<Installed, String> {
     let places = Places::real()?;
     let current = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
     let copy = !same_file(&current, &places.exe());
     quit_shell(&places.exe(), copy)?;
     let exe = if copy { copy_exe(&current, &places.dir)? } else { places.exe() };
     register(&places, &exe, start_at_sign_in)?;
-    Ok(exe)
+    Ok(Installed { exe, identity: identity::register_signed(&places.dir) })
 }
 
-/// Quits a running shell and removes everything `install` added; with `keep_data` false also the settings
-/// (`%APPDATA%\MochiShell`) and state (`%LOCALAPPDATA%\MochiShell`). The program folder goes once this process
-/// has ended.
+/// Quits a running shell and removes everything `install` added, the identity package last; with `keep_data` false
+/// also the settings (`%APPDATA%\MochiShell`) and state (`%LOCALAPPDATA%\MochiShell`). The program folder goes once
+/// this process has ended.
 pub fn uninstall(keep_data: bool) -> Result<(), String> {
     let places = Places::real()?;
     let exe = places.exe();
@@ -104,7 +115,11 @@ pub fn uninstall(keep_data: bool) -> Result<(), String> {
     if places.dir.exists() {
         remove_later(&places.dir)?;
     }
-    Ok(())
+    // Last, and after the folder's removal has started: Windows may end the package's processes, this one included
+    // when it runs from the program folder.
+    identity::remove_for(&places.dir)
+        .map(drop)
+        .map_err(|e| format!("Mochi is removed, but its identity package is still registered: {e}"))
 }
 
 pub fn start_at_sign_in() -> bool {

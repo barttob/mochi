@@ -110,6 +110,14 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("tray.move", "Move a tray icon: a position (1 is first), then its key"),
     ("tray.windows", "Hand the tray back to Windows and show the Windows taskbar if Mochi hid it"),
     ("tray.mochi", "Take the tray from Windows again"),
+    (
+        "pings.dismiss",
+        "Remove a notification from Windows' notification centre (it stays in history): argument is its id",
+    ),
+    ("pings.clear", "Remove every notification from Windows' notification centre (they stay in history)"),
+    ("pings.forget", "Forget a notification, removing it from Windows too: argument is its id"),
+    ("pings.forget_history", "Forget every notification that is no longer in Windows' notification centre"),
+    ("pings.rule", "What Pings does with an app's notifications: show, quiet (no peek) or hide, then the app's id"),
 ];
 
 /// Suffixes every Bit gets as `bit.<id>.<suffix>`; Bits may handle more of their own (`bit.clock.next_month`).

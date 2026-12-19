@@ -11,6 +11,7 @@ pub mod clock;
 pub mod custom;
 pub mod launcher;
 pub mod media;
+pub mod pings;
 pub mod pocket;
 pub mod power;
 pub mod status;
@@ -38,4 +39,5 @@ pub const KINDS: &[Kind] = &[
     tray::KIND,
     status::KIND,
     launcher::KIND,
+    pings::KIND,
 ];

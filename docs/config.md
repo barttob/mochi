@@ -335,6 +335,39 @@ skip it.
 Pinned entries (and with `save`, the whole history) are kept in `%LOCALAPPDATA%\MochiShell\clipboard.bin`,
 encrypted for the Windows user (DPAPI). Text only: images and files are not recorded. Nothing is sent online.
 
+### pings
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `keep` | `100` | 1 to 500 past notifications kept as history |
+| `save` | `false` | `true` keeps the history between runs |
+| `quiet_hours` | none | a daily span without peeks, `"22:00-07:00"` (may cross midnight) |
+| `quiet_in_focus` | `true` | no peeks during a focus session's focus phase (the timers Bit, on a Bar or in the Blob) |
+| `quiet_in_fullscreen` | `true` | no peeks while a fullscreen app, a game or a presentation is in front |
+
+Windows' notifications, grouped by app with the newest app first (three each; `N more` shows the rest). Click one to
+open its app, `×` to dismiss it from Windows' notification centre, `Clear` to dismiss them all; dismissed ones move
+to `History`, where search finds them and `×` forgets them. A notification with a login code (4 to 8 digits, or a
+short code of capitals and digits, in a text that mentions a code) gets a Copy button, in the list and in its peek.
+The bell beside an app's name stops its peeks (it stays in the list); the eye hides it from Mochi altogether
+(Windows still shows it). `Apps` lists the apps given a rule, with `Show again`. Rules are commands too:
+`pings.rule show|quiet|hide <app id>`, and so are `pings.dismiss <id>`, `pings.clear`, `pings.forget <id>` and
+`pings.forget_history`.
+
+New notifications peek in the Blob when Pings is one of its tabs, unless it is quiet: the crossed-out bell
+(`bit.<id>.quiet`) turns on do not disturb until it is turned off or mochi.toml is applied again, and
+`quiet_hours`, focus sessions and fullscreen apps keep it quiet as set above. The Bar shows a bell with the number
+of notifications in Windows' notification centre, crossed out while quiet. Windows still shows its own banners; to
+rely on Pings alone, switch off an app's "Show notification banners" in Settings › System › Notifications (it stays
+in the notification centre, so Pings still sees it).
+
+Where Windows lets only apps with package identity read notifications, Pings needs Mochi's identity package, which a
+signed release registers when it installs (see `docs/decisions/0019-pings.md`); without it the list says so. Build
+26300 lets any desktop app read them once allowed. Windows asks once whether Mochi may read them, and
+the answer is kept in Settings › Privacy & security › Notifications. Rules are kept in
+`%LOCALAPPDATA%\MochiShell\pings.txt`; with `save`, the history in `pings.bin`, encrypted for the Windows user
+(DPAPI). Nothing is sent online.
+
 ### pocket
 
 No options. A stash for files, folders, text, links and pictures, in named pockets. Drag things onto the Blob: it

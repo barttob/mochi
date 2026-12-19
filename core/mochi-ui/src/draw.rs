@@ -128,8 +128,9 @@ pub struct Laid {
 }
 
 impl Laid {
-    /// The hit under a point, if any.
+    /// The hit under a point, if any: the innermost one, so a button inside another (a peek's Copy button inside
+    /// the peek) takes its own clicks. A control's hits follow its container's.
     pub fn hit_at(&self, x: f32, y: f32) -> Option<(usize, &Hit)> {
-        self.hits.iter().enumerate().find(|(_, h)| h.rect.contains(x, y))
+        self.hits.iter().enumerate().rev().find(|(_, h)| h.rect.contains(x, y))
     }
 }

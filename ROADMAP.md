@@ -223,10 +223,10 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] Open the Windows settings page when a switch does not work
 
 ### Pings
-- [ ] Small signed identity package, needed to read notifications
-- [ ] Grouped list, history, search and rules per app
-- [ ] Do not disturb by schedule, fullscreen app or focus session
-- [ ] Copy button for login codes
+- [ ] Small signed identity package, needed to read notifications (built, packed, signed and registered with a test certificate; a release needs a trusted signing certificate, see `docs/decisions/0019-pings.md`)
+- [x] Grouped list, history, search and rules per app
+- [x] Do not disturb by schedule, fullscreen app or focus session
+- [x] Copy button for login codes
 
 ### Safety
 - [ ] Off switch for each unofficial feature

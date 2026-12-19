@@ -303,6 +303,11 @@ impl Bar {
         self.bits().flat_map(|(_, bit)| bit.needs()).collect()
     }
 
+    /// Whether a Bit on this Bar is in a focus session's focus phase.
+    pub fn focusing(&self) -> bool {
+        self.bits().any(|(_, bit)| bit.focusing())
+    }
+
     pub fn needs_of(&self, id: &str) -> Vec<Need> {
         self.bits().filter(|(bit_id, _)| *bit_id == id).flat_map(|(_, bit)| bit.needs()).collect()
     }

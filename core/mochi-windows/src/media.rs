@@ -176,7 +176,7 @@ fn read(session: &Session) -> crate::Result<MediaState> {
 
 /// A readable app name from an app id: `Spotify.exe` is `Spotify`, `SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify`
 /// is `Spotify`, `Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic` is `ZuneMusic`.
-fn app_name(id: &str) -> String {
+pub(crate) fn app_name(id: &str) -> String {
     let (family, app) = match id.split_once('!') {
         Some((family, app)) => (Some(family), app),
         None => (None, id),

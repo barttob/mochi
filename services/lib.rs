@@ -17,6 +17,7 @@ mod foreground;
 mod media;
 mod network;
 mod output;
+mod pings;
 mod pocket;
 mod pop;
 mod power;
@@ -124,6 +125,7 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Bluetooth => Box::new(bluetooth::start(sink)),
         Need::Display => Box::new(display::start(sink)),
         Need::Pop(settings) => Box::new(pop::start(settings, sink)),
+        Need::Pings { keep, save } => Box::new(pings::start(*keep, *save, sink)),
     }
 }
 

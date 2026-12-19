@@ -486,6 +486,83 @@ pub struct PuffNews {
     pub text: String,
 }
 
+/// What Pings does with an app's notifications.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PingRule {
+    /// In the list, and a peek in the Blob when one arrives.
+    #[default]
+    Show,
+    /// In the list only.
+    Quiet,
+    /// Left out of Mochi; Windows still shows them.
+    Hide,
+}
+
+impl PingRule {
+    pub const ALL: [PingRule; 3] = [PingRule::Show, PingRule::Quiet, PingRule::Hide];
+
+    /// Its name in `pings.rule`.
+    pub fn name(self) -> &'static str {
+        match self {
+            PingRule::Show => "show",
+            PingRule::Quiet => "quiet",
+            PingRule::Hide => "hide",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|rule| rule.name() == name)
+    }
+}
+
+/// Whether Mochi can read notifications.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PingsAccess {
+    /// Reading works.
+    #[default]
+    Allowed,
+    /// This copy of Mochi runs without its identity package (a build that is not installed, or installed without
+    /// a signed package), so Windows will not let it read notifications.
+    NoIdentity,
+    /// The user or a policy said no (Settings › Privacy & security › Notifications).
+    Denied,
+    /// Windows' notification listener failed or is missing.
+    Unavailable,
+}
+
+/// One notification an app sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ping {
+    /// Stable while Mochi runs and in the saved history; the argument of `pings.*` commands.
+    pub id: u64,
+    /// The app's AppUserModelID: what rules are kept by. May contain spaces, so it comes last in command arguments.
+    pub app: String,
+    /// What people call the app, e.g. `Outlook`.
+    pub app_name: String,
+    /// The first line of the notification.
+    pub title: String,
+    /// The other lines, joined by line breaks.
+    pub body: String,
+    pub arrived: LocalTime,
+    /// Still in Windows' notification centre; false once dismissed there or in Mochi (history).
+    pub current: bool,
+    /// A login code found in it (`pings::login_code`), for its Copy button.
+    pub code: Option<String>,
+}
+
+/// The notifications Pings shows, and the rules the user gave apps.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PingsState {
+    pub access: PingsAccess,
+    /// Newest first: the ones in Windows' notification centre and the history, apps with `PingRule::Hide` included.
+    pub pings: Vec<Ping>,
+    /// Apps the user gave a rule other than `Show`, by AppUserModelID, with the app's name.
+    pub rules: Vec<(String, String, PingRule)>,
+    /// A fullscreen app, a game or a presentation was in front when this was sent (Windows'
+    /// `SHQueryUserNotificationState`), so a ping arriving now should not peek.
+    pub busy: bool,
+}
+
 /// What a Pop result is, for its icon, its label and how it ranks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PopKind {
@@ -681,6 +758,10 @@ pub enum Need {
     Display,
     /// `Event::Pop` for each `ServiceCommand::PopQuery`: Pop's app, browser and file index and its answers.
     Pop(PopSettings),
+    /// `Event::Pings` at start and whenever a notification arrives or goes, or a rule changes. Keeps the newest
+    /// `keep` past notifications as history; `save` keeps it on disk, encrypted for the user, between runs (rules
+    /// are always kept).
+    Pings { keep: u16, save: bool },
 }
 
 /// A request to a running service.
@@ -802,6 +883,16 @@ pub enum ServiceCommand {
     },
     /// Forget the picks of a result.
     PopForget(String),
+    /// Remove a notification from Windows' notification centre; it stays in the history.
+    PingDismiss(u64),
+    /// Remove every notification from Windows' notification centre; they stay in the history.
+    PingClear,
+    /// Forget a notification (removing it from Windows' notification centre too).
+    PingForget(u64),
+    /// Forget every notification that is no longer in Windows' notification centre.
+    PingForgetHistory,
+    /// What Pings does with an app's notifications, by AppUserModelID.
+    PingRule(String, PingRule),
     /// Fetch now instead of waiting for the next interval.
     Refresh,
 }
@@ -856,6 +947,9 @@ pub enum Event {
     Display(DisplayState),
     /// Pop's results for a query; answers, not state.
     Pop(PopResults),
+    Pings(PingsState),
+    /// A focus session (the Timers Bit) is in its focus phase (true) or not; the controller sends it on change.
+    Focus(bool),
 }
 
 impl Event {
@@ -878,6 +972,8 @@ impl Event {
             Event::Network(_) => "network".into(),
             Event::Bluetooth(_) => "bluetooth".into(),
             Event::Display(_) => "display".into(),
+            Event::Pings(_) => "pings".into(),
+            Event::Focus(_) => "focus".into(),
             Event::JumpList(_) | Event::Puff(_) | Event::Pop(_) | Event::Config(_) | Event::Command(_) => {
                 return None;
             }

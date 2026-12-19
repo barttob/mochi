@@ -84,9 +84,11 @@ pub(crate) struct Setup {
     /// Where Mochi goes, or why that cannot be worked out.
     folder: Result<PathBuf, String>,
     step: Step,
+    /// Why Pings cannot read notifications after this install: the identity package could not be registered.
+    identity_failed: Option<String>,
     waker: Option<Waker>,
-    tx: Sender<Result<PathBuf, String>>,
-    rx: Receiver<Result<PathBuf, String>>,
+    tx: Sender<Result<install::Installed, String>>,
+    rx: Receiver<Result<install::Installed, String>>,
 }
 
 impl Setup {
@@ -94,7 +96,8 @@ impl Setup {
         let (tx, rx) = mpsc::channel();
         // An update keeps the sign-in setting as it is; a first install starts at sign-in unless switched off.
         let start_at_sign_in = !update || install::start_at_sign_in();
-        Self { update, start_at_sign_in, folder: install::install_dir(), step: Step::Ask, waker: None, tx, rx }
+        let folder = install::install_dir();
+        Self { update, start_at_sign_in, folder, step: Step::Ask, identity_failed: None, waker: None, tx, rx }
     }
 
     fn install(&mut self) {
@@ -122,10 +125,14 @@ impl App for Setup {
                 out
             }
             Step::Working => vec![heading(working), line("This takes a few seconds.")],
-            Step::Done => vec![
-                heading("Mochi Shell is installed"),
-                Node::row([button("Start Mochi", "start", true), button("Close", "close", false)]),
-            ],
+            Step::Done => {
+                let mut out = vec![heading("Mochi Shell is installed")];
+                if let Some(e) = &self.identity_failed {
+                    out.push(failed(&format!("Pings cannot read notifications: {e}")));
+                }
+                out.push(Node::row([button("Start Mochi", "start", true), button("Close", "close", false)]));
+                out
+            }
             Step::Failed(e) => vec![
                 heading("Mochi Shell could not be installed"),
                 failed(e),
@@ -148,7 +155,10 @@ impl App for Setup {
                 Ok(()) => return Flow::Close,
                 Err(e) => Step::Failed(e),
             },
-            Ok(_) => Step::Done,
+            Ok(installed) => {
+                self.identity_failed = installed.identity.err();
+                Step::Done
+            }
             Err(e) => Step::Failed(e),
         };
         Flow::Stay
@@ -268,11 +278,22 @@ mod tests {
     #[test]
     fn every_step_fits_the_window() {
         let long = "Cannot copy mochi.exe to C:\\Users\\someone\\AppData\\Local\\Programs\\MochiShell: access denied";
+        let identity = "Windows did not register the package (0x800B0109): error 0x800B0109: The root certificate of \
+                        the signature in the app package or bundle must be trusted.";
         for step in [Step::Ask, Step::Working, Step::Done, Step::Failed(long.into())] {
             let (tx, rx) = mpsc::channel();
             let folder = Ok(PathBuf::from(r"C:\Users\someone-with-a-long-name\AppData\Local\Programs\MochiShell"));
-            let setup =
-                Setup { update: false, start_at_sign_in: true, folder, step: step.clone(), waker: None, tx, rx };
+            let identity_failed = Some(identity.to_string());
+            let setup = Setup {
+                update: false,
+                start_at_sign_in: true,
+                folder,
+                step: step.clone(),
+                identity_failed,
+                waker: None,
+                tx,
+                rx,
+            };
             fits(&setup, &crate::SETUP, &format!("setup {step:?}"));
             let (tx, rx) = mpsc::channel();
             let uninstall = Uninstall { keep_data: true, step: step.clone(), waker: None, tx, rx };

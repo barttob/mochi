@@ -5,6 +5,7 @@ pub mod crash_test;
 pub mod dummy;
 pub mod elevated;
 pub mod fresh;
+pub mod identity;
 pub mod keys;
 pub mod previews;
 pub mod render;

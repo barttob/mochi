@@ -73,6 +73,8 @@ struct Controller {
     theme: Theme,
     hotkeys: Vec<(i32, Invocation)>,
     needs: HashSet<Need>,
+    /// What `Event::Focus` last told the Bits: a focus session is in its focus phase.
+    focusing: bool,
     /// Puff news of these kinds is not shown until then: the Panel's own sliders and switches made the change,
     /// as Windows' quick settings show no pop-up for theirs.
     puff_quiet: Vec<(PuffKind, std::time::Instant)>,
@@ -137,6 +139,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         theme: Theme::default(),
         hotkeys: Vec::new(),
         needs: HashSet::new(),
+        focusing: false,
         puff_quiet: Vec::new(),
         config_problem: None,
         shortcut_problem: None,
@@ -229,6 +232,14 @@ impl Controller {
                     Outgoing::Rearranged => self.place_blob(false),
                     Outgoing::Request(command) => self.to_service(|n| matches!(n, Need::Pop(_)), command),
                 }
+            }
+            // A focus session started or ended: tell every Bit (Pings keeps quiet during one).
+            let focusing = self.host.focusing() || self.blob.focusing();
+            if focusing != self.focusing {
+                busy = true;
+                self.focusing = focusing;
+                self.host.event(&Event::Focus(focusing));
+                self.blob.event(&Event::Focus(focusing));
             }
             if !busy {
                 break;
@@ -603,6 +614,13 @@ impl Controller {
                         self.to_service(|n| *n == need, command);
                     }
                     Err(problem) => eprintln!("mochi: {problem}"),
+                }
+                Ok(())
+            }
+            name if let Some(parsed) = mochi_core::pings::service_command(name, arg) => {
+                match parsed {
+                    Ok(command) => self.to_service(|n| matches!(n, Need::Pings { .. }), command),
+                    Err(problem) => eprintln!("mochi: {invocation}: {problem}"),
                 }
                 Ok(())
             }

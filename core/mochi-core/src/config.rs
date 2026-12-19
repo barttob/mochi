@@ -781,6 +781,13 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # secrets = "skip"              # skip | encrypt: what password managers copy
 # save = false                  # keep the history between runs, encrypted for you
 
+# [bit.pings]                   # Windows' notifications, by app, with history and quiet times
+# keep = 100                    # past notifications kept as history
+# save = false                  # keep the history between runs, encrypted for you
+# quiet_hours = "22:00-07:00"   # no peeks then; also none in focus sessions and fullscreen apps
+# quiet_in_focus = true
+# quiet_in_fullscreen = true
+
 # [bit.status]                  # the Panel: quick settings
 # tiles = ["wifi", "bluetooth", "vpn", "hotspot", "airplane", "night_light", "dark", "projection",
 #          "power_mode", "keep_awake"]
