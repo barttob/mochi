@@ -314,7 +314,8 @@ impl Bar {
         } else {
             geometry::strip(self.monitor.work, edge, thickness + margin)
         };
-        self.window.set_rect(geometry::bar_rect(strip, edge, margin))
+        let max_width = (self.config.max_width.get_ref() * scale).round() as i32;
+        self.window.set_rect(geometry::bar_rect(strip, edge, margin, max_width))
     }
 
     pub fn visible(&self) -> bool {

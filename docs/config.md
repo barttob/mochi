@@ -17,8 +17,13 @@ One table per Bar. Without any, there is one Bar called `main` with the defaults
 | `left`, `centre`, `right` | `["window"]`, `["blob"]`, `["system", "clock", "power"]` | Bit ids, and `blob` for the Blob's place |
 | `rail` | `"transparent"` | `transparent`, `solid`, `glass`: what is drawn behind the whole Bar |
 | `reserve` | `true` | `true` keeps maximised windows out of the Bar's space; `false` lets them go under it |
-| `thickness` | `36` | 24 to 96 DIPs |
+| `thickness` | `36` | Height on top and bottom Bars, width on side Bars, in DIPs (24 to 96) |
+| `max_width` | `0` | Top and bottom Bars: `0` for full width, or 320 to 32768 DIPs |
 | `margin` | `0` | 0 to 48 DIPs between the Bar and the screen edge |
+
+For example, set `max_width = 1440` and `thickness = 44` under `[bar.main]` for a taller Bar centred on wide
+screens. On narrower screens it uses the space between the margins. Choose enough width for all your Bits.
+With `reserve = true`, Windows still reserves a strip across the whole screen.
 
 Bits in the same zone share a background with fine dividers. Each still has its own click target and keyboard stop.
 On a left or right Bar, a pill's content is stacked instead of laid out in a row.
@@ -191,7 +196,8 @@ settings window in its own process. It has these sections:
 - **Bar layout:** the main Bar's zones with each Bit as it looks (sample data). Drag a Bit onto another to put it
   in front of it, or onto a zone's **+** to put it at the end; or select it and use the arrows or Remove; the
   buttons below add Bits that are not on the Bar.
-- **Style:** colour, surface, Blob style, Bar edge, Puff position, motion.
+- **Style:** colour, surface, Blob style, Bar edge, maximum width and height, Puff position, motion.
+  Pick a size preset or type a custom value in DIPs and press Enter or click **Apply**. Esc cancels an edit.
 - **Flavours:** choose one of the five looks or an imported one (and, when your own settings hide some of its
   values, **Use <flavour>'s** takes yours away); **Export** writes the current look to
   `%APPDATA%\MochiShell\flavours\<name>.toml` (never over an existing file); **Open** reads a flavour file and shows

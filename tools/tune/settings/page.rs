@@ -110,34 +110,41 @@ impl<'a> Page<'a> {
     pub fn style(&mut self, settings: &Settings) {
         self.colours(settings);
         let p = self.theme.palette;
-        let strip = self.panel(3.0 * 50.0);
+        let vertical = super::edits::main_bar(&settings.config).is_some_and(|(_, bar)| bar.edge.is_vertical());
+        const ROW: f32 = 38.0;
+        let strip = self.panel(ROW * if vertical { 4.0 } else { 5.0 });
         let mut y = strip.y;
-        for choice in [Choice::Surface, Choice::BlobStyle, Choice::Edge, Choice::PuffPosition] {
+        for choice in Choice::ALL {
             let icon = match choice {
                 Choice::Surface => glyph::RESTORE,
                 Choice::BlobStyle => glyph::APP,
-                Choice::Edge => glyph::TRAY,
+                Choice::MaxWidth if vertical => continue,
+                Choice::Edge | Choice::MaxWidth | Choice::Thickness => glyph::TRAY,
                 Choice::PuffPosition => glyph::BELL,
-                Choice::Colour => unreachable!(),
+                Choice::Colour => continue,
             };
             if choice == Choice::PuffPosition {
-                y = self.panel(82.0).y;
+                y = self.panel(ROW + 32.0).y;
             } else if y > strip.y {
                 self.fill(RectF::new(14.0, y, strip.w - 28.0, 1.0), 0.0, p.border.with_alpha(22));
             }
             let options = choice.options();
             let rows = options.len().div_ceil(4);
-            let height = 50.0 + 32.0 * (rows - 1) as f32;
-            let name = choice_label(choice);
+            let height = ROW + 32.0 * (rows - 1) as f32;
+            let name = if vertical && choice == Choice::Thickness { "Bar width" } else { choice_label(choice) };
             let setting = Setting::Choice(choice);
             let start = (strip.w * 0.32).round().clamp(150.0, 196.0);
             self.title(name, icon, settings.reset(setting), RectF::new(14.0, y, start - 14.0, height));
-            let track = RectF::new(start, y + 7.0, strip.w - start - 12.0, height - 14.0);
+            let current = choice.current(&settings.config);
+            let room = strip.w - start - 12.0;
+            let editor =
+                settings.size_editor(choice, &current).map(|node| layout(&node, room, self.theme, self.measure));
+            let track_width = room - editor.as_ref().map_or(0.0, |e| e.width + 6.0);
+            let track = RectF::new(start, y + 1.0, track_width, height - 2.0);
             self.fill(track, 9.0, p.surface.with_alpha(255));
             let cell = (track.w - 4.0) / options.len().min(4) as f32;
-            let current = choice.current(&settings.config);
             for (i, &value) in options.iter().enumerate() {
-                let rect = RectF::new(start + 2.0 + (i % 4) as f32 * cell, y + 9.0 + (i / 4) as f32 * 32.0, cell, 32.0);
+                let rect = RectF::new(start + 2.0 + (i % 4) as f32 * cell, y + 3.0 + (i / 4) as f32 * 32.0, cell, 32.0);
                 self.option(
                     rect.inset(1.0),
                     value,
@@ -146,16 +153,20 @@ impl<'a> Page<'a> {
                     current == value,
                 );
             }
+            if let Some(editor) = editor {
+                let top = y + ((height - editor.height) / 2.0).round();
+                self.place(editor, track.right() + 6.0, top);
+            }
             y += height;
         }
-        let row = self.panel(50.0);
+        let row = self.panel(ROW);
         self.title(
             "Motion",
             glyph::LIGHTNING,
             settings.reset(Setting::Motion),
             RectF::new(14.0, row.y, row.w - 160.0, row.h),
         );
-        let track = RectF::new(row.w - 140.0, row.y + 7.0, 128.0, 36.0);
+        let track = RectF::new(row.w - 140.0, row.y + 1.0, 128.0, 36.0);
         self.fill(track, 9.0, p.surface.with_alpha(255));
         for (on, value, x) in [(true, "on", track.x + 3.0), (false, "off", track.x + 65.0)] {
             self.option(
@@ -169,7 +180,7 @@ impl<'a> Page<'a> {
     }
 
     fn colours(&mut self, settings: &Settings) {
-        let row = self.panel(120.0);
+        let row = self.panel(108.0);
         let choice = Choice::Colour;
         let current = choice.current(&settings.config);
         let title = if current.starts_with('#') { format!("Colour  ·  {current}") } else { "Colour".into() };
@@ -177,12 +188,12 @@ impl<'a> Page<'a> {
             &title,
             glyph::COLOUR,
             settings.reset(Setting::Choice(choice)),
-            RectF::new(14.0, row.y + 4.0, row.w - 28.0, 30.0),
+            RectF::new(14.0, row.y, row.w - 28.0, 30.0),
         );
         let options = choice.options();
         let step = (row.w - 20.0) / options.len() as f32;
         for (i, &value) in options.iter().enumerate() {
-            let rect = RectF::new(14.0 + i as f32 * step, row.y + 35.0, step - 8.0, 76.0);
+            let rect = RectF::new(14.0 + i as f32 * step, row.y + 30.0, step - 8.0, 74.0);
             let glaze = GlazeConfig { colour: toml::Spanned::new(0..0, value.to_string()), ..GlazeConfig::default() };
             let palette = settings.palette_for(&glaze);
             self.preview(rect, palette, current == value);

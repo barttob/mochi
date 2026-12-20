@@ -130,24 +130,29 @@ pub enum Choice {
     Surface,
     BlobStyle,
     Edge,
+    MaxWidth,
+    Thickness,
     PuffPosition,
 }
 
 impl Choice {
-    pub const ALL: [Self; 5] = [Self::Colour, Self::Surface, Self::BlobStyle, Self::Edge, Self::PuffPosition];
+    pub const ALL: [Self; 7] =
+        [Self::Colour, Self::Surface, Self::BlobStyle, Self::Edge, Self::MaxWidth, Self::Thickness, Self::PuffPosition];
 
-    /// The values offered, as mochi.toml writes them.
+    /// The values offered, with `full` standing for an uncapped width.
     pub fn options(self) -> &'static [&'static str] {
         match self {
             Self::Colour => &["system", "dark", "light", "accent", "wallpaper"],
             Self::Surface => &["glass", "solid", "transparent"],
             Self::BlobStyle => &["pill", "notch", "hidden"],
             Self::Edge => &["top", "bottom", "left", "right"],
+            Self::MaxWidth => &["full", "1200", "1440", "1920"],
+            Self::Thickness => &["32", "36", "44", "52"],
             Self::PuffPosition => &PuffPosition::NAMES,
         }
     }
 
-    /// The value in use, as mochi.toml writes it (a colour may be `#rrggbb`, which no option matches).
+    /// The value in use, which may not match any preset.
     pub fn current(self, config: &Config) -> String {
         match self {
             Self::Colour => config.glaze.colour.get_ref().clone(),
@@ -170,6 +175,11 @@ impl Choice {
                 Edge::Right => "right",
             }
             .into(),
+            Self::MaxWidth => match main_bar(config).map(|(_, bar)| *bar.max_width.get_ref()) {
+                None | Some(0.0) => "full".into(),
+                Some(width) => width.to_string(),
+            },
+            Self::Thickness => main_bar(config).map(|(_, bar)| bar.thickness.get_ref().to_string()).unwrap_or_default(),
             Self::PuffPosition => config.puff.position.get_ref().clone(),
         }
     }
@@ -181,6 +191,8 @@ impl Choice {
             Self::Surface => ("glaze".into(), "surface"),
             Self::BlobStyle => ("blob".into(), "style"),
             Self::Edge => (main_table(config), "edge"),
+            Self::MaxWidth => (main_table(config), "max_width"),
+            Self::Thickness => (main_table(config), "thickness"),
             Self::PuffPosition => ("puff".into(), "position"),
         }
     }
@@ -461,7 +473,17 @@ fn edited(text: &str, base: &Config, config: &Config, scope: &Scope, change: &Ed
         }
         Edit::Choice(choice, value) => {
             let (table, key) = choice.place(config);
-            edit::set(text, &scope.table(&table), key, &edit::string(value))
+            let literal = match choice {
+                Choice::MaxWidth if value == "full" => "0".into(),
+                Choice::MaxWidth | Choice::Thickness => value
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|n| n.is_finite())
+                    .ok_or_else(|| format!("Enter a number for {key}."))?
+                    .to_string(),
+                _ => edit::string(value),
+            };
+            edit::set(text, &scope.table(&table), key, &literal)
         }
         Edit::Motion(on) => edit::set(text, &scope.table("glaze"), "motion", if *on { "true" } else { "false" }),
         Edit::DailyCheck(on) => edit::set(text, "fresh", "check", &edit::string(if *on { "daily" } else { "manual" })),
@@ -632,6 +654,12 @@ mod tests {
         assert_eq!(zone(&c, "left"), ["window"], "other zones keep their defaults");
         let (_, c) = run("", Edit::Choice(Choice::Edge, "bottom".into()));
         assert_eq!(Choice::Edge.current(&c), "bottom");
+        let (text, _) = run("", Edit::Choice(Choice::MaxWidth, "1440".into()));
+        let (text, c) = run(&text, Edit::Choice(Choice::Thickness, "44".into()));
+        assert_eq!(*c.bar["main"].max_width.get_ref(), 1440.0);
+        assert_eq!(*c.bar["main"].thickness.get_ref(), 44.0);
+        let (_, c) = run(&text, Edit::Choice(Choice::MaxWidth, "full".into()));
+        assert_eq!(*c.bar["main"].max_width.get_ref(), 0.0);
         let (_, c) = run("", Edit::Choice(Choice::Surface, "solid".into()));
         assert_eq!(Choice::Surface.current(&c), "solid");
         let (_, c) = run("", Edit::Motion(false));

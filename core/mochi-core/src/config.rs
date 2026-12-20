@@ -181,6 +181,8 @@ pub struct BarConfig {
     pub reserve: bool,
     /// Height of a horizontal Bar or width of a vertical one, in DIPs.
     pub thickness: Spanned<f32>,
+    /// Maximum width of a horizontal Bar in DIPs; zero uses all available space.
+    pub max_width: Spanned<f32>,
     /// Space between the screen edge and the Bar, in DIPs.
     pub margin: Spanned<f32>,
 }
@@ -197,6 +199,7 @@ impl Default for BarConfig {
             rail: Rail::Transparent,
             reserve: true,
             thickness: spanned(36.0),
+            max_width: spanned(0.0),
             margin: spanned(0.0),
         }
     }
@@ -483,6 +486,9 @@ impl Config {
         }
         for bar in self.bar.values() {
             range(&bar.thickness, "thickness", 24.0, 96.0)?;
+            if *bar.max_width.get_ref() != 0.0 {
+                range(&bar.max_width, "max_width (or 0 for full width)", 320.0, 32768.0)?;
+            }
             range(&bar.margin, "margin", 0.0, 48.0)?;
         }
         self.check_blob(text)?;
@@ -743,7 +749,8 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # right = ["system", "clock", "power"]
 # rail = "transparent"          # transparent | solid | glass
 # reserve = true                # keep maximised windows out of the Bar's space
-# thickness = 36
+# thickness = 36                # height on top/bottom, width on left/right (24 to 96 DIPs)
+# max_width = 0                 # top/bottom: 0 for full width, or e.g. 1440 to centre a narrower Bar
 # margin = 0
 
 # [blob]
@@ -902,6 +909,7 @@ radius = 14
             ("[bar.main]\nedge = \"middle\"\n", 2, "middle"),
             ("[glaze]\nradius = 14\nshadow = true\n", 3, "shadow"),
             ("[bar.main]\nthickness = 400\n", 2, "thickness must be from 24 to 96"),
+            ("[bar.main]\nmax_width = 100\n", 2, "max_width"),
             ("[glaze]\n\ncolour = \"pink\"\n", 3, "colour must be one of"),
             ("[keys]\n\"bar.focus\" = \"Win+Nope\"\n", 2, "not a key name"),
             (

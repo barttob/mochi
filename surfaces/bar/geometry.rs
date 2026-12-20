@@ -23,13 +23,17 @@ pub fn strip(area: Rect, edge: Edge, depth: i32) -> Rect {
     }
 }
 
-/// The Bar window inside its strip: `margin` pixels from the screen edge and from both ends, flush with the
-/// strip's inner side.
-pub fn bar_rect(strip: Rect, edge: Edge, margin: i32) -> Rect {
+/// The Bar window inside its strip, flush with the inner side. Horizontal Bars are centred between
+/// the end margins, capped at `max_width` pixels when nonzero.
+pub fn bar_rect(strip: Rect, edge: Edge, margin: i32, max_width: i32) -> Rect {
     let m = margin;
     match edge {
-        Edge::Top => Rect::new(strip.x + m, strip.y + m, strip.width - 2 * m, strip.height - m),
-        Edge::Bottom => Rect::new(strip.x + m, strip.y, strip.width - 2 * m, strip.height - m),
+        Edge::Top | Edge::Bottom => {
+            let available = strip.width - 2 * m;
+            let width = if max_width > 0 { available.min(max_width) } else { available };
+            let y = if edge == Edge::Top { strip.y + m } else { strip.y };
+            Rect::new(strip.x + (strip.width - width) / 2, y, width, strip.height - m)
+        }
         Edge::Left => Rect::new(strip.x + m, strip.y + m, strip.width - m, strip.height - 2 * m),
         Edge::Right => Rect::new(strip.x, strip.y + m, strip.width - m, strip.height - 2 * m),
     }
@@ -157,10 +161,26 @@ mod tests {
     #[test]
     fn floating_bars_keep_their_margin() {
         let top = strip(SCREEN, Edge::Top, 44);
-        assert_eq!(bar_rect(top, Edge::Top, 8), Rect::new(8, 8, 3424, 36));
+        assert_eq!(bar_rect(top, Edge::Top, 8, 0), Rect::new(8, 8, 3424, 36));
         let bottom = strip(SCREEN, Edge::Bottom, 44);
-        assert_eq!(bar_rect(bottom, Edge::Bottom, 8), Rect::new(8, 1396, 3424, 36));
-        assert_eq!(bar_rect(top, Edge::Top, 0), top);
+        assert_eq!(bar_rect(bottom, Edge::Bottom, 8, 3440), Rect::new(8, 1396, 3424, 36));
+        assert_eq!(bar_rect(top, Edge::Top, 0, 0), top);
+    }
+
+    #[test]
+    fn width_limit_centres_the_bar_without_changing_its_height() {
+        let screen = Rect::new(-3440, -100, 3440, 1440);
+        for scale in [1.0, 1.5, 2.0] {
+            let px = |dip: f32| (dip * scale) as i32;
+            for edge in [Edge::Top, Edge::Bottom] {
+                let area = strip(screen, edge, px(48.0 + 8.0));
+                let bar = bar_rect(area, edge, px(8.0), px(1440.0));
+                let y = if edge == Edge::Top { screen.y + px(8.0) } else { area.y };
+                assert_eq!(bar, Rect::new(-1720 - px(720.0), y, px(1440.0), px(48.0)));
+            }
+        }
+        let side = strip(screen, Edge::Right, 48);
+        assert_eq!(bar_rect(side, Edge::Right, 0, 960), side);
     }
 
     #[test]

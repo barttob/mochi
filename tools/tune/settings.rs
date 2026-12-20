@@ -332,6 +332,8 @@ fn choice_id(choice: Choice) -> &'static str {
         Choice::Surface => "surface",
         Choice::BlobStyle => "blob-style",
         Choice::Edge => "edge",
+        Choice::MaxWidth => "max-width",
+        Choice::Thickness => "thickness",
         Choice::PuffPosition => "puff-position",
     }
 }
@@ -346,6 +348,8 @@ fn choice_label(choice: Choice) -> &'static str {
         Choice::Surface => "Surface",
         Choice::BlobStyle => "Blob style",
         Choice::Edge => "Bar edge",
+        Choice::MaxWidth => "Max width",
+        Choice::Thickness => "Bar height",
         Choice::PuffPosition => "Puff position",
     }
 }
@@ -529,6 +533,7 @@ pub(crate) struct Settings {
     sign_in: Option<bool>,
     /// Unsubmitted shortcut edits, by command.
     drafts: BTreeMap<String, String>,
+    size_drafts: BTreeMap<&'static str, String>,
     new_command: String,
     new_shortcut: String,
     new_profile: NewProfile,
@@ -581,6 +586,7 @@ impl Settings {
             message: None,
             sign_in: None,
             drafts: BTreeMap::new(),
+            size_drafts: BTreeMap::new(),
             new_command: String::new(),
             new_shortcut: String::new(),
             new_profile: NewProfile::default(),
@@ -628,6 +634,7 @@ impl Settings {
 
     /// Bar positions, import warnings and undo steps only apply to the file they were shown for.
     fn external(&mut self, text: String) {
+        self.size_drafts.clear();
         self.undo.clear();
         self.redo.clear();
         self.review = None;
@@ -738,6 +745,9 @@ impl Settings {
                         self.drafts.remove(command.trim());
                     }
                     Edit::Reset(Setting::Shortcuts) => self.drafts.clear(),
+                    Edit::Choice(choice, _) | Edit::Reset(Setting::Choice(choice)) => {
+                        self.size_drafts.remove(choice_id(*choice));
+                    }
                     _ => {}
                 }
                 if before != after {
@@ -778,6 +788,7 @@ impl Settings {
         self.message = None;
         self.notice = None;
         self.review = None;
+        self.size_drafts.clear();
         self.take(wanted.clone());
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         to.push(from.pop().expect("history step just restored"));
@@ -985,6 +996,19 @@ impl Settings {
         }]
     }
 
+    fn size_editor(&self, choice: Choice, current: &str) -> Option<Node> {
+        if !matches!(choice, Choice::MaxWidth | Choice::Thickness) {
+            return None;
+        }
+        let id = choice_id(choice);
+        let draft = self.size_drafts.get(id).map_or("", String::as_str);
+        let hint = if choice.options().contains(&current) { "Custom" } else { current };
+        let save = format!("size-save:{id}");
+        let input = Node::input(draft, hint, format!("size-edit:{id}"), 76.0).on_submit(save.clone());
+        let apply = labelled_button("Apply", format!("Apply {}", choice_label(choice)), Action::command(save), false);
+        Some(Node::Row { children: vec![input, apply], gap: Some(4.0) })
+    }
+
     fn style(&self) -> Vec<Entry> {
         let mut out = Vec::new();
         for choice in Choice::ALL {
@@ -1003,8 +1027,13 @@ impl Settings {
                 })
                 .collect();
             let reset = self.reset(Setting::Choice(choice));
-            let controls = if buttons.len() > 5 { vec![Node::Grid { columns: 4, cells: buttons }] } else { buttons };
-            let words = format!("{} {} style look", choice_label(choice), choice.options().join(" "));
+            let mut controls =
+                if buttons.len() > 5 { vec![Node::Grid { columns: 4, cells: buttons }] } else { buttons };
+            let mut words = format!("{} {} style look", choice_label(choice), choice.options().join(" "));
+            if let Some(editor) = self.size_editor(choice, &current) {
+                words.push_str(" custom bar size");
+                controls.push(editor);
+            }
             let name = choice_label(choice);
             let name = if current.starts_with('#') { format!("{name}  ·  {current}") } else { name.to_string() };
             out.push(Entry::new(&words, titled(&name, controls, reset.as_ref())));
@@ -1638,6 +1667,11 @@ impl App for Settings {
             return None;
         }
         if let Some(HitTarget::Input { on_change, .. }) = focused {
+            if let Some(id) = on_change.strip_prefix("size-edit:") {
+                self.size_drafts.remove(id);
+                self.message = None;
+                return Some(Flow::Stay);
+            }
             if let Some(command) = on_change.strip_prefix("key-edit:") {
                 self.drafts.remove(command);
                 self.message = None;
@@ -1714,6 +1748,7 @@ impl App for Settings {
                 if scope != self.scope {
                     self.scope = scope;
                     self.drafts.clear();
+                    self.size_drafts.clear();
                     let text = std::mem::take(&mut self.text);
                     self.take(text);
                 }
@@ -1811,7 +1846,14 @@ impl App for Settings {
                 self.message = opened.err().map(|e| format!("Cannot open the folder: {e}"));
             }
             _ => {
-                if let Some(command) = name.strip_prefix("key-edit:") {
+                if let Some(choice) = name.strip_prefix("size-edit:").and_then(choice_by_id) {
+                    self.size_drafts.insert(choice_id(choice), arg);
+                    self.message = None;
+                } else if let Some(choice) = name.strip_prefix("size-save:").and_then(choice_by_id) {
+                    if let Some(value) = self.size_drafts.get(choice_id(choice)) {
+                        self.change(&Edit::Choice(choice, value.trim().into()));
+                    }
+                } else if let Some(command) = name.strip_prefix("key-edit:") {
                     self.drafts.insert(command.to_string(), arg);
                 } else if let Some(command) = name.strip_prefix("key-save:") {
                     self.change(&Edit::Shortcut { command: command.to_string(), shortcut: arg });
@@ -2201,6 +2243,28 @@ mod tests {
         assert_eq!(laid.hits[0].rect, search);
         scroll.to(&mut laid, 0.0);
         assert_eq!(laid.hits[add].rect, before);
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn custom_bar_sizes_commit_independently_and_reject_invalid_values() {
+        let mut s = on_file("custom-sizes", "[bar.main]\nthickness = 36 # keep\n");
+        s.act(Invocation::with_arg("size-edit:max-width", " 1580 "));
+        s.act(Invocation::with_arg("size-edit:thickness", "41.5"));
+        assert_eq!(file(&s), "[bar.main]\nthickness = 36 # keep\n");
+        s.act(Invocation::with_arg("size-save:max-width", ""));
+        s.act(Invocation::with_arg("size-save:thickness", "41.5"));
+        let saved = file(&s);
+        assert!(saved.contains("max_width = 1580") && saved.contains("thickness = 41.5 # keep"), "{saved}");
+        for (id, value) in [("max-width", "100"), ("thickness", "99"), ("thickness", "NaN"), ("max-width", "abc")] {
+            s.act(Invocation::with_arg(format!("size-edit:{id}"), value));
+            s.act(Invocation::with_arg(format!("size-save:{id}"), value));
+            assert!(s.message.is_some());
+            assert_eq!(file(&s), saved);
+        }
+        s.restore(false);
+        assert_eq!(Choice::Thickness.current(&s.config), "36");
+        assert_eq!(Choice::MaxWidth.current(&s.config), "1580");
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
     }
 
