@@ -41,6 +41,11 @@ fn main() -> ExitCode {
         Role::Identity(command) => roles::identity::run(command),
         Role::Run(line) => roles::run::run(&line),
         Role::Commands => roles::run::list(),
+        Role::ClaudeStatus { passthrough } => {
+            mochi_services::claude_status(std::io::stdin().lock(), std::io::stdout().lock(), passthrough)
+                .map(|()| ExitCode::SUCCESS)
+                .map_err(Into::into)
+        }
         Role::Render(options) => roles::render::run(options),
         Role::Keys(options) => roles::keys::run(options),
         Role::Taskbar(command) => roles::taskbar::run(command),

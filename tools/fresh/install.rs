@@ -104,6 +104,7 @@ pub fn uninstall(keep_data: bool) -> Result<(), String> {
     // folder is removed after a pause instead.
     let wait = !std::env::current_exe().is_ok_and(|current| same_file(&current, &exe));
     quit_shell(&exe, wait)?;
+    mochi_services::remove_claude_status_line(&exe);
     unregister(&places)?;
     if !keep_data {
         let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;

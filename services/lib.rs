@@ -6,6 +6,7 @@
 //! Two helpers run for the shell as a whole rather than for Bits: `watch_config` (mochi.toml) and `serve_commands`
 //! (the `mochi run` pipe, with `send_command` as its client).
 
+mod ai;
 mod audio;
 mod bluetooth;
 mod clipboard;
@@ -35,6 +36,7 @@ use std::sync::mpsc::Sender;
 use mochi_core::events::{Event, Need, ServiceCommand};
 use mochi_windows::window::Waker;
 
+pub use ai::{claude_status, remove_claude_status_line};
 pub use commands::{CommandServer, send_command, serve_commands};
 pub use config::{ConfigWatch, watch_config};
 
@@ -114,6 +116,7 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Audio => Box::new(audio::start(sink)),
         Need::Clipboard { keep, secrets, save } => Box::new(clipboard::start(*keep, *secrets, *save, sink)),
         Need::System { every_ms } => Box::new(system::start(*every_ms, sink)),
+        Need::Ai => Box::new(ai::start(sink)),
         Need::Power => Box::new(power::start(sink)),
         Need::Reminders => Box::new(reminders::start(sink)),
         Need::Pocket => Box::new(pocket::start(sink)),

@@ -26,6 +26,7 @@ roles:
   identity pack FILE maintainer: write the unsigned identity package, for signing
   run COMMAND [ARG]  send a command to the running shell, e.g. `mochi run power.lock`
   commands           list every command and every kind of Bit
+  claude-status      read Claude Code status-line JSON for the ai Bit; --passthrough forwards it unchanged
   render [BIT]       draw Bits with sample data into PNG files (all of them by default);
                      `render blob` draws the Blob's looks, `render puff` Puff's pop-ups,
                      `render pop` Pop's looks
@@ -124,6 +125,7 @@ pub enum Role {
     Identity(IdentityCommand),
     Run(String),
     Commands,
+    ClaudeStatus { passthrough: bool },
     Render(RenderOptions),
     Keys(KeysOptions),
     Taskbar(TaskbarCommand),
@@ -199,6 +201,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
                 "identity" => "identity",
                 "run" => "run",
                 "commands" => "commands",
+                "claude-status" => "claude-status",
                 "render" => "render",
                 "keys" => "keys",
                 "taskbar" => "taskbar",
@@ -275,6 +278,17 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
                 return Err(ArgError::Missing("a command, e.g. `mochi run power.lock`"));
             }
             Ok(Role::Run(words.join(" ")))
+        }
+        "claude-status" => {
+            let passthrough = match o.next() {
+                Some(option) if option == "--passthrough" => true,
+                Some(option) => return Err(o.unknown(option)),
+                None => false,
+            };
+            if let Some(option) = o.next() {
+                return Err(o.unknown(option));
+            }
+            Ok(Role::ClaudeStatus { passthrough })
         }
         "commands" => match o.next() {
             Some(option) => Err(o.unknown(option)),

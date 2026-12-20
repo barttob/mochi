@@ -7,6 +7,7 @@ pub mod options;
 mod pages;
 pub mod resolve;
 
+pub mod ai;
 pub mod calendar;
 pub mod clipboard;
 pub mod clock;
@@ -38,6 +39,7 @@ pub const KINDS: &[Kind] = &[
     window::KIND,
     media::KIND,
     system::KIND,
+    ai::KIND,
     power::KIND,
     custom::KIND,
     timers::KIND,

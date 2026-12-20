@@ -714,6 +714,54 @@ pub enum Source {
     Url(String),
 }
 
+/// A subscription window reported by a CLI, with its reset in Unix seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsageWindow {
+    pub percent: u8,
+    pub resets_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Subscription {
+    pub five_hour: Option<UsageWindow>,
+    pub weekly: Option<UsageWindow>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AiConnection {
+    #[default]
+    Local,
+    SigningIn,
+    SignedIn,
+    MissingCli,
+    LoginFailed,
+    Refreshing,
+    RefreshFailed,
+    StorageFailed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClaudeStatusLine {
+    #[default]
+    Unset,
+    Enabled,
+    Custom,
+    Shared,
+    Unsupported,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AiUsage {
+    pub codex: Subscription,
+    pub claude: Subscription,
+    pub codex_connection: AiConnection,
+    pub codex_online: bool,
+    pub claude_connection: AiConnection,
+    pub claude_status_line: ClaudeStatusLine,
+    pub now: i64,
+}
+
 /// Something a Bit needs while it is on screen. Equal needs share one service.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Need {
@@ -725,6 +773,8 @@ pub enum Need {
     Media,
     /// `Event::System` every `every_ms` milliseconds.
     System { every_ms: u32 },
+    /// Local subscription snapshots for Codex and Claude Code.
+    Ai,
     /// `Event::Power` whenever the power state changes.
     Power,
     /// `Event::Output { key, .. }` now and then every `every_ms` (0: only on `ServiceCommand::Refresh`).
@@ -767,6 +817,11 @@ pub enum Need {
 /// A request to a running service.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServiceCommand {
+    CodexLogin,
+    CodexConnect,
+    CodexDisconnect,
+    ClaudeLogin,
+    ClaudeStatusLine(bool),
     MediaPlayPause,
     MediaNext,
     MediaPrevious,
@@ -922,6 +977,7 @@ pub enum Event {
     Foreground(Option<WindowSummary>),
     Media(Option<MediaState>),
     System(SystemStats),
+    Ai(AiUsage),
     Power(PowerState),
     Output {
         key: String,
@@ -961,6 +1017,7 @@ impl Event {
             Event::Foreground(_) => "foreground".into(),
             Event::Media(_) => "media".into(),
             Event::System(_) => "system".into(),
+            Event::Ai(_) => "ai".into(),
             Event::Power(_) => "power".into(),
             Event::Output { key, .. } => format!("output:{key}"),
             Event::Audio(_) => "audio".into(),

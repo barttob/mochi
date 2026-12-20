@@ -23,6 +23,7 @@ and notifications. Start and Alt+Tab still belong to Windows.
 
 - **Bar** with Bits: the window in front, media, processor/memory/network, clock with a calendar, power, and your
   own Bits fed by a command, a file or a web address.
+- **[AI usage](docs/config.md#ai)** shows subscription usage and resets for Codex and Claude Code.
 - **Blob**: activities side by side (music, timers, reminders), short notifications, and tabs for media with lyrics
   and output devices, a calendar with ICS feeds and plain-words reminders ("call Ana tomorrow 5pm"), timers and
   focus sessions, clipboard history with search and pins, and Pocket.

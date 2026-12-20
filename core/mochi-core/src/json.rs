@@ -37,6 +37,46 @@ pub fn parse(text: &str) -> Option<Json> {
     (reader.at == reader.bytes.len()).then_some(value)
 }
 
+/// Byte ranges for editing a parsed object without rewriting the surrounding JSON.
+pub struct Member {
+    /// Includes one adjacent comma for removing the whole field.
+    pub field: std::ops::Range<usize>,
+    /// Just the value, including any string quotes.
+    pub value: std::ops::Range<usize>,
+}
+
+pub fn member(text: &str, name: &str) -> Option<Member> {
+    let mut reader = Reader { bytes: text.as_bytes(), at: 0 };
+    if !reader.eat(b'{') {
+        return None;
+    }
+    let mut comma = None;
+    loop {
+        let start = reader.at;
+        reader.space();
+        let key = reader.string()?;
+        if !reader.eat(b':') {
+            return None;
+        }
+        reader.space();
+        let value_start = reader.at;
+        reader.value(1)?;
+        let end = reader.at;
+        if key == name {
+            let field = match comma {
+                Some(previous) => previous..end,
+                None if reader.eat(b',') => start..reader.at,
+                None => start..end,
+            };
+            return Some(Member { field, value: value_start..end });
+        }
+        if !reader.eat(b',') {
+            return None;
+        }
+        comma = Some(reader.at - 1);
+    }
+}
+
 /// Deepest nesting accepted, so hostile output cannot exhaust the stack.
 const MAX_DEPTH: usize = 64;
 

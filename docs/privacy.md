@@ -13,13 +13,22 @@ With the default settings, Mochi goes online only when you click **Check for upd
 | Lyrics | The media Bit has `lyrics = true`, once per track | The artist, title, album and length of the track, to [lrclib.net](https://lrclib.net) | Off |
 | Calendar feeds | The calendar Bit has `links`, each fetched every `every` (15 minutes by default) | A request for each address you listed, to the server in that address | No links |
 | Custom Bits | A custom Bit has `url`, fetched every `every` | A request for that address, to its server | None configured |
+| AI usage: sign-in | You choose Sign in (`ai.codex.login` or `ai.claude.login`) | The installed CLI opens its provider's browser sign-in and handles authorization with OpenAI or Anthropic | Off |
+| AI usage: Codex checks | After Codex sign-in or Use CLI (`ai.codex.connect`), then every five minutes while connected and active | Codex checks the signed-in account's subscription limits with OpenAI. Disconnect stops these checks | Off |
 
-Every request is a plain HTTPS (or HTTP, if you wrote `http://`) GET made through Windows' own web stack, so it uses
+Except for the provider CLIs, every request is a plain HTTPS (or HTTP, if you wrote `http://`) GET made through Windows' own web stack, so it uses
 your system proxy settings. Mochi adds only the header `User-Agent: MochiShell`: no version, no identifier, no
 cookies of its own. Like any web request, it shows the server your IP address.
 
 ### Browsers, commands and Windows services
 
+- **AI usage.** The optional `ai` Bit reads the ends of recent local Codex session logs, which can include
+  conversations, to find subscription limits. It doesn't copy conversations or read account credentials.
+  The optional `mochi claude-status` command receives Claude Code's status-line JSON on standard input.
+  With a custom status line, Mochi forwards the same JSON to your existing command, which still controls
+  what is displayed and may have its own network behavior.
+  Local snapshot reading sends nothing online. The optional CLI operations above use the providers' own
+  network and credential handling. Mochi does not receive passwords or store access tokens.
 - **Your own commands.** A custom Bit with `source` runs the command line you wrote. What that command does online
   is up to it.
 - **Links you click.** Calendar Join and Open buttons, links in Pocket and anything passed to `mochi run` with an
@@ -40,6 +49,9 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | Where | What |
 | --- | --- |
 | `%APPDATA%\MochiShell\mochi.toml` | Your settings |
+| `%USERPROFILE%\.claude\settings.json` (or under `CLAUDE_CONFIG_DIR`) | After Claude Code sign-in or Set up, the command that sends usage to Mochi. When adding it to an existing file, Mochi keeps the original beside it as `settings.json.mochi-N.bak`, including any private settings. Backups remain after removal |
+| `%LOCALAPPDATA%\MochiShell\claude-usage.json` | Latest Claude Code usage percentages and reset times from the status line |
+| `%LOCALAPPDATA%\MochiShell\codex-connected.txt` | Whether to check Codex usage online, not an account identifier or credential |
 | `%LOCALAPPDATA%\MochiShell\clipboard.bin` | Pinned clipboard entries, and with `save = true` the whole history; encrypted for your Windows user. Text only. Password managers' copies are skipped by default |
 | `%LOCALAPPDATA%\MochiShell\pocket.txt` and `pocket\` | What you put in Pocket: paths to your files, text, links, and copies of pictures dropped from apps |
 | `%LOCALAPPDATA%\MochiShell\reminders.txt` | Your reminders |

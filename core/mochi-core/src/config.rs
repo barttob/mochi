@@ -805,6 +805,9 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # [profile.laptop.bar.main]     # any of [bar.*], [bit.*], [blob], [puff], [pop], [glaze], [keys]
 # edge = "bottom"
 
+# [bit.ai]                      # add "ai" to a Bar zone; Claude Code needs mochi claude-status (docs/config.md)
+# period = "5h"                 # 5h | week
+
 # [bit.clock]
 # format = "HH:mm  ddd d MMM"   # Windows date and time pictures
 # on_right_click = "ms-settings:dateandtime"

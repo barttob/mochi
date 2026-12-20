@@ -755,6 +755,20 @@ impl Controller {
                 }
                 Ok(())
             }
+            name @ ("ai.claude.setup" | "ai.claude.remove") => {
+                self.services.command(&Need::Ai, ServiceCommand::ClaudeStatusLine(name == "ai.claude.setup"));
+                Ok(())
+            }
+            name @ ("ai.codex.login" | "ai.codex.connect" | "ai.codex.disconnect" | "ai.claude.login") => {
+                let command = match name {
+                    "ai.codex.login" => ServiceCommand::CodexLogin,
+                    "ai.codex.connect" => ServiceCommand::CodexConnect,
+                    "ai.codex.disconnect" => ServiceCommand::CodexDisconnect,
+                    _ => ServiceCommand::ClaudeLogin,
+                };
+                self.services.command(&Need::Ai, command);
+                Ok(())
+            }
             name if let Some(parsed) = mochi_core::panel::service_command(name, arg) => {
                 match parsed {
                     Ok((need, command)) => {

@@ -531,6 +531,41 @@ not taken yet and shown as `saved`; those copies are Pocket's own and are delete
 list of pockets is kept in `%LOCALAPPDATA%\MochiShell\pocket.txt`. Nothing is sent online. Dragging works in the
 Blob; on the Bar, the Pocket Bit's popover offers the same items with clicks, Paste and copy.
 
+### ai
+
+Add `"ai"` to a Bar zone, for example `right = ["ai", "system", "clock", "power"]` under `[bar.main]`.
+The Bar shows the percentage **used** for Codex and Claude Code. Under `[bit.ai]`, `period = "5h"` (default)
+shows the five-hour window; `"week"` shows the weekly one. Open the Bit for both windows and reset countdowns.
+A dash means no current reading, not 0%. These are subscription limits, not API charges or token counts.
+
+**Sign in from the Bit.** Install the official `codex.exe` and `claude.exe` on PATH. Open AI usage and click
+**Sign in** beside the provider. Its CLI runs without a terminal and opens your browser for authorization.
+This changes the account in that CLI too. Finish within five minutes and reopen the Bit to see the result.
+
+- **Codex:** Sign in, or click **Use CLI** to reuse an existing ChatGPT login without opening the browser.
+  On a successful usage check, Mochi remembers to check through Codex every five minutes while the Bit is
+  active, including after restart. **Disconnect** returns to local snapshots without signing out of Codex.
+  Commands: `ai.codex.login`, `ai.codex.connect`, `ai.codex.disconnect`.
+- **Claude Code:** **Sign in** (`ai.claude.login`) sets up the [status line](https://code.claude.com/docs/en/statusline)
+  after a successful login. Already signed in? Click **Set up** (`ai.claude.setup`) instead. Send a message
+  in Claude Code to get a reading. Sign-in itself doesn't fetch usage.
+
+**Local snapshots.** Mochi checks local files every 30 seconds. Activity on other devices won't appear in
+these files until the corresponding CLI reports it.
+
+- **Codex:** use Codex signed in with ChatGPT. Mochi looks for `token_count` rate limits in the last 512 KiB
+  of the 16 most recently modified rollouts in today's and the previous seven date folders under
+  `%CODEX_HOME%\sessions` (default `%USERPROFILE%\.codex\sessions`). Older sessions or disabled logs may give no reading.
+- **Claude Code:** Mochi adds `statusLine` to `%USERPROFILE%\.claude\settings.json` (or `settings.json`
+  under an absolute `CLAUDE_CONFIG_DIR`). It keeps a backup of an existing file as `settings.json.mochi-N.bak`.
+  If you already have a custom `type: "command"` status line, **Set up** or **Sign in** puts
+  `mochi.exe claude-status --passthrough` before your command in a Git Bash pipeline. Your command still
+  receives the original input and controls the entire display. Padding and refresh settings stay as they were.
+  Invalid or ambiguous entries, explicit shell overrides and existing `claude-status` integrations are left alone.
+  **Remove** (`ai.claude.remove`) strips Mochi's wrapper, keeping your command and later settings edits.
+  Removing the Bit alone doesn't stop the status line; use **Remove** first. Uninstall also checks
+  for and removes the installed copy's status line.
+
 ### system
 
 | Option | Default | Values |
