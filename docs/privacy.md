@@ -15,6 +15,7 @@ With the default settings, Mochi goes online only when you click **Check for upd
 | Custom Bits | A custom Bit has `url`, fetched every `every` | A request for that address, to its server | None configured |
 | AI usage: sign-in | You choose Sign in (`ai.codex.login` or `ai.claude.login`) | The installed CLI opens its provider's browser sign-in and handles authorization with OpenAI or Anthropic | Off |
 | AI usage: Codex checks | After Codex sign-in or Use CLI (`ai.codex.connect`), then every five minutes while connected and active | Codex checks the signed-in account's subscription limits with OpenAI. Disconnect stops these checks | Off |
+| AI usage: Claude checks | After Claude Code sign-in, Set up or Auto refresh (`ai.claude.connect`), then every five minutes while connected and active | Claude Code requests the account's usage report from Anthropic via `/usage`, without a chat message. Pause stops these checks | Off |
 
 Except for the provider CLIs, every request is a plain HTTPS (or HTTP, if you wrote `http://`) GET made through Windows' own web stack, so it uses
 your system proxy settings. Mochi adds only the header `User-Agent: MochiShell`: no version, no identifier, no
@@ -51,7 +52,7 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%APPDATA%\MochiShell\mochi.toml` | Your settings |
 | `%USERPROFILE%\.claude\settings.json` (or under `CLAUDE_CONFIG_DIR`) | After Claude Code sign-in or Set up, the command that sends usage to Mochi. When adding it to an existing file, Mochi keeps the original beside it as `settings.json.mochi-N.bak`, including any private settings. Backups remain after removal |
 | `%LOCALAPPDATA%\MochiShell\claude-usage.json` | Latest Claude Code usage percentages and reset times from the status line |
-| `%LOCALAPPDATA%\MochiShell\codex-connected.txt` | Whether to check Codex usage online, not an account identifier or credential |
+| `%LOCALAPPDATA%\MochiShell\codex-connected.txt` and `claude-connected.txt` | Whether to check each provider's usage online, not an account identifier or credential |
 | `%LOCALAPPDATA%\MochiShell\clipboard.bin` | Pinned clipboard entries, and with `save = true` the whole history; encrypted for your Windows user. Text only. Password managers' copies are skipped by default |
 | `%LOCALAPPDATA%\MochiShell\pocket.txt` and `pocket\` | What you put in Pocket: paths to your files, text, links, and copies of pictures dropped from apps |
 | `%LOCALAPPDATA%\MochiShell\reminders.txt` | Your reminders |

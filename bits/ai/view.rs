@@ -33,13 +33,43 @@ fn button(text: &str, label: &str, command: &str) -> Node {
     Node::button(Node::text(text).bold().into(), label, Action::command(command))
 }
 
+fn status_line(status: ClaudeStatusLine) -> Node {
+    let (label, action) = match status {
+        ClaudeStatusLine::Enabled | ClaudeStatusLine::Shared => {
+            let label =
+                if status == ClaudeStatusLine::Shared { "Custom status line + Mochi" } else { "Mochi status line" };
+            (label, button("Remove", "Remove Mochi tracking from Claude’s status line", "ai.claude.remove"))
+        }
+        ClaudeStatusLine::Unsupported => {
+            return Node::text("Status line unchanged · see docs/config.md")
+                .tone(Tone::Muted)
+                .size(TextSize::Caption)
+                .into();
+        }
+        other => {
+            let label = match other {
+                ClaudeStatusLine::Custom => "Keep your custom status line",
+                ClaudeStatusLine::Failed => "Check Claude settings JSON",
+                _ => "Optional Claude status line",
+            };
+            (label, button("Set up", "Set up Claude Code’s status line", "ai.claude.setup"))
+        }
+    };
+    let text = Node::text(label).tone(Tone::Muted).size(TextSize::Caption).into();
+    Node::Row { children: vec![lane(WIDTH - 90.0, text, Align::Start), lane(90.0, action, Align::End)], gap: Some(0.0) }
+}
+
 fn card(name: &str, sub: Shown, codex: bool) -> Node {
     use AiConnection::*;
     let mut header = vec![lane(128.0, Node::text(name).size(TextSize::Subtitle).bold().into(), Align::Start)];
     match sub.connection {
         SigningIn => {}
         _ if sub.online || sub.connection == Refreshing => {
-            header.push(button("Disconnect", "Stop Codex usage checks", "ai.codex.disconnect"));
+            header.push(if codex {
+                button("Disconnect", "Stop Codex usage checks", "ai.codex.disconnect")
+            } else {
+                button("Pause", "Pause automatic Claude usage checks", "ai.claude.disconnect")
+            });
         }
         _ if codex => {
             header.push(button("Sign in", "Sign in to Codex", "ai.codex.login"));
@@ -47,39 +77,32 @@ fn card(name: &str, sub: Shown, codex: bool) -> Node {
         }
         _ => {
             header.push(button("Sign in", "Sign in and set up Claude Code usage", "ai.claude.login"));
-            if matches!(sub.status_line, ClaudeStatusLine::Enabled | ClaudeStatusLine::Shared) {
-                header.push(button("Remove", "Remove Mochi tracking from Claude’s status line", "ai.claude.remove"));
-            } else if sub.status_line != ClaudeStatusLine::Unsupported {
-                header.push(button("Set up", "Set up Claude Code’s status line", "ai.claude.setup"));
-            }
+            header.push(button("Auto refresh", "Check Claude usage every 5 minutes", "ai.claude.connect"));
         }
     }
     let mut children = vec![Node::row(header)];
     let empty = sub.short.is_none() && sub.week.is_none();
     let status = match sub.connection {
         Local if empty && codex => "Sign in or use the current Codex account.",
-        Local | SignedIn if !codex => match sub.status_line {
-            ClaudeStatusLine::Enabled if empty => "Status line ready · send a message in Claude Code",
-            ClaudeStatusLine::Enabled => "Mochi status line enabled",
-            ClaudeStatusLine::Custom => "Set up tracking without changing your display.",
-            ClaudeStatusLine::Shared => "Tracking alongside your custom status line",
-            ClaudeStatusLine::Unsupported => "Status line left unchanged · see docs/config.md",
-            ClaudeStatusLine::Failed => "Check permissions and JSON in Claude’s settings.",
-            ClaudeStatusLine::Unset => "Sign in to set up usage, or Set up if signed in.",
-        },
+        Local if !codex && empty => "Auto refresh checks usage without a message.",
         Local => "Local usage snapshot",
         SigningIn => "Finish signing in in your browser…",
         SignedIn => "Connected · checks every 5 minutes",
         MissingCli => "CLI not found. Install the provider’s CLI on PATH.",
         LoginFailed => "Sign-in failed or timed out. Try again.",
+        Refreshing if !codex => "Checking Claude usage…",
         Refreshing => "Checking Codex usage…",
         RefreshFailed if sub.online => "Check failed · retrying in 5 minutes",
+        RefreshFailed if !codex => "Check your Claude Code version and sign-in.",
         RefreshFailed => "Usage unavailable. Retry with Use CLI or sign in.",
         StorageFailed => "Couldn’t save the connection setting.",
     };
     children.push(lane(WIDTH, Node::text(status).tone(Tone::Muted).size(TextSize::Caption).into(), Align::Start));
     if !empty {
         children.extend([meter("5 hours", sub.short), meter("Weekly", sub.week)]);
+    }
+    if !codex && sub.connection != SigningIn {
+        children.push(status_line(sub.status_line));
     }
     Node::card(Node::Column { children, gap: Some(8.0), align: Align::Start })
 }

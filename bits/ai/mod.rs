@@ -23,6 +23,8 @@ pub const KIND: Kind = Kind {
             claude: Subscription { five_hour: window(92, 48), weekly: window(41, 6300) },
             now: 0,
             claude_status_line: mochi_core::events::ClaudeStatusLine::Shared,
+            claude_online: true,
+            claude_connection: mochi_core::events::AiConnection::SignedIn,
             ..Default::default()
         })]
     },
@@ -52,6 +54,7 @@ impl Bit for Ai {
             Shown { online: state.codex_online, ..Shown::new(state.codex, state.codex_connection, state.now) },
             Shown {
                 status_line: state.claude_status_line,
+                online: state.claude_online,
                 ..Shown::new(state.claude, state.claude_connection, state.now)
             },
         ];
@@ -89,7 +92,8 @@ mod tests {
         use mochi_core::events::AiConnection;
         let mut bit = Ai { period: Period::FiveHour, shown: Default::default() };
         let open = bit.open().unwrap();
-        for command in ["ai.codex.login", "ai.codex.connect", "ai.claude.login", "ai.claude.setup"] {
+        for command in ["ai.codex.login", "ai.codex.connect", "ai.claude.login", "ai.claude.setup", "ai.claude.connect"]
+        {
             assert!(open.actions().contains(&Action::command(command)));
         }
         assert!(bit.update(&Event::Ai(AiUsage {
@@ -109,6 +113,9 @@ mod tests {
         assert!(bit.update(&(KIND.sample)()[0]));
         let open = bit.open().unwrap();
         assert!(open.actions().contains(&Action::command("ai.claude.remove")));
+        assert!(open.actions().contains(&Action::command("ai.claude.disconnect")));
+        assert!(!open.actions().contains(&Action::command("ai.claude.connect")));
+        assert!(open.texts().contains(&"Connected · checks every 5 minutes"));
         assert!(!open.actions().contains(&Action::command("ai.claude.setup")));
     }
 

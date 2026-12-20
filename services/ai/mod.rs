@@ -1,4 +1,4 @@
-//! Local subscription limits from Codex rollouts and Claude Code's status-line input.
+//! Subscription limits from local snapshots and opt-in queries to the signed-in CLIs.
 
 mod connections;
 mod provider;
@@ -35,20 +35,21 @@ pub(crate) fn start(sink: Sink) -> Ai {
             .map(|p| p.join("sessions"));
         let dir = store::state_dir().ok();
         let claude_path = dir.as_ref().map(|dir| dir.join(CLAUDE));
-        let mut connections = connections::Connections::new(dir.as_deref());
+        let mut codex = connections::Connection::codex(dir.as_deref());
+        let mut claude = connections::Connection::claude(dir.as_deref());
         let mut status_line = status_line::configure(None);
         let mut cache = HashMap::new();
         let mut last = None;
         let mut scan = Instant::now();
         let mut local_codex = Subscription::default();
-        let mut claude = Subscription::default();
+        let mut local_claude = None;
         loop {
-            let signing_in = connections.claude == AiConnection::SigningIn;
-            let changed = connections.poll();
-            if signing_in && connections.claude == AiConnection::SignedIn {
+            let signing_in = claude.state == AiConnection::SigningIn;
+            let changed = codex.poll() | claude.poll();
+            if signing_in && !matches!(claude.state, AiConnection::SigningIn | AiConnection::LoginFailed) {
                 status_line = status_line::configure(Some(true));
                 // Never carry an old Claude account's snapshot across a successful login.
-                claude = Subscription::default();
+                local_claude = None;
                 if let Some(path) = &claude_path
                     && path.is_file()
                 {
@@ -59,41 +60,59 @@ pub(crate) fn start(sink: Sink) -> Ai {
                 let local = mochi_windows::locale::now();
                 let now = local.epoch_seconds() - i64::from(local.utc_offset_minutes) * 60;
                 if Instant::now() >= scan {
-                    if !connections.online() {
+                    if !codex.online() {
                         local_codex =
                             sessions.as_deref().and_then(|root| latest(root, local, &mut cache)).unwrap_or_default();
                     }
-                    claude = claude_path.as_deref().and_then(read_claude).unwrap_or_default();
+                    local_claude = claude_path.as_deref().and_then(|path| {
+                        let modified = path.metadata().ok()?.modified().ok()?;
+                        Some((modified, read_claude(path)?))
+                    });
                     scan = Instant::now() + Duration::from_secs(30);
                 }
-                let codex = current(connections.usage().unwrap_or(local_codex), now);
-                let claude = current(claude, now);
+                let codex_usage = current(codex.usage().unwrap_or(local_codex), now);
+                let latest_claude = match local_claude {
+                    Some((modified, usage)) if claude.newer_local(modified) => usage,
+                    _ => claude.usage().unwrap_or_default(),
+                };
+                let claude_usage = current(latest_claude, now);
                 let state = AiUsage {
-                    codex,
-                    claude,
-                    codex_connection: connections.codex,
-                    claude_connection: connections.claude,
+                    codex: codex_usage,
+                    claude: claude_usage,
+                    codex_connection: codex.state,
+                    claude_connection: claude.state,
                     claude_status_line: status_line,
-                    codex_online: connections.online(),
-                    now: if codex == Subscription::default() && claude == Subscription::default() { 0 } else { now },
+                    codex_online: codex.online(),
+                    claude_online: claude.online(),
+                    now: if codex_usage == Subscription::default() && claude_usage == Subscription::default() {
+                        0
+                    } else {
+                        now
+                    },
                 };
                 if last != Some(state) && !sink.send(Event::Ai(state)) {
                     return;
                 }
                 last = Some(state);
             }
-            match inbox.wait_until(connections.wake_at(scan)) {
+            match inbox.wait_until(codex.wake_at(claude.wake_at(scan))) {
                 Wake::Stop => return,
                 Wake::Message(command) => {
                     match command {
                         ServiceCommand::ClaudeStatusLine(enable) => {
                             status_line = status_line::configure(Some(enable));
-                            if matches!(connections.claude, AiConnection::MissingCli | AiConnection::LoginFailed) {
-                                connections.claude = AiConnection::Local;
+                            if enable && !claude.online() {
+                                claude.refresh();
                             }
                         }
+                        ServiceCommand::CodexLogin => codex.sign_in(provider::Login::codex),
+                        ServiceCommand::CodexConnect => codex.refresh(),
+                        ServiceCommand::CodexDisconnect => codex.disconnect(),
+                        ServiceCommand::ClaudeLogin => claude.sign_in(provider::Login::claude),
+                        ServiceCommand::ClaudeConnect => claude.refresh(),
+                        ServiceCommand::ClaudeDisconnect => claude.disconnect(),
                         ServiceCommand::Refresh => status_line = status_line::configure(None),
-                        _ => connections.command(command),
+                        _ => {}
                     }
                     scan = Instant::now();
                 }

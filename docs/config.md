@@ -546,9 +546,13 @@ This changes the account in that CLI too. Finish within five minutes and reopen 
   On a successful usage check, Mochi remembers to check through Codex every five minutes while the Bit is
   active, including after restart. **Disconnect** returns to local snapshots without signing out of Codex.
   Commands: `ai.codex.login`, `ai.codex.connect`, `ai.codex.disconnect`.
-- **Claude Code:** **Sign in** (`ai.claude.login`) sets up the [status line](https://code.claude.com/docs/en/statusline)
-  after a successful login. Already signed in? Click **Set up** (`ai.claude.setup`) instead. Send a message
-  in Claude Code to get a reading. Sign-in itself doesn't fetch usage.
+- **Claude Code:** Already signed in? Click **Auto refresh** (`ai.claude.connect`) to check usage now and
+  every five minutes while the Bit is active. No message, open session or status line is required. Mochi
+  runs Claude Code's built-in `/usage` command and remembers the choice after the first successful check.
+  **Pause** (`ai.claude.disconnect`) stops these checks without signing out or changing your status line.
+  **Sign in** (`ai.claude.login`) and **Set up** (`ai.claude.setup`) enable both automatic checks and the
+  [status line](https://code.claude.com/docs/en/statusline). If `/usage` doesn't return a structured
+  subscription report, update Claude Code and check your subscription sign-in. Local readings still work.
 
 **Local snapshots.** Mochi checks local files every 30 seconds. Activity on other devices won't appear in
 these files until the corresponding CLI reports it.

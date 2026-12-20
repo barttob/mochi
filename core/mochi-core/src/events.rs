@@ -758,6 +758,7 @@ pub struct AiUsage {
     pub codex_connection: AiConnection,
     pub codex_online: bool,
     pub claude_connection: AiConnection,
+    pub claude_online: bool,
     pub claude_status_line: ClaudeStatusLine,
     pub now: i64,
 }
@@ -821,6 +822,8 @@ pub enum ServiceCommand {
     CodexConnect,
     CodexDisconnect,
     ClaudeLogin,
+    ClaudeConnect,
+    ClaudeDisconnect,
     ClaudeStatusLine(bool),
     MediaPlayPause,
     MediaNext,

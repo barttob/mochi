@@ -759,11 +759,18 @@ impl Controller {
                 self.services.command(&Need::Ai, ServiceCommand::ClaudeStatusLine(name == "ai.claude.setup"));
                 Ok(())
             }
-            name @ ("ai.codex.login" | "ai.codex.connect" | "ai.codex.disconnect" | "ai.claude.login") => {
+            name @ ("ai.codex.login"
+            | "ai.codex.connect"
+            | "ai.codex.disconnect"
+            | "ai.claude.login"
+            | "ai.claude.connect"
+            | "ai.claude.disconnect") => {
                 let command = match name {
                     "ai.codex.login" => ServiceCommand::CodexLogin,
                     "ai.codex.connect" => ServiceCommand::CodexConnect,
                     "ai.codex.disconnect" => ServiceCommand::CodexDisconnect,
+                    "ai.claude.connect" => ServiceCommand::ClaudeConnect,
+                    "ai.claude.disconnect" => ServiceCommand::ClaudeDisconnect,
                     _ => ServiceCommand::ClaudeLogin,
                 };
                 self.services.command(&Need::Ai, command);
