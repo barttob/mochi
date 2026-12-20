@@ -11,6 +11,8 @@ const VK_RETURN: u16 = 0x0D;
 const VK_ESCAPE: u16 = 0x1B;
 const VK_PRIOR: u16 = 0x21;
 const VK_NEXT: u16 = 0x22;
+const VK_END: u16 = 0x23;
+const VK_HOME: u16 = 0x24;
 const VK_UP: u16 = 0x26;
 const VK_DOWN: u16 = 0x28;
 const VK_1: u16 = 0x31;
@@ -28,6 +30,8 @@ pub enum Key {
     Down,
     PageUp,
     PageDown,
+    First,
+    Last,
     /// Runs the selected result's first action, or the chosen action in the action list.
     Enter,
     /// Ctrl+Enter: runs the selected result's second action.
@@ -52,6 +56,8 @@ pub fn key(vk: u16, modifiers: Modifiers) -> Option<Key> {
         VK_TAB => Key::Down,
         VK_PRIOR => Key::PageUp,
         VK_NEXT => Key::PageDown,
+        VK_HOME => Key::First,
+        VK_END => Key::Last,
         VK_RETURN if ctrl => Key::Second,
         VK_RETURN => Key::Enter,
         VK_ESCAPE => Key::Escape,
@@ -119,6 +125,8 @@ pub struct State {
     pub seq: u64,
     /// The `seq` of the results on show.
     pub shown: u64,
+    /// An activation typed ahead of this query's first selectable row.
+    pending: Option<Key>,
 }
 
 impl State {
@@ -133,12 +141,15 @@ impl State {
             rows: rows.max(2),
             seq: 0,
             shown: 0,
+            pending: None,
         }
     }
 
     /// Starts again with `text` and no results, as Pop opens. Query numbers carry on.
     pub fn reset(&mut self, text: &str) {
-        self.text = text.to_string();
+        self.pending = None;
+        self.text.clear();
+        self.text.push_str(text);
         self.items.clear();
         self.searching = false;
         self.selected = 0;
@@ -148,6 +159,8 @@ impl State {
 
     /// Takes the number of the next query, for the current text.
     pub fn next_query(&mut self) -> u64 {
+        self.pending = None;
+        self.searching = false;
         self.seq += 1;
         self.seq
     }
@@ -162,28 +175,33 @@ impl State {
         self.reveal();
     }
 
-    /// Takes the service's results; false (and nothing changes) when they answer an older query. Results for a
-    /// new query select their first row; more results for the same query keep the selected one where it is.
-    pub fn results(&mut self, results: PopResults) -> bool {
+    /// Ignores old replies. New queries select the top match; later batches follow a moved selection or menu.
+    pub fn results(&mut self, results: PopResults) -> Effect {
         if results.seq != self.seq {
-            return false;
+            return Effect::None;
         }
-        let fresh = results.seq != self.shown;
-        let kept = if fresh || self.selected == 0 { None } else { self.items.get(self.selected).cloned() };
-        let menu = if fresh { None } else { self.menu.take().and_then(|m| Some((self.items.get(m.item)?.clone(), m))) };
-        self.items = results.items;
-        self.searching = results.searching;
-        self.shown = results.seq;
-        self.selected = kept.and_then(|k| self.items.iter().position(|i| same(i, &k))).unwrap_or(0);
+        let fresh = !self.answered();
+        let kept = if !fresh && (self.selected != 0 || self.menu.is_some()) {
+            self.items.get(self.selected).and_then(|old| results.items.iter().position(|new| same(old, new)))
+        } else {
+            None
+        };
+        self.selected = kept.unwrap_or(0);
+        self.menu = self.menu.take().zip(kept).map(|(menu, item)| Menu { item, ..menu });
         if fresh {
             self.scroll = 0;
         }
-        self.menu = menu.and_then(|(item, m)| {
-            let item = self.items.iter().position(|i| same(i, &item))?;
-            Some(Menu { item, ..m })
-        });
+        self.items = results.items;
+        self.searching = results.searching;
+        self.shown = results.seq;
         self.reveal();
-        true
+        if let Some(key) = self.pending.take() {
+            let effect = self.key(key);
+            if effect != Effect::None {
+                return effect;
+            }
+        }
+        Effect::Redraw
     }
 
     /// The length of the list on show: the results, or the actions in the action list.
@@ -223,10 +241,14 @@ impl State {
 
     /// Scrolls so the selected row is on show.
     fn reveal(&mut self) {
-        let (len, visible) = (self.len(), self.visible());
-        let (selected, scroll) = self.cursor_mut();
-        *selected = (*selected).min(len.saturating_sub(1));
-        *scroll = keep_visible(*selected, *scroll, len, visible);
+        self.selected = self.selected.min(self.items.len().saturating_sub(1));
+        self.scroll = keep_visible(self.selected, self.scroll, self.items.len(), self.rows);
+        if self.menu.is_some() {
+            let (len, visible) = (self.len(), self.visible());
+            let (selected, scroll) = self.cursor_mut();
+            *selected = (*selected).min(len.saturating_sub(1));
+            *scroll = keep_visible(*selected, *scroll, len, visible);
+        }
     }
 
     /// Replaces the text (closing the action list); `Query` when it changed.
@@ -250,11 +272,25 @@ impl State {
     }
 
     pub fn key(&mut self, key: Key) -> Effect {
+        self.pending = None;
+        // Never launch the previous query's result. Keep a fast Enter through the empty first reply of a file search.
+        if !self.answered() || (self.searching && self.items.is_empty()) {
+            match key {
+                Key::Enter | Key::Second | Key::Actions => {
+                    self.pending = Some(key);
+                    return Effect::None;
+                }
+                Key::Escape | Key::Backspace | Key::DeleteWord => {}
+                _ => return Effect::None,
+            }
+        }
         match key {
             Key::Up => self.step(-1, true),
             Key::Down => self.step(1, true),
             Key::PageUp => self.step(-(self.visible() as i64), false),
             Key::PageDown => self.step(self.visible() as i64, false),
+            Key::First => self.step(-(self.len() as i64), false),
+            Key::Last => self.step(self.len() as i64, false),
             Key::Enter => match &self.menu {
                 Some(menu) => self.pick(menu.item, menu.selected),
                 None => self.pick(self.selected, 0),
@@ -303,6 +339,9 @@ impl State {
 
     /// Row `index` of the list on show was clicked: runs that result's first action, or that action.
     pub fn click(&mut self, index: usize) -> Effect {
+        if !self.answered() {
+            return Effect::None;
+        }
         match &self.menu {
             Some(menu) => self.pick(menu.item, index),
             None => self.pick(index, 0),
@@ -311,7 +350,7 @@ impl State {
 
     /// Opens the action list of result `index` (selecting it).
     pub fn open_menu(&mut self, index: usize) -> Effect {
-        if self.menu.is_some() || self.items.get(index).is_none_or(|i| i.actions.is_empty()) {
+        if !self.answered() || self.menu.is_some() || self.items.get(index).is_none_or(|i| i.actions.is_empty()) {
             return Effect::None;
         }
         self.selected = index;
@@ -320,14 +359,18 @@ impl State {
         Effect::Redraw
     }
 
-    /// Scrolls the list on show by `rows` (down when positive), leaving the selection; whether it moved.
+    /// Keeps the selection until it would leave the viewport. Enter must always act on a visible row.
     pub fn scroll_by(&mut self, rows: i64) -> bool {
-        let max = self.len().saturating_sub(self.visible());
-        let (_, scroll) = self.cursor_mut();
+        let visible = self.visible();
+        let max = self.len().saturating_sub(visible);
+        let (selected, scroll) = self.cursor_mut();
         let next = (*scroll as i64 + rows).clamp(0, max as i64) as usize;
-        let moved = next != *scroll;
+        if next == *scroll {
+            return false;
+        }
         *scroll = next;
-        moved
+        *selected = (*selected).clamp(next, next + visible - 1);
+        true
     }
 
     /// Moves the selection `delta` rows, wrapping around the ends or stopping at them.
@@ -359,6 +402,7 @@ impl State {
                     let text = invocation.arg.clone().unwrap_or_default();
                     return self.set_text(&text);
                 }
+                "pop.close" => return Effect::Close { give_back: true },
                 "pop.forget" => {
                     let action = chosen.action.clone();
                     self.menu = None;
@@ -374,7 +418,7 @@ impl State {
 
 /// Whether two results are the same thing, to keep it selected as more results arrive.
 fn same(a: &PopItem, b: &PopItem) -> bool {
-    a.kind == b.kind && a.key == b.key && a.title == b.title
+    a.kind == b.kind && a.key == b.key && a.title == b.title && a.actions.first() == b.actions.first()
 }
 
 /// The first row to show so that row `selected` is on show, moving as little as possible from `scroll`.
@@ -437,7 +481,7 @@ mod tests {
     fn with_items(count: usize, rows: usize) -> State {
         let mut state = State::new(rows);
         let seq = state.next_query();
-        assert!(state.results(PopResults { seq, items: items(count), searching: false }));
+        state.results(PopResults { seq, items: items(count), searching: false });
         state
     }
 
@@ -504,9 +548,14 @@ mod tests {
         state.key(Key::Up);
         assert_eq!((state.selected, state.scroll), (19, 12), "wrapping to the end shows it");
         assert!(state.scroll_by(-3));
-        assert_eq!((state.selected, state.scroll), (19, 9), "the wheel leaves the selection");
+        assert_eq!((state.selected, state.scroll), (16, 9));
+        assert_eq!(state.key(Key::Enter), run("shell.launch x", "app:16"));
         assert!(state.scroll_by(100));
         assert_eq!(state.scroll, 12);
+        state.key(plain(VK_HOME).unwrap());
+        assert_eq!(state.cursor(), (0, 0));
+        state.key(plain(VK_END).unwrap());
+        assert_eq!(state.cursor(), (19, 12));
         assert_eq!(keep_visible(5, 0, 3, 8), 0);
     }
 
@@ -517,18 +566,55 @@ mod tests {
         state.key(Key::Down);
         state.type_char('a');
         let seq = state.next_query();
-        assert!(!state.results(PopResults { seq: seq - 1, items: items(2), searching: false }));
+        assert_eq!(state.results(PopResults { seq: seq - 1, items: items(2), searching: false }), Effect::None);
         assert_eq!(state.items.len(), 10, "results stay until the new ones arrive");
         assert_eq!(state.selected, 2);
-        assert!(state.results(PopResults { seq, items: items(6), searching: true }));
+        assert_eq!(state.results(PopResults { seq, items: items(6), searching: true }), Effect::Redraw);
         assert_eq!((state.selected, state.scroll), (0, 0));
         // More results for the same query keep the selected one, wherever it moves.
         state.key(Key::Down);
         let mut more = items(6);
         more.insert(0, item("file:a", "a.txt", &["shell.launch a.txt"]));
-        assert!(state.results(PopResults { seq, items: more, searching: false }));
+        assert_eq!(state.results(PopResults { seq, items: more, searching: false }), Effect::Redraw);
         assert_eq!(state.items[state.selected].title, "App 1");
         assert!(!state.searching);
+    }
+
+    #[test]
+    fn fast_enter_waits_for_the_right_query_and_never_uses_old_rows() {
+        let mut state = with_items(2, 4);
+        state.set_text("/notes");
+        let seq = state.next_query();
+        assert_eq!(state.click(0), Effect::None);
+        assert_eq!(state.open_menu(0), Effect::None);
+        assert_eq!(state.key(Key::Enter), Effect::None);
+        assert_eq!(state.results(PopResults { seq, items: vec![], searching: true }), Effect::Redraw);
+        let notes = item("file:notes", "notes", &["shell.launch notes"]);
+        assert_eq!(
+            state.results(PopResults { seq, items: vec![notes], searching: false }),
+            run("shell.launch notes", "file:notes")
+        );
+        state.next_query();
+        state.key(Key::Enter);
+        state.type_char('s');
+        let seq = state.next_query();
+        assert_eq!(state.results(PopResults { seq, items: items(1), searching: false }), Effect::Redraw);
+    }
+
+    #[test]
+    fn late_results_preserve_the_menu_target_even_with_identical_titles() {
+        let mut state = with_items(1, 2);
+        state.items[0] = item("", "Notepad", &["window.focus 1", "window.close 1"]);
+        state.open_menu(0);
+        state.key(Key::Down);
+        let mut more = items(3);
+        more.insert(0, item("", "Notepad", &["window.focus 2", "window.close 2"]));
+        more.push(state.items[0].clone());
+        state.results(PopResults { seq: state.seq, items: more, searching: false });
+        assert_eq!(state.key(Key::Enter), run("window.close 1", ""));
+        state.key(Key::Escape);
+        assert_eq!(state.cursor(), (4, 3));
+        assert_eq!(state.key(Key::Enter), run("window.focus 1", ""));
     }
 
     #[test]
@@ -562,7 +648,7 @@ mod tests {
         assert_eq!(state.key(Key::Row(2)), run("shell.launch x", "app:4"));
         assert_eq!(state.key(Key::Row(8)), Effect::None, "Alt+9 with only 8 rows on show");
         assert_eq!(state.click(11), run("shell.launch x", "app:11"));
-        state.items[0].actions.truncate(1);
+        state.items[state.selected].actions.truncate(1);
         assert_eq!(state.key(Key::Second), Effect::None);
         assert_eq!(with_items(0, 8).key(Key::Enter), Effect::None);
     }
@@ -614,6 +700,6 @@ mod tests {
         assert!(state.menu.is_none());
         state.open_menu(1);
         state.key(Key::Up);
-        assert_eq!(state.key(Key::Enter), run("pop.close", ""));
+        assert_eq!(state.key(Key::Enter), Effect::Close { give_back: true });
     }
 }

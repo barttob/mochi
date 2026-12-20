@@ -4,6 +4,8 @@ mod config;
 mod logic;
 mod view;
 
+pub(crate) use logic::{battery, mode_name};
+
 use mochi_core::command::Action;
 use mochi_core::events::{Event, Need, PowerState};
 use mochi_ui::Node;
@@ -59,7 +61,7 @@ impl Bit for Power {
     }
 
     fn open(&self) -> Option<Node> {
-        Some(view::open())
+        Some(view::open(&self.state))
     }
 
     fn tooltip(&self) -> Option<String> {
@@ -88,10 +90,25 @@ mod tests {
         assert!(bit.update(&sample[0]));
         assert!(!bit.update(&sample[0]));
         assert_eq!(bit.closed().texts(), ["76%"]);
-        let actions = bit.open().unwrap().actions();
-        assert_eq!(actions.len(), 7);
-        assert_eq!(actions[0], Action::command("power.lock"));
-        assert_eq!(actions[4], Action::command("power.shutdown"));
-        assert_eq!(actions[6], Action::command("tune.open"));
+        let menu = bit.open().unwrap();
+        assert!(menu.texts().contains(&"76%") && menu.texts().contains(&"On battery"));
+        let actions = [
+            "power.lock",
+            "power.sleep",
+            "power.hibernate",
+            "power.restart",
+            "power.shutdown",
+            "power.signout",
+            "tune.open",
+        ];
+        assert_eq!(menu.actions(), actions.map(Action::command));
+        let charging = PowerState { battery_percent: Some(12), charging: true, ..Default::default() };
+        bit.update(&Event::Power(charging));
+        assert_eq!(bit.closed().texts(), ["12%"]);
+        assert!(bit.open().unwrap().texts().contains(&"Charging"));
+        bit.update(&Event::Power(PowerState::default()));
+        let desktop = bit.open().unwrap();
+        assert!(!desktop.texts().contains(&"Charging"));
+        assert_eq!(desktop.actions(), menu.actions());
     }
 }

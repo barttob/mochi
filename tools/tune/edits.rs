@@ -440,13 +440,15 @@ fn edited(text: &str, base: &Config, config: &Config, scope: &Scope, change: &Ed
             out
         }
         Edit::Puff(true) if puff_on(config) => text.to_string(),
-        Edit::Puff(true) if everyday => edit::remove(text, "puff", "show"),
+        // Removing the key only turns a feature on if there is no other layer that could turn it off.
+        Edit::Puff(true) if everyday && base.flavour_name() == "mochi" => edit::remove(text, "puff", "show"),
         Edit::Puff(true) => {
             let all: Vec<&str> = PuffKind::ALL.iter().map(|k| k.name()).collect();
-            set_list(text, "puff", "show", &all.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+            edit::set_strings(text, &scope.table("puff"), "show", &all)
         }
         Edit::Puff(false) => edit::set(text, &scope.table("puff"), "show", "[]"),
-        Edit::Pop(true) if everyday => edit::remove(text, "pop", "enabled"),
+        Edit::Pop(on) if config.pop.enabled == *on => text.to_string(),
+        Edit::Pop(true) if everyday && base.flavour_name() == "mochi" => edit::remove(text, "pop", "enabled"),
         Edit::Pop(on) => edit::set(text, &scope.table("pop"), "enabled", if *on { "true" } else { "false" }),
         Edit::BarBit(id, true) if bar_bit_on(config, id) => text.to_string(),
         Edit::BarBit(id, true) => {
@@ -469,14 +471,29 @@ fn edited(text: &str, base: &Config, config: &Config, scope: &Scope, change: &Ed
                 return Err(format!("'{command}' is not a command. `mochi commands` lists them all."));
             }
             let hotkey = Hotkey::parse(shortcut).map_err(|e| sentence(&e))?;
-            let out = if everyday { with_keys_written(text, config) } else { text.to_string() };
+            for (other, binding) in shortcuts(config) {
+                if other != command && Hotkey::parse(binding.get_ref()) == Ok(hotkey) {
+                    return Err(format!("{hotkey} is already assigned to {other}."));
+                }
+            }
+            let out = if everyday { with_keys_written(text, base) } else { text.to_string() };
             edit::set(&out, &scope.table("keys"), &edit::string(command), &edit::string(&hotkey.to_string()))
         }
-        // A profile cannot take a shortcut away by leaving it out, since it only adds to the everyday ones.
-        Edit::RemoveShortcut(command) if !everyday => {
-            edit::set(text, &scope.table("keys"), &edit::string(command), "\"\"")
+        Edit::RemoveShortcut(command) => {
+            // Leaving it out would expose a binding inherited from the everyday settings or a flavour.
+            let inherited = !everyday
+                || base.flavours().iter().any(|f| {
+                    f.name == base.flavour_name()
+                        && f.changes.get("keys").and_then(|k| k.get(command.as_str())).is_some()
+                });
+            let out = if everyday { with_keys_written(text, base) } else { text.to_string() };
+            let key = edit::string(command);
+            if inherited {
+                edit::set(&out, &scope.table("keys"), &key, "\"\"")
+            } else {
+                edit::remove(&out, "keys", &key)
+            }
         }
-        Edit::RemoveShortcut(command) => edit::remove(&with_keys_written(text, config), "keys", &edit::string(command)),
         Edit::Move { from, to } => {
             let entry = zone_lists.get_mut(from.0).filter(|list| from.1 < list.len()).map(|list| list.remove(from.1));
             let Some(entry) = entry else { return Ok(text.to_string()) };
@@ -499,7 +516,7 @@ fn edited(text: &str, base: &Config, config: &Config, scope: &Scope, change: &Ed
             let Some(default) = Config::default().keys.get(command).map(|s| s.get_ref().clone()) else {
                 return Ok(text.to_string());
             };
-            edit::set(&with_keys_written(text, config), "keys", &edit::string(command), &edit::string(&default))
+            edit::set(&with_keys_written(text, base), "keys", &edit::string(command), &edit::string(&default))
         }
         Edit::Reset(Setting::Shortcuts) => edit::remove_table(text, &scope.table("keys")),
         Edit::Reset(setting) => owned(config, scope, setting)
@@ -558,14 +575,13 @@ fn edited(text: &str, base: &Config, config: &Config, scope: &Scope, change: &Ed
     })
 }
 
-/// `text` with every shortcut in use written out in `[keys]`. Without a `[keys]` table the defaults apply, and
-/// they would vanish as soon as one entry is written; with one, every entry is already there and nothing changes.
-fn with_keys_written(text: &str, config: &Config) -> String {
+/// Without a `[keys]` table the defaults would vanish as soon as one entry is written. Write them from
+/// the base config, never from a flavour or profile.
+fn with_keys_written(text: &str, base: &Config) -> String {
     let mut out = text.to_string();
-    for (command, shortcut) in &config.keys {
-        let key = edit::string(command);
-        if edit::remove(&out, "keys", &key) == out {
-            out = edit::set(&out, "keys", &key, &edit::string(shortcut.get_ref()));
+    if edit::remove_table(text, "keys") == text {
+        for (command, shortcut) in &base.keys {
+            out = edit::set(&out, "keys", &edit::string(command), &edit::string(shortcut.get_ref()));
         }
     }
     out
@@ -835,6 +851,26 @@ mod tests {
         assert!(overridden(&out, &Config::parse(&out).unwrap()).is_empty());
         let (out, c) = run(&out, Edit::Flavour("mochi".into()));
         assert!(!out.contains("flavour") && Choice::Colour.current(&c) == "system", "{out}");
+    }
+
+    #[test]
+    fn explicit_choices_override_a_flavour_without_copying_its_shortcuts() {
+        let text = concat!(
+            "flavour = \"quiet\"\n[flavours.quiet.pop]\nenabled = false\n",
+            "[flavours.quiet.puff]\nshow = []\n[flavours.quiet.keys]\n\"tune.open\" = \"Win+Alt+T\"\n"
+        );
+        let (text, c) = run(text, Edit::Pop(true));
+        assert!(c.pop.enabled);
+        let (text, c) = run(&text, Edit::Puff(true));
+        assert!(puff_on(&c));
+        let conflict = Edit::Shortcut { command: "blob.open".into(), shortcut: "alt+win+t".into() };
+        assert!(apply(&text, &Scope::Everyday, &conflict).unwrap_err().contains("tune.open"));
+        let (text, _) = run(&text, Edit::Shortcut { command: "blob.open".into(), shortcut: "Ctrl+Alt+B".into() });
+        let (_, plain) = run(&text, Edit::Flavour("mochi".into()));
+        assert!(!plain.keys.contains_key("tune.open"));
+        let (_, c) = run(&text, Edit::RemoveShortcut("tune.open".into()));
+        assert!(!shortcuts(&c).any(|(command, _)| command == "tune.open"));
+        assert!(c.keys.contains_key("bar.focus"));
     }
 
     #[test]

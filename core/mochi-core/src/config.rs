@@ -501,6 +501,7 @@ impl Config {
                 format!("colour must be one of {} or #rrggbb, not \"{colour}\"", named.join(", ")),
             ));
         }
+        let mut assigned = std::collections::HashMap::with_capacity(self.keys.len());
         for (command, shortcut) in &self.keys {
             if !crate::command::is_command(command) {
                 return Err(ConfigError::at(text, shortcut.span().start, format!("'{command}' is not a command")));
@@ -508,10 +509,32 @@ impl Config {
             if shortcut.get_ref().is_empty() {
                 continue;
             }
-            crate::hotkey::Hotkey::parse(shortcut.get_ref())
+            let key = crate::hotkey::Hotkey::parse(shortcut.get_ref())
                 .map_err(|reason| ConfigError::at(text, shortcut.span().start, reason))?;
+            if !self.shortcut_active(command) {
+                continue;
+            }
+            let at = shortcut.span().start;
+            if let Some((other, previous)) = assigned.insert(key, (command, at)) {
+                return Err(ConfigError::at(
+                    text,
+                    at.max(previous),
+                    format!("{key} is assigned to both {other} and {command}; choose a different shortcut"),
+                ));
+            }
         }
         Ok(())
+    }
+
+    /// A disabled surface must not reserve its system-wide shortcuts.
+    pub fn shortcut_active(&self, command: &str) -> bool {
+        if command.starts_with("pop.") {
+            self.pop.enabled
+        } else if command.starts_with("blob.") {
+            self.has_blob()
+        } else {
+            true
+        }
     }
 
     /// Whether some Bar holds the Blob; without one the `[blob]` table is checked but unused.
@@ -878,6 +901,11 @@ radius = 14
             ("[bar.main]\nthickness = 400\n", 2, "thickness must be from 24 to 96"),
             ("[glaze]\n\ncolour = \"pink\"\n", 3, "colour must be one of"),
             ("[keys]\n\"bar.focus\" = \"Win+Nope\"\n", 2, "not a key name"),
+            (
+                "[keys]\n\"pop.open\" = \"Alt+Win+Z\"\n\"bar.focus\" = \"Windows + Alt + z\"\n",
+                3,
+                "both bar.focus and pop.open",
+            ),
             ("[keys]\n\"bar.dance\" = \"Win+D\"\n", 2, "not a command"),
             ("[keys]\n\"bar.dance\" = \"\"\n", 2, "not a command"),
             ("flavour = \"sakura2\"\n", 1, "no such flavour"),
@@ -888,6 +916,17 @@ radius = 14
             assert_eq!(error.line, line, "{text:?}: {error}");
             assert!(error.message.contains(words), "{text:?}: {error}");
         }
+    }
+
+    #[test]
+    fn disabled_surfaces_release_their_shortcuts() {
+        let config = Config::parse(
+            "[pop]\nenabled = false\n[bar.main]\ncentre = []\n[keys]\n\"pop.open\" = \"Alt+Space\"\n\"blob.open\" = \"Alt+Space\"\n\"tune.open\" = \"Alt+Space\"",
+        )
+        .unwrap();
+        assert!(!config.shortcut_active("pop.open"));
+        assert!(!config.shortcut_active("blob.open"));
+        assert!(config.shortcut_active("tune.open"));
     }
 
     #[test]

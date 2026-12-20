@@ -85,6 +85,11 @@ impl Island {
         self.morph.set_fill(fill(theme))
     }
 
+    /// Pointer, focus and scroll changes only need fresh pixels, not another spring or input region.
+    pub fn repaint(&self, painter: &Painter, ops: &[DrawOp]) -> mochi_windows::Result<()> {
+        painter.draw(&self.surface, ops, self.placement.scale)
+    }
+
     /// Paints `look` and springs the shape to it (jumps when `spring` is None); fades the content in with `fade`.
     pub fn show(
         &mut self,

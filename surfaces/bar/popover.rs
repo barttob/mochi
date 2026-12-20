@@ -27,12 +27,25 @@ const VK_TAB: u16 = 0x09;
 const VK_RETURN: u16 = 0x0D;
 const VK_ESCAPE: u16 = 0x1B;
 const VK_SPACE: u16 = 0x20;
+const VK_PRIOR: u16 = 0x21;
+const VK_NEXT: u16 = 0x22;
+const VK_END: u16 = 0x23;
+const VK_HOME: u16 = 0x24;
 const VK_LEFT: u16 = 0x25;
 const VK_UP: u16 = 0x26;
 const VK_RIGHT: u16 = 0x27;
 const VK_DOWN: u16 = 0x28;
 const VK_APPS: u16 = 0x5D;
 const VK_F10: u16 = 0x79;
+
+/// Keep the entire focused control (or the top of an oversized one) in the viewport.
+fn scroll_for(offset: f32, viewport: f32, height: f32, focus: Option<RectF>) -> f32 {
+    let offset = match focus {
+        Some(r) => offset.max(r.bottom() - viewport).min(r.y),
+        None => offset,
+    };
+    offset.clamp(0.0, (height - viewport).max(0.0))
+}
 
 pub(crate) enum Request {
     Nothing,
@@ -69,7 +82,12 @@ pub(crate) struct Popover {
     laid: Laid,
     focus: Option<usize>,
     hover: Option<usize>,
-    anchor: Rect,
+    /// Pointer in screen pixels, so a moving or scrolling popover can hit-test again.
+    pointer: Option<(i32, i32)>,
+    scroll: f32,
+    pub anchor: Rect,
+    /// The closed item's key, distinct from the look's key (e.g. an app vs its jump list).
+    pub anchor_item: Option<String>,
     monitor: Monitor,
     edge: Edge,
     previews: Previews,
@@ -107,7 +125,10 @@ impl Popover {
             laid: Laid::default(),
             focus: None,
             hover: None,
+            pointer: None,
+            scroll: 0.0,
             anchor,
+            anchor_item: None,
             monitor: monitor.clone(),
             edge,
             previews: Previews::default(),
@@ -143,31 +164,37 @@ impl Popover {
     /// Lays out new content, resizes and moves the popover to fit, and repaints.
     pub fn set_content(&mut self, env: &Env, content: &Node, theme: &Theme) -> mochi_windows::Result<()> {
         let s = self.scale();
-        self.laid = layout(content, MAX_WIDTH, theme, env.painter.measurer());
-        let count = self.laid.hits.len();
-        self.focus = self.focus.filter(|&f| f < count);
-        self.hover = self.hover.filter(|&h| h < count);
+        let gap = (GAP * s).round() as i32;
+        let room = geometry::popover_room(self.anchor, self.edge, self.monitor.work, gap);
+        let width = MAX_WIDTH.min(room.width as f32 / s - 2.0 * PAD);
+        let laid = layout(content, width, theme, env.painter.measurer());
+        self.focus = controls::remap_focus(&self.laid, &laid, self.focus);
+        self.laid = laid;
         let size =
             (((self.laid.width + 2.0 * PAD) * s).ceil() as i32, ((self.laid.height + 2.0 * PAD) * s).ceil() as i32);
-        let rect = geometry::popover_rect(self.anchor, size, self.edge, self.monitor.rect, (GAP * s).round() as i32);
-        let resized = self.window.rect() != rect;
-        self.window.set_rect(rect)?;
-        if resized || self.panel.is_none() {
+        let rect = geometry::popover_rect(self.anchor, size, self.edge, self.monitor.work, gap);
+        let old = self.window.rect();
+        if old != rect {
+            self.window.set_rect(rect)?;
+        }
+        if old.width != rect.width || old.height != rect.height || self.panel.is_none() {
             let _ = self.layer.clear_panels();
             let surface = theme.palette.surface;
             let fill = match theme.material {
                 Material::Solid => Fill::Solid(surface.with_alpha(255)),
                 _ => Fill::Glass(surface.with_alpha(215)),
             };
-            self.panel = Some(self.layer.add_panel(0.0, 0.0, size.0 as f32, size.1 as f32, theme.radius * s, fill)?);
+            self.panel =
+                Some(self.layer.add_panel(0.0, 0.0, rect.width as f32, rect.height as f32, theme.radius * s, fill)?);
         }
-        self.paint(env, theme)?;
-        let ops: Vec<DrawOp> = self.laid.ops.iter().cloned().map(|op| op.offset(PAD, PAD)).collect();
-        self.previews.sync(&self.window, &ops, s);
-        Ok(())
+        self.draw(env, theme, true)
     }
 
     fn paint(&mut self, env: &Env, theme: &Theme) -> mochi_windows::Result<()> {
+        self.draw(env, theme, false)
+    }
+
+    fn draw(&mut self, env: &Env, theme: &Theme, changed: bool) -> mochi_windows::Result<()> {
         let s = self.scale();
         let (w, h) = self.window.client_size();
         let size = (w.max(1) as u32, h.max(1) as u32);
@@ -177,31 +204,63 @@ impl Popover {
         let p = &theme.palette;
         let bounds = RectF::new(0.0, 0.0, w as f32 / s, h as f32 / s);
         let radius = (theme.radius * 0.6).round();
-        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, PAD), radius, p);
+        let viewport = (bounds.h - 2.0 * PAD).max(1.0);
+        let focus = self.focus.map(|i| self.laid.hits[i].rect);
+        let scroll = scroll_for(self.scroll, viewport, self.laid.height, focus);
+        let sync = changed || scroll != self.scroll;
+        self.scroll = scroll;
+        if sync {
+            let origin = self.rect();
+            self.hover = self.pointer.and_then(|(x, y)| self.hit_at(x - origin.x, y - origin.y));
+        }
+        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, PAD - scroll), radius, p);
+        if self.laid.height > viewport {
+            let thumb = (viewport * viewport / self.laid.height).max(16.0).min(viewport);
+            let y = PAD + (viewport - thumb) * scroll / (self.laid.height - viewport);
+            let rect = RectF::new(bounds.w - 7.0, y, 3.0, thumb);
+            ops.push(DrawOp::Fill { rect, radius: 1.5, colour: p.text_muted.with_alpha(160) });
+        }
         ops.push(DrawOp::Stroke { rect: bounds.inset(0.5), radius: theme.radius, colour: p.border, width: 1.0 });
-        env.painter.draw(&self.surface, &ops, s)
+        env.painter.draw(&self.surface, &ops, s)?;
+        if sync {
+            self.previews.sync(&self.window, &ops, s);
+        }
+        Ok(())
+    }
+
+    fn scroll_by(&mut self, env: &Env, theme: &Theme, delta: f32) {
+        let viewport = (self.rect().height as f32 / self.scale() - 2.0 * PAD).max(1.0);
+        let next = scroll_for(self.scroll + delta, viewport, self.laid.height, None);
+        if next != self.scroll {
+            self.focus = None;
+            self.scroll = next;
+            let _ = self.draw(env, theme, true);
+        }
     }
 
     fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
         let s = self.scale();
-        self.laid.hit_at(x as f32 / s - PAD, y as f32 / s - PAD).map(|(i, _)| i)
+        self.laid.hit_at(x as f32 / s - PAD, y as f32 / s - PAD + self.scroll).map(|(i, _)| i)
     }
 
     /// The key of control `index` and where it is on screen, when it is an item.
     fn item(&self, index: Option<usize>) -> Option<(String, Rect)> {
         let hit = self.laid.hits.get(index?)?;
         let key = controls::item_key(hit)?;
+        Some((key.to_string(), self.to_screen(hit.rect)))
+    }
+
+    pub fn item_anchor(&self, key: &str) -> Option<Rect> {
+        let hit = self.laid.hits.iter().find(|h| controls::item_key(h) == Some(key))?;
+        Some(self.to_screen(hit.rect))
+    }
+
+    fn to_screen(&self, rect: RectF) -> Rect {
         let s = self.scale();
         let origin = self.window.rect();
-        let r = hit.rect.offset(PAD, PAD);
+        let r = rect.offset(PAD, PAD - self.scroll);
         let (x, y) = ((r.x * s).round() as i32, (r.y * s).round() as i32);
-        let anchor = Rect::new(
-            origin.x + x,
-            origin.y + y,
-            (r.right() * s).round() as i32 - x,
-            (r.bottom() * s).round() as i32 - y,
-        );
-        Some((key.to_string(), anchor))
+        Rect::new(origin.x + x, origin.y + y, (r.right() * s).round() as i32 - x, (r.bottom() * s).round() as i32 - y)
     }
 
     fn item_request(&self, index: Option<usize>, click: Click) -> Option<Request> {
@@ -233,6 +292,8 @@ impl Popover {
         match event {
             WindowEvent::Activated(false) => Request::Close { lost_focus: true },
             WindowEvent::MouseMove { x, y } => {
+                let origin = self.rect();
+                self.pointer = Some((origin.x + x, origin.y + y));
                 let hover = self.hit_at(x, y);
                 if hover != self.hover {
                     let before = self.item(self.hover).map(|(key, _)| key);
@@ -246,6 +307,7 @@ impl Popover {
                 Request::Nothing
             }
             WindowEvent::MouseLeave => {
+                self.pointer = None;
                 if self.hover.take().is_some() {
                     let _ = self.paint(env, theme);
                 }
@@ -272,8 +334,14 @@ impl Popover {
                     _ => Request::Nothing,
                 }
             }
+            WindowEvent::Wheel { delta, .. } => {
+                self.scroll_by(env, theme, -delta as f32 * 48.0 / 120.0);
+                Request::Nothing
+            }
             WindowEvent::Char(ch) => {
-                let Some(target) = controls::typing_target(&self.laid, self.focus) else { return Request::Nothing };
+                let Some(target) = controls::character_target(&self.laid, self.focus, ch) else {
+                    return Request::Nothing;
+                };
                 self.focus = Some(target);
                 match controls::typed(&self.laid.hits[target], ch) {
                     Some(action) => env.emit(Outgoing::Action(action)),
@@ -315,6 +383,22 @@ impl Popover {
                 }
                 match vk {
                     VK_ESCAPE => Request::Close { lost_focus: false },
+                    VK_HOME | VK_END if count > 0 => {
+                        self.focus = Some(if vk == VK_HOME { 0 } else { count - 1 });
+                        let _ = self.paint(env, theme);
+                        Request::Nothing
+                    }
+                    VK_PRIOR | VK_NEXT | VK_HOME | VK_END => {
+                        let page = (self.rect().height as f32 / self.scale() - 2.0 * PAD).max(1.0);
+                        let delta = match vk {
+                            VK_PRIOR => -page,
+                            VK_NEXT => page,
+                            VK_HOME => -self.laid.height,
+                            _ => self.laid.height,
+                        };
+                        self.scroll_by(env, theme, delta);
+                        Request::Nothing
+                    }
                     VK_RETURN | VK_SPACE => match self.focus {
                         Some(i) => self.activate(env, theme, i, None, 0.0),
                         None => Request::Nothing,
@@ -347,5 +431,21 @@ impl Drop for Popover {
         // Previews go before the window they are drawn in.
         self.previews = Previews::default();
         self.window.destroy();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_scroll_follows_focus_and_clamps_when_a_list_shrinks() {
+        let row = |top| Some(RectF::new(0.0, top, 180.0, 40.0));
+        assert_eq!(scroll_for(0.0, 200.0, 700.0, row(660.0)), 500.0);
+        assert_eq!(scroll_for(500.0, 200.0, 700.0, row(480.0)), 480.0);
+        assert_eq!(scroll_for(480.0, 200.0, 700.0, row(520.0)), 480.0);
+        assert_eq!(scroll_for(480.0, 200.0, 700.0, row(0.0)), 0.0);
+        assert_eq!(scroll_for(480.0, 200.0, 260.0, None), 60.0);
+        assert_eq!(scroll_for(60.0, 200.0, 120.0, None), 0.0);
     }
 }

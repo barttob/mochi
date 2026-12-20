@@ -22,6 +22,20 @@ pub fn step_focus(current: Option<usize>, step: i32, count: usize) -> Option<usi
     Some(next as usize)
 }
 
+/// Follow a control through a redraw, never transferring focus to an unrelated action in a reused row.
+pub fn remap_focus(old: &Laid, new: &Laid, focus: Option<usize>) -> Option<usize> {
+    let index = focus?;
+    let target = &old.hits.get(index)?.target;
+    let same = |hit: &Hit| match (target, &hit.target) {
+        (HitTarget::Action(a), HitTarget::Action(b)) => a == b,
+        (HitTarget::Input { on_change: a, .. }, HitTarget::Input { on_change: b, .. }) => a == b,
+        (HitTarget::Slider { command: a, .. }, HitTarget::Slider { command: b, .. }) => a == b,
+        (HitTarget::Item { key: a }, HitTarget::Item { key: b }) => a == b,
+        _ => false,
+    };
+    if new.hits.get(index).is_some_and(same) { Some(index) } else { new.hits.iter().position(same) }
+}
+
 /// `laid` drawn at (`dx`, `dy`), with a fill under the hovered or focused button and a ring around the focused
 /// control.
 pub fn draw(
@@ -32,14 +46,22 @@ pub fn draw(
     radius: f32,
     palette: &Palette,
 ) -> Vec<DrawOp> {
-    let mut ops = Vec::with_capacity(laid.ops.len() + 2);
-    for (i, hit) in laid.hits.iter().enumerate() {
-        if (hover == Some(i) || focus == Some(i)) && matches!(hit.target, HitTarget::Action(_) | HitTarget::Item { .. })
-        {
+    let mut ops = Vec::with_capacity(laid.ops.len() + 4);
+    let hovered = hover.and_then(|i| laid.hits.get(i));
+    for hit in [hovered, focus.filter(|&i| Some(i) != hover).and_then(|i| laid.hits.get(i))].into_iter().flatten() {
+        if matches!(hit.target, HitTarget::Action(_) | HitTarget::Item { .. }) {
             ops.push(DrawOp::Fill { rect: hit.rect.offset(dx, dy), radius, colour: palette.raised });
         }
     }
     ops.extend(laid.ops.iter().cloned().map(|op| op.offset(dx, dy)));
+    // A filled button hides the hover background. Trace its inner edge above the fill as well.
+    if let Some(hit) = hovered
+        && hover != focus
+        && !matches!(hit.target, HitTarget::Slider { .. })
+    {
+        let rect = hit.rect.offset(dx, dy).inset(0.5);
+        ops.push(DrawOp::Stroke { rect, radius, colour: palette.border, width: 1.0 });
+    }
     if let Some(hit) = focus.and_then(|f| laid.hits.get(f)) {
         let rect = hit.rect.offset(dx, dy);
         ops.push(DrawOp::Stroke { rect: rect.inset(-1.0), radius, colour: palette.focus, width: 2.0 });
@@ -99,9 +121,20 @@ pub fn field_key(hit: &Hit, vk: u16) -> Option<Vec<Action>> {
     }
 }
 
-/// Where a typed character goes: the focused text field, else the first one.
-pub fn typing_target(laid: &Laid, focus: Option<usize>) -> Option<usize> {
-    focus.filter(|&f| laid.hits.get(f).is_some_and(is_input)).or_else(|| first_input(laid))
+/// Windows delivers characters after key presses. Navigation and Space on a button must not start a search.
+pub fn character_target(laid: &Laid, focus: Option<usize>, ch: char) -> Option<usize> {
+    if ch.is_control() {
+        return None;
+    }
+    if let Some(hit) = focus.and_then(|i| laid.hits.get(i)) {
+        if is_input(hit) {
+            return focus;
+        }
+        if ch == ' ' {
+            return None;
+        }
+    }
+    first_input(laid)
 }
 
 /// Whether `hit` is a text field.
@@ -186,6 +219,24 @@ mod tests {
         assert_eq!(step_focus(Some(2), 1, 3), Some(0));
         assert_eq!(step_focus(Some(0), -1, 3), Some(2));
         assert_eq!(step_focus(Some(0), 1, 0), None);
+    }
+
+    #[test]
+    fn navigation_does_not_type_into_search_or_switch_to_another_action() {
+        use crate::{Node, layout, layout::tests::FixedMeasure};
+        let list = |ids: &[&str]| {
+            let input = Node::input("", "Search", "search", 100.0);
+            let rows = ids.iter().map(|id| Node::button(Node::text(*id).into(), "Remove", Action::command(*id)));
+            layout(&Node::column(std::iter::once(input).chain(rows)), 200.0, &Default::default(), &FixedMeasure)
+        };
+        let old = list(&["one", "two"]);
+        let new = list(&["two", "three"]);
+        assert_eq!(remap_focus(&old, &new, Some(2)), Some(1));
+        assert_eq!(remap_focus(&old, &new, Some(1)), None);
+        assert_eq!(character_target(&new, Some(1), '\t'), None);
+        assert_eq!(character_target(&new, Some(1), ' '), None);
+        assert_eq!(character_target(&new, Some(0), ' '), Some(0));
+        assert_eq!(character_target(&new, Some(1), 'a'), Some(0));
     }
 
     #[test]

@@ -30,6 +30,7 @@ fn length(options: &Options, key: &str, default: i64) -> Result<i64, OptionError
     match options::duration(options, key, Duration::from_secs(60))? {
         None => Ok(default),
         Some(d) if d > LONGEST => Err(OptionError::new(key, "must be at most 4h")),
+        Some(d) if d.subsec_nanos() != 0 => Err(OptionError::new(key, "must be a whole number of seconds")),
         Some(d) => Ok(d.as_secs() as i64),
     }
 }
@@ -54,6 +55,7 @@ mod tests {
         let key = |text: &str| read_text(text).unwrap_err().key;
         assert_eq!(key("focus = \"30s\"").as_deref(), Some("focus"));
         assert_eq!(key("focus = \"5h\"").as_deref(), Some("focus"));
+        assert_eq!(key("focus = \"60500ms\"").as_deref(), Some("focus"));
         assert_eq!(key("short_break = \"soon\"").as_deref(), Some("short_break"));
         assert_eq!(key("long_break = 15").as_deref(), Some("long_break"));
         assert_eq!(key("rounds = 0").as_deref(), Some("rounds"));

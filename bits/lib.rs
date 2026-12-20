@@ -2,7 +2,9 @@
 
 pub mod bit;
 pub mod format;
+mod month;
 pub mod options;
+mod pages;
 pub mod resolve;
 
 pub mod calendar;
@@ -22,6 +24,13 @@ pub mod tray;
 pub mod window;
 
 pub use bit::{Activity, Bit, BitContext, Click, Kind, Level, Response};
+
+/// Reserve a column without adding height or stretching the content's own hit targets.
+fn lane(width: f32, content: mochi_ui::Node, align: mochi_ui::Align) -> mochi_ui::Node {
+    use mochi_ui::Node;
+    let strut = Node::Row { children: vec![Node::Spacer(0.0), Node::Spacer(0.0)], gap: Some(width) };
+    Node::Column { children: vec![strut, content], gap: Some(0.0), align }
+}
 
 /// Every kind of Bit. The name is what mochi.toml uses, as a Bit id or as `type = "<name>"`.
 pub const KINDS: &[Kind] = &[

@@ -84,6 +84,16 @@ pub struct ListItem {
     pub selected: bool,
 }
 
+/// Cards share their column's width. Segments hug a control strip; a raised face adds no padding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupStyle {
+    Card,
+    Segments,
+    Raised,
+    /// Compact tinted backing for a glyph or status label.
+    Tile(Tone),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
     Text(Text),
@@ -114,6 +124,10 @@ pub enum Node {
         children: Vec<Node>,
         gap: Option<f32>,
         align: Align,
+    },
+    Group {
+        content: Box<Node>,
+        style: GroupStyle,
     },
     Button {
         content: Box<Node>,
@@ -203,6 +217,18 @@ impl Node {
         Self::Column { children: children.into_iter().collect(), gap: None, align: Align::Start }
     }
 
+    pub fn card(content: Node) -> Self {
+        Self::Group { content: Box::new(content), style: GroupStyle::Card }
+    }
+
+    pub fn segments(content: Node) -> Self {
+        Self::Group { content: Box::new(content), style: GroupStyle::Segments }
+    }
+
+    pub fn raised(content: Node) -> Self {
+        Self::Group { content: Box::new(content), style: GroupStyle::Raised }
+    }
+
     pub fn button(content: Node, label: impl Into<String>, action: Action) -> Self {
         Self::Button { content: Box::new(content), action, label: label.into(), filled: false }
     }
@@ -257,6 +283,7 @@ impl Node {
             Node::Wrap { children, gap } => Node::Wrap { children: all(children), gap },
             Node::Column { children, gap, align } => Node::Column { children: all(children), gap, align },
             Node::Grid { columns, cells } => Node::Grid { columns, cells: all(cells) },
+            Node::Group { content, style } => Node::Group { content: Box::new(content.inert()), style },
             Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.inert(),
             Node::Slider { value, width, .. } => Node::Progress { value, width, tone: Tone::Normal },
             Node::Input { value, placeholder, width, .. } => {
@@ -303,13 +330,15 @@ impl Node {
         out
     }
 
-    fn visit<'a>(&'a self, f: &mut impl FnMut(&'a Node)) {
+    /// Visits each node, including inert content and decorations, in document order.
+    pub fn visit<'a>(&'a self, f: &mut impl FnMut(&'a Node)) {
         f(self);
         match self {
             Node::Row { children, .. }
             | Node::Wrap { children, .. }
             | Node::Column { children, .. }
             | Node::Grid { cells: children, .. } => children.iter().for_each(|c| c.visit(f)),
+            Node::Group { content, .. } => content.visit(f),
             Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.visit(f),
             Node::Badged { base, badge } => {
                 base.visit(f);

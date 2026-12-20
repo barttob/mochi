@@ -3,125 +3,193 @@
 
 use mochi_core::command::{Action, Invocation};
 use mochi_glaze::TextSize;
-use mochi_ui::{Node, Tone, glyph};
+use mochi_ui::{Align, Node, Tone, glyph};
 
-use super::logic::{self, Lengths, Stopwatch, Timer};
+use super::Running;
+use super::logic::{self, Focus, Lengths, Phase, Stopwatch, Timer};
+use crate::lane;
+use mochi_ui::node::GroupStyle;
 
 /// The timer's quick lengths: button text and `start` argument.
 const PRESETS: [(&str, &str); 4] = [("1 min", "1m"), ("5 min", "5m"), ("10 min", "10m"), ("25 min", "25m")];
 
-/// How wide the open look's text may grow.
-const WIDTH: f32 = 340.0;
+/// Inside a 376-DIP card.
+const WIDTH: f32 = 356.0;
 
-pub fn closed(time: Option<&str>) -> Node {
-    match time {
-        Some(time) => Node::row([Node::icon(glyph::STOPWATCH), Node::text(time).into()]),
+pub(super) fn closed(first: Option<Running>) -> Node {
+    match first {
+        Some(run) => {
+            Node::row([Node::icon_sized(run.icon, TextSize::Body, Tone::Accent), Node::text(run.short).bold().into()])
+        }
         None => Node::icon_sized(glyph::STOPWATCH, TextSize::Body, Tone::Muted),
     }
 }
 
-/// One row for the Blob: the most important running thing, then the others muted.
-pub fn live(first: String, others: Vec<String>) -> Node {
-    let mut children = vec![Node::icon_sized(glyph::STOPWATCH, TextSize::Body, Tone::Accent)];
-    children.push(Node::text(first).max_width(150.0).into());
-    children.extend(others.into_iter().map(|o| Node::text(o).tone(Tone::Muted).max_width(60.0).into()));
+/// Each reading keeps its own icon when several clocks are running together.
+pub(super) fn live(first: Running, others: impl Iterator<Item = Running>) -> Node {
+    let mut children = vec![
+        Node::icon_sized(first.icon, TextSize::Body, Tone::Accent),
+        Node::text(first.full).bold().max_width(150.0).into(),
+    ];
+    for run in others {
+        children.push(Node::icon_sized(run.icon, TextSize::Caption, Tone::Muted));
+        children.push(Node::text(run.short).tone(Tone::Muted).max_width(96.0).into());
+    }
     Node::row(children)
 }
 
 pub fn peek(text: String) -> Node {
-    Node::row([Node::icon_sized(glyph::STOPWATCH, TextSize::Body, Tone::Accent), Node::text(text).bold().into()])
+    Node::row([emblem(glyph::BELL), Node::text(text).bold().max_width(440.0).into()])
 }
 
 pub fn open(sections: [Node; 3]) -> Node {
-    let [timer, stopwatch, focus] = sections;
-    Node::column([timer, Node::Spacer(4.0), stopwatch, Node::Spacer(4.0), focus])
+    Node::Column { children: sections.map(Node::card).into(), gap: Some(10.0), align: Align::Start }
+}
+
+fn controls(children: impl IntoIterator<Item = Node>) -> Node {
+    Node::Wrap { children: children.into_iter().collect(), gap: Some(4.0) }
 }
 
 pub fn timer(id: &str, timer: &Timer, left: Option<i64>, draft: &str, bad_draft: bool) -> Node {
-    let mut children = vec![heading("Timer")];
-    if let Some(left) = left {
-        let mut row = vec![Node::text(logic::clock(left)).size(TextSize::Title).into()];
-        if timer.paused() {
-            row.push(Node::text("Paused").tone(Tone::Muted).into());
-        }
-        children.push(Node::row(row));
-        let toggle = if timer.paused() {
-            button("Resume", command(id, "resume"))
-        } else {
-            button("Pause", command(id, "pause"))
-        };
-        children.push(Node::row([
+    let mut children = Vec::with_capacity(4);
+    if let (Timer::Set { total, .. }, Some(left)) = (timer, left) {
+        let paused = timer.paused();
+        let length = logic::words(*total);
+        let description = if paused { format!("Paused · {length}") } else { format!("Total · {length}") };
+        children.push(heading(glyph::CLOCK, "Timer", Some(readout(left))));
+        children.push(Node::Progress {
+            value: left as f32 / *total as f32,
+            width: WIDTH,
+            tone: if paused { Tone::Muted } else { Tone::Accent },
+        });
+        let toggle =
+            if paused { primary("Resume", command(id, "resume")) } else { primary("Pause", command(id, "pause")) };
+        children.push(controls([
             toggle,
             Node::button(Node::text("+1 min").into(), "Add a minute", with_arg(id, "add", "1m")),
             button("Reset", command(id, "reset")),
+            caption(description),
         ]));
-        return Node::column(children);
+        return section(children);
     }
-    if let Timer::Done { total } = timer {
-        children.push(Node::text(format!("Done · {}", logic::words(*total))).tone(Tone::Accent).into());
-    }
-    children.push(Node::row(
-        PRESETS.iter().map(|(text, arg)| Node::button(Node::text(*text).into(), *text, with_arg(id, "start", arg))),
-    ));
-    children.push(
-        Node::input(draft, "90s, 5m or 1h 30m", format!("bit.{id}.draft"), 200.0).on_submit(format!("bit.{id}.start")),
-    );
+    let done = match timer {
+        Timer::Done { total } => Some(Node::text(format!("Done · {}", logic::words(*total))).bold().into()),
+        _ => None,
+    };
+    children.push(heading(glyph::CLOCK, "Timer", done));
+    let presets = PRESETS.iter().map(|(text, arg)| {
+        let face = lane(69.0, Node::text(*text).bold().into(), Align::Centre);
+        Node::button(face, *text, with_arg(id, "start", arg))
+    });
+    children.push(Node::segments(Node::Wrap { children: presets.collect(), gap: Some(3.0) }));
+    let empty = draft.trim().is_empty();
+    let input = Node::input(
+        draft,
+        "Custom duration  ·  90s, 5m or 1h 30m",
+        format!("bit.{id}.draft"),
+        if empty { WIDTH } else { WIDTH - 84.0 },
+    )
+    .on_submit(format!("bit.{id}.start"));
+    children.push(if empty { input } else { controls([input, primary("Start", command(id, "start"))]) });
     if bad_draft {
         children.push(Node::text("Try 90s, 5m, 1h 30m or 25 (minutes)").tone(Tone::Warning).max_width(WIDTH).into());
     }
-    Node::column(children)
+    section(children)
 }
 
 pub fn stopwatch(id: &str, watch: &Stopwatch, elapsed: i64) -> Node {
-    let mut row = vec![Node::text(logic::clock(elapsed)).size(TextSize::Subtitle).into()];
+    let mut row = Vec::with_capacity(3);
     if watch.span.running() {
-        row.push(button("Pause", command(id, "stopwatch_pause")));
+        row.push(primary("Pause", command(id, "stopwatch_pause")));
         if watch.span.counting() {
             row.push(button("Lap", command(id, "stopwatch_lap")));
         }
     } else {
         let start = if watch.idle() { "Start" } else { "Resume" };
-        row.push(button(start, command(id, "stopwatch_start")));
+        row.push(primary(start, command(id, "stopwatch_start")));
     }
     if !watch.idle() {
         row.push(button("Reset", command(id, "stopwatch_reset")));
     }
-    let mut children = vec![heading("Stopwatch"), Node::row(row)];
-    children.extend(
-        watch
-            .laps()
-            .map(|(n, length)| Node::text(format!("Lap {n}   {}", logic::clock(length))).tone(Tone::Muted).into()),
-    );
-    Node::column(children)
-}
-
-/// The focus sessions; `label` says the phase and time left while they run.
-pub fn focus(id: &str, label: Option<String>, lengths: &Lengths) -> Node {
-    let mut children = vec![heading("Focus sessions")];
-    match label {
-        Some(label) => {
-            children.push(Node::text(label).size(TextSize::Subtitle).into());
-            children.push(Node::row([
-                button("Skip", command(id, "focus_skip")),
-                button("Stop", command(id, "focus_stop")),
-            ]));
-        }
-        None => {
-            let plan = format!(
-                "{} focus · {} break · long break after {}",
-                logic::words(lengths.focus),
-                logic::words(lengths.short_break),
-                lengths.rounds
-            );
-            children.push(Node::text(plan).tone(Tone::Muted).max_width(WIDTH).into());
-            children.push(button("Start", command(id, "focus_start")));
-        }
+    let mut children = vec![heading(glyph::STOPWATCH, "Stopwatch", Some(readout(elapsed))), controls(row)];
+    let cells: Vec<Node> = watch
+        .laps()
+        .map(|(n, length)| {
+            Node::text(format!("Lap {n}   {}", logic::clock(length))).size(TextSize::Caption).tone(Tone::Muted).into()
+        })
+        .collect();
+    if !cells.is_empty() {
+        children.push(Node::segments(Node::Grid { columns: 3, cells }));
     }
-    Node::column(children)
+    section(children)
 }
 
-fn heading(text: &str) -> Node {
-    Node::text(text).bold().into()
+pub fn focus(id: &str, focus: Option<Focus>, now: i64, lengths: &Lengths) -> Node {
+    if let Some(focus) = focus {
+        let left = focus.left(now, lengths);
+        let (icon, phase) = match focus.phase {
+            Phase::Focus => (glyph::BELL_OFF, "Focus"),
+            Phase::ShortBreak => (glyph::BELL, "Break"),
+            Phase::LongBreak => (glyph::BELL, "Long break"),
+        };
+        let round = format!("Round {} of {}", focus.round, lengths.rounds);
+        return section(vec![
+            heading(icon, phase, Some(readout(left))),
+            Node::progress(left as f32 / focus.phase.length(lengths) as f32, WIDTH),
+            controls([
+                primary("Skip", command(id, "focus_skip")),
+                button("Stop", command(id, "focus_stop")),
+                caption(round),
+            ]),
+        ]);
+    }
+
+    let start = primary("Start", command(id, "focus_start"));
+    let rest = if lengths.rounds == 1 { lengths.long_break } else { lengths.short_break };
+    let plan = format!("{} focus · {} break", logic::words(lengths.focus), logic::words(rest));
+    let mut children =
+        vec![heading(glyph::BELL_OFF, "Focus sessions", Some(start)), Node::text(plan).max_width(WIDTH).into()];
+    if lengths.rounds > 1 {
+        children.push(caption(format!(
+            "{} long break every {} sessions",
+            logic::words(lengths.long_break),
+            lengths.rounds
+        )));
+    }
+    section(children)
+}
+
+fn section(children: Vec<Node>) -> Node {
+    Node::Column { children, gap: Some(9.0), align: Align::Start }
+}
+
+fn caption(text: String) -> Node {
+    Node::text(text).size(TextSize::Caption).tone(Tone::Muted).max_width(WIDTH).into()
+}
+
+fn readout(seconds: i64) -> Node {
+    Node::text(logic::clock(seconds)).size(TextSize::Title).bold().into()
+}
+
+fn emblem(icon: char) -> Node {
+    let content = Box::new(Node::icon_sized(icon, TextSize::Body, Tone::Accent));
+    Node::Group { style: GroupStyle::Tile(Tone::Accent), content }
+}
+
+fn heading(icon: char, text: &str, trailing: Option<Node>) -> Node {
+    let title = Node::row([emblem(icon), Node::text(text).size(TextSize::Subtitle).bold().into()]);
+    let Some(trailing) = trailing else { return lane(WIDTH, title, Align::Start) };
+    controls([lane(202.0, title, Align::Start), lane(WIDTH - 206.0, trailing, Align::End)])
+}
+
+fn primary(text: &str, action: Action) -> Node {
+    let icon = match text {
+        "Pause" => glyph::PAUSE,
+        "Skip" => glyph::NEXT,
+        _ => glyph::PLAY,
+    };
+    let face = Node::row([Node::icon_sized(icon, TextSize::Caption, Tone::Normal), Node::text(text).bold().into()]);
+    Node::Button { content: Box::new(face), label: text.into(), action, filled: true }
 }
 
 fn button(text: &str, action: Action) -> Node {

@@ -28,15 +28,11 @@ pub fn bar_icons(state: &TrayState) -> Vec<&TrayIcon> {
 }
 
 /// Crumbs' list: every icon whose tip or app holds `search`, ignoring case.
-pub fn found<'a>(state: &'a TrayState, search: &str) -> Vec<&'a TrayIcon> {
+pub fn found<'a>(state: &'a TrayState, search: &str) -> impl Iterator<Item = (usize, &'a TrayIcon)> {
     let search = search.trim().to_lowercase();
-    state
-        .icons
-        .iter()
-        .filter(|i| {
-            search.is_empty() || i.tip.to_lowercase().contains(&search) || i.app.to_lowercase().contains(&search)
-        })
-        .collect()
+    state.icons.iter().enumerate().filter(move |(_, i)| {
+        search.is_empty() || i.tip.to_lowercase().contains(&search) || i.app.to_lowercase().contains(&search)
+    })
 }
 
 /// The tip's first line, else the app's name.
@@ -143,11 +139,13 @@ mod tests {
     #[test]
     fn search_finds_tips_and_apps_ignoring_case() {
         let state = state();
-        assert_eq!(found(&state, "").len(), 5);
-        assert_eq!(keys(&found(&state, " C TIP ")), ["c"]);
-        assert_eq!(keys(&found(&state, "d app")), ["d"]);
-        assert_eq!(keys(&found(&state, "SECOND")), ["a", "b", "c", "d", "e"]);
-        assert!(found(&state, "nothing").is_empty());
+        let matches =
+            |search| found(&state, search).map(|(index, icon)| (index, icon.key.as_str())).collect::<Vec<_>>();
+        assert_eq!(matches(" C TIP "), [(2, "c")]);
+        assert_eq!(matches("d app"), [(3, "d")]);
+        assert_eq!(matches("SECOND"), [(0, "a"), (1, "b"), (2, "c"), (3, "d"), (4, "e")]);
+        assert_eq!(matches(""), matches("SECOND"));
+        assert!(matches("nothing").is_empty());
     }
 
     #[test]

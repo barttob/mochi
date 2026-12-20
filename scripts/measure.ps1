@@ -9,7 +9,7 @@ Exits with code 1 when a budget is broken. Works in Windows PowerShell 5.1 and P
 
 .EXAMPLE
 scripts/measure.ps1
-Measures the shell with mochi.toml as it is (the Bar and the Blob by default) against the Phase 0 limit of 25 MB.
+Measures the shell with mochi.toml as it is against the default 45 MB limit.
 
 .EXAMPLE
 scripts/measure.ps1 -Arguments @('--config', 'C:\empty.toml') -MemoryBudgetMB 45 -Record
@@ -20,8 +20,8 @@ param(
     [string[]]$Arguments = @(),
     [int]$SettleSeconds = 5,
     [int]$SampleSeconds = 30,
-    # Phase 0 gate. From phase 1 the limit is 45 MB (default Flavour) or 80 MB (everything on).
-    [double]$MemoryBudgetMB = 25,
+    # Default Flavour; pass 80 for the everything-on configuration.
+    [double]$MemoryBudgetMB = 45,
     [double]$ProcessorBudgetPercent = 0.1,
     [double]$SizeBudgetMB = 10,
     [switch]$NoBuild,

@@ -18,7 +18,7 @@ Every request is a plain HTTPS (or HTTP, if you wrote `http://`) GET made throug
 your system proxy settings. Mochi adds only the header `User-Agent: MochiShell`: no version, no identifier, no
 cookies of its own. Like any web request, it shows the server your IP address.
 
-### Things Mochi starts but does not send
+### Browsers, commands and Windows services
 
 - **Your own commands.** A custom Bit with `source` runs the command line you wrote. What that command does online
   is up to it.
@@ -31,8 +31,9 @@ cookies of its own. Like any web request, it shows the server your IP address.
 - **Notifications.** The pings Bit reads the notifications apps show through Windows (only after Windows asked you
   and you allowed it), to list them on this PC. Its identity package, which lets Windows ask, is registered from the
   installer's own copy; registering it goes nowhere.
-- **Crash reports.** When Mochi crashes it writes a report on this PC. **Send** in Tune opens your browser at a new
-  GitHub issue with the report filled in, for you to read and submit; nothing is sent unless you submit it there.
+- **Crash reports.** When Mochi crashes it writes a local report. Review the file before clicking **Send** in
+  Tune. That opens a new issue in your browser and sends the report text to GitHub in the URL, which may also
+  appear in browser history. The issue is public only if you submit it.
 
 ## What Mochi keeps on your PC
 
@@ -52,7 +53,7 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%APPDATA%\MochiShell\templates\vscode-colours.json` | After VS Code in Tune's Flavours section: your colours as VS Code settings |
 | `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\MochiShell\mochi.json` | After Windows Terminal in Tune's Flavours section: the Mochi Shell colour scheme, which Terminal reads from there |
 
-Nothing in these files leaves your PC. Uninstalling removes the program, its Start menu shortcuts, its identity
+Mochi doesn't upload these files automatically. Uninstalling removes the program, its Start menu shortcuts, its identity
 package and its entry in Settings → Apps; you choose whether the settings and data above go too.
 
 ## Changes

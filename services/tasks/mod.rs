@@ -83,18 +83,24 @@ struct Options {
 }
 
 pub(crate) fn start(numbers: bool, progress: bool, sink: Sink) -> Tasks {
-    let path = match store::state_dir() {
-        Ok(dir) => Some(dir.join("tasks.txt")),
-        Err(error) => {
-            eprintln!("mochi: no state folder for taskbar pins: {error}");
-            None
-        }
-    };
-    start_with(Options { numbers, progress, path, import: true, own: false }, sink)
+    start_with(
+        move || {
+            let path = match store::state_dir() {
+                Ok(dir) => Some(dir.join("tasks.txt")),
+                Err(error) => {
+                    eprintln!("mochi: no state folder for taskbar pins: {error}");
+                    None
+                }
+            };
+            Options { numbers, progress, path, import: true, own: false }
+        },
+        sink,
+    )
 }
 
-fn start_with(options: Options, sink: Sink) -> Tasks {
+fn start_with(options: impl FnOnce() -> Options + Send + 'static, sink: Sink) -> Tasks {
     Tasks(Looper::spawn("mochi-tasks", move |commands| {
+        let options = options();
         let (tx, notes) = mpsc::channel();
         let news: Rc<RefCell<Vec<WatchNews>>> = Rc::default();
         let armed = Rc::new(Cell::new(false));
@@ -215,13 +221,8 @@ struct Run {
 impl Run {
     fn new(options: &Options, sink: Sink, tx: Sender<Note>, notes: Receiver<Note>, armed: Rc<Cell<bool>>) -> Self {
         let import = || if options.import { pins::from_links(tasks::windows_pins()) } else { Vec::new() };
-        let mut pins = match &options.path {
-            Some(path) => pins::load(path, import).unwrap_or_else(|error| {
-                eprintln!("mochi: cannot read taskbar pins: {error}");
-                Vec::new()
-            }),
-            None => Vec::new(),
-        };
+        let mut path = options.path.clone();
+        let mut pins = store::load(&mut path, |path| pins::load(path, import)).unwrap_or_default();
         for pin in &mut pins {
             pin.exe = pin.exe.take().or_else(|| program_of(&pin.target));
         }
@@ -238,7 +239,7 @@ impl Run {
             tx,
             notes,
             armed,
-            path: options.path.clone(),
+            path,
             own: options.own,
             board,
             ignored: HashSet::new(),
@@ -609,7 +610,7 @@ mod tests {
         let path = dir.join("tasks.txt");
         let (tx, rx) = mpsc::channel();
         let options = Options { numbers: false, progress: false, path: Some(path.clone()), import: false, own: true };
-        let service = start_with(options, Sink::detached(tx));
+        let service = start_with(move || options, Sink::detached(tx));
         wait_for(&rx, "a first state", |_| true);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "", "nothing imported");
 

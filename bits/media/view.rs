@@ -4,13 +4,15 @@
 use mochi_core::command::{Action, Invocation};
 use mochi_core::events::{AudioState, MediaState};
 use mochi_glaze::TextSize;
-use mochi_ui::{Node, Tone, glyph};
+use mochi_ui::node::GroupStyle;
+use mochi_ui::{Align, Node, Tone, glyph};
 
 use super::logic;
 use super::lyrics::{self, Lyrics};
+use crate::lane;
 
-/// Widest a line of the open look may be; with the panel's padding the look stays within about 420 DIPs.
-const LINE: f32 = 380.0;
+/// Leave room for the player card and open panel insets.
+const LINE: f32 = 360.0;
 
 /// Plain (unsynced) lyrics show only their first lines: without times there is no telling which line is sung.
 const PLAIN_LINES: usize = 3;
@@ -19,7 +21,11 @@ pub fn closed(state: Option<&MediaState>) -> Node {
     match state {
         None => Node::icon_sized(glyph::MUSIC, TextSize::Body, Tone::Muted),
         Some(state) => {
-            Node::row([Node::icon(logic::state_glyph(state)), Node::text(logic::label(state)).max_width(260.0).into()])
+            let tone = if state.playing { Tone::Accent } else { Tone::Muted };
+            Node::row([
+                Node::icon_sized(logic::state_glyph(state), TextSize::Body, tone),
+                Node::text(logic::label(state)).max_width(260.0).into(),
+            ])
         }
     }
 }
@@ -28,46 +34,109 @@ pub fn closed(state: Option<&MediaState>) -> Node {
 pub fn live(state: &MediaState) -> Node {
     Node::row([
         Node::icon_sized(glyph::MUSIC, TextSize::Body, Tone::Accent),
-        Node::text(logic::label(state)).max_width(180.0).into(),
+        Node::text(logic::label(state)).bold().max_width(210.0).into(),
     ])
+}
+
+fn music_tile() -> Node {
+    let note = Node::icon_sized(glyph::MUSIC, TextSize::Title, Tone::Accent);
+    let face = Node::Column {
+        children: vec![Node::Spacer(11.0), lane(50.0, note, Align::Centre), Node::Spacer(11.0)],
+        gap: Some(0.0),
+        align: Align::Centre,
+    };
+    Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(face) }
+}
+
+fn card(children: Vec<Node>, align: Align) -> Node {
+    let stack = Node::Column { children, gap: Some(6.0), align };
+    Node::card(lane(LINE, stack, align))
 }
 
 /// Track details at `position`, transport buttons, the lyrics (None: off or not fetched yet) and output devices.
 pub fn open(state: Option<&MediaState>, position: Option<u64>, lyrics: Option<&Lyrics>, audio: &AudioState) -> Node {
-    let mut children = match state {
+    let player = match state {
         Some(state) => track(state, position),
-        None => vec![Node::text("Nothing playing").tone(Tone::Muted).into()],
+        None => card(
+            vec![
+                Node::Spacer(4.0),
+                music_tile(),
+                Node::text("Nothing playing").size(TextSize::Subtitle).bold().into(),
+                Node::text("Play music or a video to see controls here.").tone(Tone::Muted).into(),
+                Node::Spacer(4.0),
+            ],
+            Align::Centre,
+        ),
     };
+    let mut children = Vec::with_capacity(3);
+    children.push(player);
     if let Some(lyrics) = lyrics {
-        children.extend(lyric_lines(lyrics, position.unwrap_or(0)));
+        children.push(card(lyric_lines(lyrics, position.unwrap_or(0)), Align::Centre));
     }
-    children.extend(outputs(audio));
-    Node::column(children)
+    if !audio.devices.is_empty() {
+        children.push(outputs(audio));
+    }
+    Node::Column { children, gap: Some(10.0), align: Align::Centre }
 }
 
-fn track(state: &MediaState, position: Option<u64>) -> Vec<Node> {
-    let mut children = vec![Node::text(&state.title).size(TextSize::Subtitle).bold().max_width(LINE).into()];
-    if !state.artist.is_empty() {
-        children.push(Node::text(&state.artist).max_width(LINE).into());
+fn track(state: &MediaState, position: Option<u64>) -> Node {
+    let title = state.title.trim();
+    let artist = state.artist.trim();
+    let headline = if title.is_empty() { logic::label(state) } else { title.into() };
+    let mut details = Vec::with_capacity(3);
+    let width = LINE - 76.0;
+    details.push(Node::text(headline).size(TextSize::Title).bold().max_width(width).into());
+    if !title.is_empty() && !artist.is_empty() {
+        details.push(Node::text(artist).size(TextSize::Subtitle).max_width(width).into());
     }
-    let source = match (state.album.is_empty(), state.app.is_empty()) {
-        (false, false) => format!("{} · {}", state.album, state.app),
-        (false, true) => state.album.clone(),
-        _ => state.app.clone(),
+    let app = if title.is_empty() && artist.is_empty() { "" } else { state.app.trim() };
+    let source = match (state.album.trim(), app) {
+        ("", "") => None,
+        (album, "") => Some(album.into()),
+        ("", app) => Some(app.into()),
+        (album, app) => Some(format!("{album} · {app}")),
     };
-    if !source.is_empty() {
-        children.push(Node::text(source).tone(Tone::Muted).max_width(LINE).into());
+    if let Some(source) = source {
+        details.push(Node::text(source).size(TextSize::Caption).tone(Tone::Muted).max_width(width).into());
     }
-    if let (Some(value), Some(duration)) = (logic::seek_fraction(state, position), state.duration_ms) {
-        children.push(Node::Slider { value, command: "media.seek".into(), label: "Position".into(), width: 240.0 });
-        let at = logic::clock(position.unwrap_or(0).min(duration));
-        children.push(Node::text(format!("{at} / {}", logic::clock(duration))).tone(Tone::Muted).into());
-    }
+    let header = Node::Row {
+        children: vec![music_tile(), Node::Column { children: details, gap: Some(2.0), align: Align::Start }],
+        gap: Some(12.0),
+    };
+    let mut children = vec![lane(LINE, header, Align::Start)];
     let buttons = logic::buttons(state);
-    if !buttons.is_empty() {
-        children.push(Node::row(buttons.into_iter().map(|(g, label, action)| Node::icon_button(g, label, action))));
+    let controls = if buttons.is_empty() {
+        None
+    } else {
+        let buttons = buttons.into_iter().map(|(g, label, action)| {
+            let filled = matches!(g, glyph::PLAY | glyph::PAUSE);
+            let size = if filled { TextSize::Title } else { TextSize::Subtitle };
+            let face = lane(if filled { 42.0 } else { 28.0 }, Node::icon_sized(g, size, Tone::Normal), Align::Centre);
+            Node::Button { content: Box::new(face), label: label.into(), action, filled }
+        });
+        Some(Node::Row { children: buttons.collect(), gap: Some(10.0) })
+    };
+    if let (Some(value), Some(duration)) = (logic::seek_fraction(state, position), state.duration_ms) {
+        children.push(Node::Slider { value, command: "media.seek".into(), label: "Position".into(), width: LINE });
+        let elapsed = logic::clock(position.unwrap_or(0).min(duration));
+        let end = logic::clock(duration);
+        let side = 92.0;
+        children.push(Node::Row {
+            children: vec![
+                lane(side, Node::text(elapsed).size(TextSize::Caption).bold().max_width(side).into(), Align::Start),
+                lane(LINE - 2.0 * side, controls.unwrap_or(Node::Spacer(0.0)), Align::Centre),
+                lane(
+                    side,
+                    Node::text(end).size(TextSize::Caption).tone(Tone::Muted).max_width(side).into(),
+                    Align::End,
+                ),
+            ],
+            gap: Some(0.0),
+        });
+    } else {
+        children.extend(controls);
     }
-    children
+    Node::card(Node::Column { children, gap: Some(8.0), align: Align::Centre })
 }
 
 /// Synced lyrics as the previous line (muted), the current one (bold) and the next (muted).
@@ -83,7 +152,7 @@ fn lyric_lines(lyrics: &Lyrics, position: u64) -> Vec<Node> {
             let [previous, current, next] = lyrics::around(lines, position);
             [
                 previous.map(|l| line(l).tone(Tone::Muted)),
-                current.map(|l| line(l).bold()),
+                current.map(|l| line(l).size(TextSize::Subtitle).tone(Tone::Accent).bold()),
                 next.map(|l| line(l).tone(Tone::Muted)),
             ]
             .into_iter()
@@ -95,18 +164,25 @@ fn lyric_lines(lyrics: &Lyrics, position: u64) -> Vec<Node> {
 }
 
 /// The output devices as buttons, the default one filled; one device is just its name.
-fn outputs(audio: &AudioState) -> Vec<Node> {
-    match audio.devices.as_slice() {
-        [] => Vec::new(),
-        [only] => vec![Node::text(&only.name).tone(Tone::Muted).max_width(LINE).into()],
-        devices => {
-            let buttons = devices.iter().map(|device| Node::Button {
-                content: Box::new(Node::text(&device.name).max_width(LINE - 24.0).into()),
-                action: Action::Command(Invocation::with_arg("media.output", &device.id)),
-                label: device.name.clone(),
-                filled: audio.default.as_ref() == Some(&device.id),
-            });
-            vec![Node::text("Output").tone(Tone::Muted).into(), Node::column(buttons)]
-        }
+fn outputs(audio: &AudioState) -> Node {
+    let heading = Node::row([
+        Node::icon_sized(glyph::SPEAKERS, TextSize::Body, Tone::Accent),
+        Node::text("Audio output").size(TextSize::Subtitle).bold().into(),
+    ]);
+    if let [only] = audio.devices.as_slice() {
+        return card(vec![heading, Node::text(&only.name).tone(Tone::Muted).max_width(LINE).into()], Align::Start);
     }
+    let buttons = audio.devices.iter().map(|device| {
+        let selected = audio.default.as_ref() == Some(&device.id);
+        let name = Node::text(&device.name).max_width(LINE - 16.0);
+        let name = if selected { name.bold() } else { name };
+        Node::Button {
+            content: Box::new(lane(LINE - 16.0, name.into(), Align::Start)),
+            action: Action::Command(Invocation::with_arg("media.output", &device.id)),
+            label: device.name.clone(),
+            filled: selected,
+        }
+    });
+    let list = Node::Column { children: buttons.collect(), gap: Some(2.0), align: Align::Start };
+    card(vec![heading, list], Align::Start)
 }

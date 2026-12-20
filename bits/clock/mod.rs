@@ -4,7 +4,6 @@ mod config;
 mod logic;
 mod view;
 
-use mochi_core::command::Action;
 use mochi_core::events::{Event, Need};
 use mochi_core::time::{self, LocalTime, LocaleNames};
 use mochi_ui::Node;
@@ -32,6 +31,8 @@ struct Clock {
     id: String,
     locale: LocaleNames,
     pieces: Vec<Piece>,
+    default_format: bool,
+    short_time: Vec<Piece>,
     long_date: Vec<Piece>,
     seconds: bool,
     now: Option<LocalTime>,
@@ -43,10 +44,13 @@ struct Clock {
 impl Clock {
     fn new(config: Config, ctx: &BitContext) -> Self {
         let pieces = logic::parse(&config.format);
+        let short_time = logic::parse(&ctx.locale.short_time);
         Self {
             id: ctx.id.to_string(),
             locale: ctx.locale.clone(),
-            seconds: logic::uses_seconds(&pieces),
+            seconds: logic::uses_seconds(&pieces) || logic::uses_seconds(&short_time),
+            short_time,
+            default_format: config.default_format,
             pieces,
             long_date: logic::parse("dddd d MMMM yyyy"),
             now: None,
@@ -78,8 +82,9 @@ impl Bit for Clock {
         match event {
             Event::Time(time) => {
                 let text = logic::render(&self.pieces, time, &self.locale);
-                let date = |t: &LocalTime| (t.year, t.month, t.day);
-                let new_day = self.now.as_ref().map(date) != Some(date(time));
+                let header = |t: &LocalTime| (t.year, t.month, t.day, t.hour, t.minute, t.utc_offset_minutes);
+                let header_changed = self.now.as_ref().map(header) != Some(header(time))
+                    || (self.seconds && self.now.is_some_and(|t| t.second != time.second));
                 let new_month = self.now.map(|t| (t.year, t.month)) != Some((time.year, time.month));
                 self.now = Some(*time);
                 if new_month {
@@ -87,7 +92,7 @@ impl Bit for Clock {
                 }
                 let text_changed = text != self.text;
                 self.text = text;
-                text_changed || new_day
+                text_changed || header_changed
             }
             Event::Command(invocation) if invocation.name == format!("bit.{}.open", self.id) => {
                 self.show(self.current_month())
@@ -97,16 +102,14 @@ impl Bit for Clock {
     }
 
     fn closed(&self) -> Node {
-        view::closed(self.now.map(|_| self.text.as_str()))
+        view::closed(self.now.map(|_| self.text.as_str()), self.default_format)
     }
 
     fn open(&self) -> Option<Node> {
-        if self.shown.1 == 0 {
-            return None;
-        }
-        let (year, month) = self.shown;
-        let today = self.now.filter(|t| (t.year, t.month) == (year, month)).map(|t| t.day);
-        Some(view::calendar(&self.id, year, month, today, &self.locale))
+        let now = self.now?;
+        let clock = logic::render(&self.short_time, &now, &self.locale);
+        let date = logic::render(&self.long_date, &now, &self.locale);
+        Some(view::calendar(&self.id, self.shown, now, clock, date, &self.locale))
     }
 
     fn tooltip(&self) -> Option<String> {
@@ -116,7 +119,7 @@ impl Bit for Clock {
     fn click(&self, click: Click) -> Response {
         match click {
             Click::Left => Response::ToggleOpen,
-            Click::Right => Response::Do(Action::Open("ms-settings:dateandtime".into())),
+            Click::Right => Response::Do(view::settings()),
             Click::Middle => Response::Nothing,
         }
     }
@@ -135,7 +138,7 @@ impl Bit for Clock {
 
 #[cfg(test)]
 mod tests {
-    use mochi_core::command::Invocation;
+    use mochi_core::command::{Action, Invocation};
 
     use super::*;
 
@@ -159,7 +162,10 @@ mod tests {
     fn redraws_only_when_the_text_or_date_changes() {
         let mut bit = clock("");
         assert!(bit.update(&Event::Time(time(2, 5, 41, 0))));
-        assert_eq!(bit.closed().texts(), ["09:41  Thu 5 Feb"]);
+        assert_eq!(bit.closed().texts(), ["09:41", "Thu 5 Feb"]);
+        let mut custom = clock("format = \"HH:mm  ddd d MMM\"");
+        custom.update(&Event::Time(time(2, 5, 41, 0)));
+        assert_eq!(custom.closed().texts(), ["09:41  Thu 5 Feb"]);
         assert!(!bit.update(&Event::Time(time(2, 5, 41, 30))));
         assert!(bit.update(&Event::Time(time(2, 5, 42, 0))));
         assert!(!bit.update(&Event::Power(Default::default())));
@@ -191,12 +197,35 @@ mod tests {
     fn highlights_today() {
         let mut bit = clock("");
         bit.update(&Event::Time(time(2, 5, 0, 0)));
-        let Some(Node::Column { children, .. }) = bit.open() else { panic!("calendar is a column") };
-        let Node::Grid { columns: 7, cells } = &children[1] else { panic!("second child is the grid") };
+        let open = bit.open().unwrap();
+        let cells = crate::month::cells(&open);
         assert_eq!(cells.len(), 7 + 6 + 28);
-        assert_eq!(cells[0], Node::text("M").tone(mochi_ui::Tone::Muted).into());
+        assert_eq!(cells[0].texts(), ["Mon"]);
+        assert_eq!(cells[1].texts(), ["Tue"]);
+        assert_eq!(cells[3].texts(), ["Thu"]);
+        assert!(open.actions().contains(&Action::command("bit.clock.today")));
         assert!(matches!(cells[7], Node::Spacer(_)));
-        let today = cells.iter().find(|c| matches!(c, Node::Text(t) if t.text == "5")).unwrap();
-        assert!(matches!(today, Node::Text(t) if t.bold && t.tone == mochi_ui::Tone::Accent));
+        let today = cells.iter().find(|c| c.texts() == ["5"]).unwrap();
+        assert!(matches!(today, Node::Group { style: mochi_ui::node::GroupStyle::Tile(mochi_ui::Tone::Accent), .. }));
+        bit.command("next_month", None);
+        let next = bit.open().unwrap();
+        assert!(crate::month::cells(&next).iter().all(|c| !matches!(c, Node::Group { .. })));
+    }
+
+    #[test]
+    fn date_only_bar_keeps_local_time_and_offset_current_while_browsing() {
+        let mut bit = clock("format = 'dddd'");
+        let mut now = LocalTime { utc_offset_minutes: 330, ..time(2, 5, 41, 0) };
+        bit.update(&Event::Time(now));
+        bit.command("next_month", None);
+        now.minute += 1;
+        assert!(bit.update(&Event::Time(now)));
+        assert!(bit.open().unwrap().texts().contains(&"UTC+5:30"));
+        now.utc_offset_minutes = -210;
+        assert!(bit.update(&Event::Time(now)));
+        assert_eq!(bit.closed().texts(), ["Thursday"]);
+        let open = bit.open().unwrap();
+        assert!(open.texts().starts_with(&["09:42", "UTC-3:30", "Thursday 5 February 2026", "March 2026"]));
+        assert!(open.actions().contains(&Action::Open("ms-settings:dateandtime".into())));
     }
 }

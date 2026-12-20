@@ -1,36 +1,67 @@
 //! The clock Bit's looks: the time on the Bar and a month calendar when open.
 
 use mochi_core::command::Action;
-use mochi_core::time::{self, LocaleNames};
+use mochi_core::time::{self, LocalTime, LocaleNames};
 use mochi_glaze::TextSize;
-use mochi_ui::{Node, Tone, glyph};
+use mochi_ui::node::GroupStyle;
+use mochi_ui::{Align, Node, Tone, glyph};
 
-pub fn closed(text: Option<&str>) -> Node {
-    match text {
-        Some(text) => Node::text(text).into(),
-        None => Node::text("…").tone(Tone::Muted).into(),
-    }
+use crate::lane;
+
+pub(super) fn settings() -> Action {
+    Action::Open("ms-settings:dateandtime".into())
 }
 
-/// A calendar for `(year, month)`; `today` is the day to highlight when it falls in that month.
-pub fn calendar(id: &str, year: u16, month: u8, today: Option<u8>, locale: &LocaleNames) -> Node {
-    let title = format!("{} {year}", locale.months[usize::from(month.clamp(1, 12) - 1)]);
-    let header = Node::row([
-        Node::icon_button(glyph::CHEVRON_LEFT, "Previous month", Action::command(format!("bit.{id}.previous_month"))),
-        Node::text(title).size(TextSize::Subtitle).bold().into(),
-        Node::icon_button(glyph::CHEVRON_RIGHT, "Next month", Action::command(format!("bit.{id}.next_month"))),
+pub fn closed(text: Option<&str>, default_format: bool) -> Node {
+    let Some(text) = text else { return Node::text("…").tone(Tone::Muted).into() };
+    if default_format && let Some((time, date)) = text.rsplit_once("  ") {
+        return Node::Row {
+            children: vec![
+                Node::icon_sized(glyph::CLOCK, TextSize::Caption, Tone::Accent),
+                Node::text(time).bold().into(),
+                Node::text(date).tone(Tone::Muted).into(),
+            ],
+            gap: Some(7.0),
+        };
+    }
+    Node::text(text).bold().into()
+}
+
+/// The local clock stays on today while the calendar browses other months.
+pub fn calendar(id: &str, shown: (u16, u8), now: LocalTime, clock: String, date: String, locale: &LocaleNames) -> Node {
+    let offset = time::utc_offset(now.utc_offset_minutes.into());
+    let reading = Node::row([
+        Node::text(clock).size(TextSize::Title).bold().into(),
+        Node::text(offset).size(TextSize::Caption).tone(Tone::Muted).bold().into(),
     ]);
-    let first = usize::from(locale.first_weekday % 7);
-    let mut cells: Vec<Node> = (0..7)
-        .map(|i| {
-            let name = &locale.days_short[(first + i) % 7];
-            Node::text(name.chars().next().map(String::from).unwrap_or_default()).tone(Tone::Muted).into()
-        })
-        .collect();
-    cells.extend(time::month_cells(year, month, locale.first_weekday).into_iter().map(|cell| match cell {
-        None => Node::Spacer(0.0),
-        Some(day) if Some(day) == today => Node::text(day.to_string()).tone(Tone::Accent).bold().into(),
-        Some(day) => Node::text(day.to_string()).into(),
-    }));
-    Node::column([header, Node::Grid { columns: 7, cells }])
+    let details = Node::Column {
+        children: vec![reading, Node::text(date).max_width(258.0).into()],
+        gap: Some(2.0),
+        align: Align::Start,
+    };
+    let icon = Node::icon_sized(glyph::CLOCK, TextSize::Title, Tone::Accent);
+    let tile = Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(icon) };
+    let header = Node::card(Node::Row {
+        children: vec![
+            tile,
+            lane(258.0, details, Align::Start),
+            Node::icon_button(glyph::SETTINGS, "Date and time settings", settings()),
+        ],
+        gap: Some(11.0),
+    });
+    let grid = crate::month::grid(id, shown.0, shown.1, locale, |day| {
+        let text = Node::text(day.to_string());
+        if shown == (now.year, now.month) && day == now.day {
+            let face = lane(26.0, text.tone(Tone::Accent).bold().into(), Align::Centre);
+            Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(face) }
+        } else {
+            // Reserve the same row height even in months with no highlighted date.
+            Node::Column {
+                children: vec![Node::Spacer(6.0), text.into(), Node::Spacer(6.0)],
+                gap: Some(0.0),
+                align: Align::Centre,
+            }
+        }
+    });
+    Node::Column { children: vec![header, grid], gap: Some(10.0), align: Align::Centre }
 }

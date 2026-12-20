@@ -33,19 +33,16 @@ use mochi_core::geometry::Slot;
 use mochi_core::time::LocaleNames;
 use mochi_glaze::Theme;
 use mochi_ui::controls::{self, SLIDER_STEP};
-use mochi_ui::{HitTarget, Laid, Node, layout};
+use mochi_ui::{DrawOp, HitTarget, Laid, Node, RectF, layout};
 use mochi_windows::composition::Compositor;
 use mochi_windows::dragdrop::{self, DropEvent, DropTarget};
 use mochi_windows::paint::Painter;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{MouseButton, Waker, Window, WindowEvent};
 
-use geometry::Placement;
+use geometry::{Placement, Viewport};
 use island::{Island, Look, REGION_TIMER};
 use logic::{Mode, Peeks, Sourced};
-
-/// The source id of Puff's peeks, so a newer one replaces the older.
-const PUFF: &str = "puff";
 
 const PEEK_TIMER: usize = 1;
 /// Hides a revealed hidden-style Blob a moment after the pointer leaves.
@@ -58,6 +55,8 @@ const VK_TAB: u16 = 0x09;
 const VK_RETURN: u16 = 0x0D;
 const VK_ESCAPE: u16 = 0x1B;
 const VK_SPACE: u16 = 0x20;
+const VK_PRIOR: u16 = 0x21;
+const VK_NEXT: u16 = 0x22;
 const VK_LEFT: u16 = 0x25;
 const VK_UP: u16 = 0x26;
 const VK_RIGHT: u16 = 0x27;
@@ -67,6 +66,7 @@ const VK_F10: u16 = 0x79;
 
 struct Entry {
     id: String,
+    kind: &'static str,
     bit: Box<dyn Bit>,
     /// A tab when open; false for the Bit shown only at rest.
     tab: bool,
@@ -79,8 +79,6 @@ struct Drawn {
     mode: Mode,
     tab: usize,
     shown: bool,
-    hover: Option<usize>,
-    focus: Option<usize>,
 }
 
 struct Shared {
@@ -124,6 +122,10 @@ struct Inner {
     laid: Laid,
     /// Where `laid` sits in the visible box, DIPs.
     offset: (f32, f32),
+    rim: RectF,
+    radius: f32,
+    pointer_inside: bool,
+    viewport: Viewport,
     hover: Option<usize>,
     focus: Option<usize>,
     drawn: Option<Drawn>,
@@ -166,6 +168,10 @@ impl Blob {
                 previous: None,
                 laid: Laid::default(),
                 offset: (0.0, 0.0),
+                rim: RectF::default(),
+                radius: 0.0,
+                pointer_inside: false,
+                viewport: Viewport::default(),
                 hover: None,
                 focus: None,
                 drawn: None,
@@ -228,9 +234,8 @@ impl Blob {
             if inner.open || inner.island.is_none() || inner.config.is_none() {
                 return false;
             }
-            let peek = Sourced { id: Some(PUFF.into()), activity: Activity { look, level: Level::Running } };
             let now = inner.now();
-            inner.peeks.push(peek, now, u64::from(stay_ms));
+            inner.peeks.puff(Activity { look, level: Level::Running }, now, u64::from(stay_ms));
             inner.schedule_peek();
             inner.refresh();
             true
@@ -318,9 +323,8 @@ impl Shared {
     }
 
     fn drain(shared: &Rc<Shared>) {
-        loop {
+        while let Ok(mut inner) = shared.inner.try_borrow_mut() {
             let Some((generation, event)) = shared.pending.borrow_mut().pop_front() else { break };
-            let Ok(mut inner) = shared.inner.try_borrow_mut() else { break };
             inner.window_event(generation, event);
         }
     }
@@ -361,7 +365,7 @@ impl Inner {
                     // What happened before the Bit existed is not news.
                     bit.take_peek();
                     let tab = blob.bits.iter().any(|b| b == id);
-                    self.entries.push(Entry { id: spec.id.clone(), bit, tab });
+                    self.entries.push(Entry { id: spec.id.clone(), kind: spec.kind.name, bit, tab });
                 }
                 Err(error) => eprintln!("mochi: bit {}: {error}", spec.id),
             }
@@ -409,7 +413,7 @@ impl Inner {
         if self.open && self.by_hover {
             self.close(false);
         } else {
-            self.refresh();
+            self.repaint();
         }
     }
 
@@ -676,11 +680,12 @@ impl Inner {
     }
 
     fn switch_tab(&mut self, tab: usize) {
-        if tab != self.tab {
+        if tab != self.tab || self.item.is_some() {
             self.tab = tab;
             self.opening();
             self.focus = None;
             self.item = None;
+            self.viewport.top = 0.0;
             self.refresh();
         }
     }
@@ -725,20 +730,26 @@ impl Inner {
     fn refresh(&mut self) {
         let (Some(config), Some(island)) = (&self.config, &self.island) else { return };
         let placement: Placement = island.placement;
-        let lives = self.lives();
-        let peek = self.peeks.current().cloned();
+        let peek = self.peeks.current();
+        let lives = if !self.open && peek.is_none() { self.lives() } else { Vec::new() };
         let mode = logic::mode(self.open, peek.is_some(), lives.len());
         let shown = logic::shown(config.style, mode, self.revealed);
-        let tabs = self.tabs();
         let node = match (mode, peek) {
             (Mode::Open, _) => {
-                let titles: Vec<(String, String)> =
-                    tabs.iter().map(|&i| (self.entries[i].id.clone(), self.entries[i].bit.title())).collect();
+                let tabs = self.tabs();
+                let titles: Vec<_> = tabs
+                    .iter()
+                    .map(|&i| {
+                        let entry = &self.entries[i];
+                        view::Tab { id: &entry.id, kind: entry.kind, title: entry.bit.title() }
+                    })
+                    .collect();
                 let bit = tabs.get(self.tab).map(|&i| &self.entries[i].bit);
                 let item = self.item.as_deref().and_then(|key| bit?.item_look(key));
-                if item.is_none() {
+                if item.is_none() && self.item.take().is_some() {
                     // Its item went away: back to the tab's own look.
-                    self.item = None;
+                    self.viewport.top = 0.0;
+                    self.focus = None;
                 }
                 let content = match (item, bit) {
                     (Some(look), _) => look,
@@ -749,14 +760,19 @@ impl Inner {
                 };
                 view::open(&titles, self.tab, content)
             }
-            (Mode::Peek, Some(peek)) => view::peek(&peek),
+            (Mode::Peek, Some(peek)) => view::peek(peek),
             (Mode::Live, _) => view::live(&lives),
             _ => match self.rest {
                 Some(index) => self.entries[index].bit.closed(),
-                None => view::line(),
+                None => {
+                    let mut tabs = self.entries.iter().filter(|e| e.tab);
+                    let count = tabs.clone().count();
+                    let kind = tabs.nth(self.tab).map(|e| e.kind);
+                    view::line(kind, count, self.tab, *config.width.get_ref())
+                }
             },
         };
-        let drawn = Drawn { node, mode, tab: self.tab, shown, hover: self.hover, focus: self.focus };
+        let drawn = Drawn { node, mode, tab: self.tab, shown };
         if self.drawn.as_ref() == Some(&drawn) {
             return;
         }
@@ -769,14 +785,30 @@ impl Inner {
         let width = ((boxed.width * s / 2.0).round() * 2.0).max(2.0);
         let height = (boxed.height * s).round().max(1.0);
         let radius = boxed.radius * s;
-        let ops = controls::draw(
-            &laid,
-            self.hover,
-            self.focus,
-            boxed.offset,
-            (self.theme.radius * 0.6).round(),
-            &self.theme.palette,
-        );
+        self.focus = controls::remap_focus(&self.laid, &laid, self.focus);
+        self.hover = self
+            .hover
+            .filter(|&i| !fade && self.laid.hits.get(i).zip(laid.hits.get(i)).is_some_and(|(a, b)| a.rect == b.rect));
+        self.press = self.press.filter(|&(i, ..)| {
+            !fade && self.laid.hits.get(i).zip(laid.hits.get(i)).is_some_and(|(a, b)| a.drag == b.drag)
+        });
+        self.laid = laid;
+        self.offset = boxed.offset;
+        if mode == Mode::Open {
+            if fade {
+                self.viewport.top = 0.0;
+            }
+            self.viewport.fit(boxed, self.laid.height);
+            if let Some(i) = self.focus {
+                self.viewport.reveal(self.laid.hits[i].rect);
+            }
+        } else {
+            self.viewport = Viewport::default();
+        }
+        let top = if placement.from_bottom { 0.0 } else { -placement.overlap / s };
+        self.rim = RectF::new(0.0, top, width / s, (height + placement.overlap) / s);
+        self.radius = boxed.radius;
+        let ops = self.ops(mode);
         let strip = (config.style == BlobStyle::Hidden).then(|| *config.width.get_ref() * s);
         let look = Look { width, height, radius, shown, ops, strip };
         let previous = self.drawn.as_ref().map(|d| d.shown);
@@ -788,9 +820,52 @@ impl Inner {
         if let Err(error) = island.show(&painter, &look, spring, fade && self.theme.motion) {
             eprintln!("mochi: blob: {error}");
         }
-        self.laid = laid;
-        self.offset = boxed.offset;
         self.drawn = Some(drawn);
+    }
+
+    fn ops(&self, mode: Mode) -> Vec<DrawOp> {
+        let mut ops = controls::draw(
+            &self.laid,
+            self.hover,
+            self.focus,
+            (self.offset.0, self.offset.1 - self.viewport.top),
+            (self.theme.radius * 0.6).round(),
+            &self.theme.palette,
+        );
+        ops.push(view::rim(self.rim, self.radius, mode, self.pointer_inside, &self.theme.palette));
+        if let Some(rect) = self.viewport.thumb(self.offset.0 + self.laid.width + 5.0) {
+            ops.push(DrawOp::Fill { rect, radius: 1.5, colour: self.theme.palette.text_muted });
+        }
+        ops
+    }
+
+    fn repaint(&self) {
+        if let Some(island) = &self.island
+            && let Some(drawn) = self.drawn.as_ref().filter(|d| d.shown)
+            && let Err(error) = island.repaint(&self.painter, &self.ops(drawn.mode))
+        {
+            eprintln!("mochi: blob: {error}");
+        }
+    }
+
+    fn set_focus(&mut self, focus: Option<usize>) {
+        self.focus = focus;
+        if let Some(i) = focus {
+            self.viewport.reveal(self.laid.hits[i].rect);
+        }
+        self.repaint();
+    }
+
+    fn scroll(&mut self, by: f32, pointer: Option<(i32, i32)>) {
+        if self.viewport.scroll(by) {
+            self.press = None;
+            self.hover = pointer.and_then(|(x, y)| self.hit_at(x, y));
+            self.focus = self.focus.filter(|&i| {
+                let rect = self.laid.hits[i].rect;
+                rect.y >= self.viewport.top && rect.bottom() <= self.viewport.top + self.viewport.height
+            });
+            self.repaint();
+        }
     }
 
     /// Whether the pointer, at window pixels (`x`, `y`), has moved far enough from a pressed draggable control to
@@ -804,8 +879,13 @@ impl Inner {
     fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
         let island = self.island.as_ref()?;
         let s = island.placement.scale;
-        let (bx, by) = (island.boxed.x as f32, island.boxed.y as f32);
-        self.laid.hit_at((x as f32 - bx) / s - self.offset.0, (y as f32 - by) / s - self.offset.1).map(|(i, _)| i)
+        let rect = island.boxed;
+        if x < rect.x || x >= rect.right() || y < rect.y || y >= rect.bottom() {
+            return None;
+        }
+        let x = (x - rect.x) as f32 / s - self.offset.0;
+        let y = (y - rect.y) as f32 / s - self.offset.1 + self.viewport.top;
+        self.laid.hit_at(x, y).map(|(i, _)| i)
     }
 
     /// The entry whose look shows the items: the open tab's Bit, or the Bit shown at rest.
@@ -838,12 +918,14 @@ impl Inner {
                 }
                 self.item = Some(key);
                 self.focus = None;
+                self.viewport.top = 0.0;
                 self.refresh();
             }
             Response::ToggleOpen if self.open => {
                 // Back from an item look to the tab's own.
                 self.item = None;
                 self.focus = None;
+                self.viewport.top = 0.0;
                 self.refresh();
             }
             Response::ToggleOpen => self.open_at(self.tabs().iter().position(|&i| i == owner), false),
@@ -862,8 +944,7 @@ impl Inner {
         let x = at_x.map(|x| (x as f32 - island.boxed.x as f32) / s - self.offset.0);
         let Some(action) = controls::action(hit, x, step) else {
             // A text field: clicking it gives it focus.
-            self.focus = Some(index);
-            self.refresh();
+            self.set_focus(Some(index));
             return;
         };
         if self.open && !controls::keeps_open(&action) {
@@ -894,24 +975,35 @@ impl Inner {
             WindowEvent::MouseMove { x, y } => {
                 window.kill_timer(LEAVE_TIMER);
                 let hover = self.hit_at(x, y);
-                let reveal = hidden_style && !self.revealed;
-                if reveal || hover != self.hover {
-                    self.revealed |= hidden_style;
-                    self.hover = hover;
+                let entered = !std::mem::replace(&mut self.pointer_inside, true);
+                let reveal = hidden_style && !self.revealed && !self.drawn.as_ref().is_some_and(|d| d.shown);
+                self.revealed |= hidden_style;
+                if reveal {
                     self.refresh();
+                } else if hover != self.hover || (entered && !self.open) {
+                    self.hover = hover;
+                    self.repaint();
                 }
             }
             WindowEvent::Hover { .. } if open_on_hover && !self.open => self.open_at(None, true),
             WindowEvent::MouseLeave => {
-                self.hover = None;
+                let hovered = self.hover.take().is_some() || (self.pointer_inside && !self.open);
+                self.pointer_inside = false;
                 self.press = None;
                 if self.open && self.by_hover {
                     self.close(false);
+                } else if hovered {
+                    self.repaint();
                 }
-                if self.revealed && !self.open {
+                if self.open {
+                    // A pinned Blob stays open, but must hide again when dismissed away from the edge.
+                    self.revealed = false;
+                } else if self.revealed {
                     window.set_timer(LEAVE_TIMER, LEAVE_MS);
                 }
-                self.refresh();
+            }
+            WindowEvent::Wheel { delta, x, y } if self.open => {
+                self.scroll(-delta as f32 * (72.0 / 120.0), Some((x, y)));
             }
             WindowEvent::Timer(LEAVE_TIMER) => {
                 window.kill_timer(LEAVE_TIMER);
@@ -921,8 +1013,7 @@ impl Inner {
                 }
             }
             WindowEvent::Timer(PEEK_TIMER) => {
-                let stay = self.config.as_ref().map_or(4000, |c| u64::from(c.peek_ms()));
-                if self.peeks.tick(self.now(), stay) {
+                if self.peeks.tick(self.now()) {
                     self.refresh();
                 }
                 self.schedule_peek();
@@ -965,11 +1056,10 @@ impl Inner {
             }
             WindowEvent::Activated(false) if self.open && !self.by_hover => self.close(false),
             WindowEvent::Char(ch) if self.open => {
-                let Some(target) = controls::typing_target(&self.laid, self.focus) else { return };
+                let Some(target) = controls::character_target(&self.laid, self.focus, ch) else { return };
                 self.focus = Some(target);
-                match controls::typed(&self.laid.hits[target], ch) {
-                    Some(action) => self.emit(Outgoing::Action(action)),
-                    None => self.refresh(),
+                if let Some(action) = controls::typed(&self.laid.hits[target], ch) {
+                    self.emit(Outgoing::Action(action));
                 }
             }
             WindowEvent::Key { vk, .. }
@@ -988,14 +1078,18 @@ impl Inner {
                         let tab = if modifiers.shift { (self.tab + tabs - 1) % tabs } else { (self.tab + 1) % tabs };
                         self.switch_tab(tab);
                     }
+                    VK_PRIOR | VK_NEXT => {
+                        let direction = if vk == VK_PRIOR { -1.0 } else { 1.0 };
+                        self.scroll(direction * self.viewport.height, None);
+                    }
                     VK_TAB | VK_DOWN | VK_UP => {
-                        let step = if vk == VK_UP || modifiers.shift { -1 } else { 1 };
-                        self.focus = controls::step_focus(self.focus, step, count);
-                        self.refresh();
+                        let step = if vk == VK_UP || (vk == VK_TAB && modifiers.shift) { -1 } else { 1 };
+                        self.set_focus(controls::step_focus(self.focus, step, count));
                     }
                     VK_ESCAPE if self.item.is_some() => {
                         self.item = None;
                         self.focus = None;
+                        self.viewport.top = 0.0;
                         self.refresh();
                     }
                     VK_ESCAPE => self.close(true),
@@ -1018,8 +1112,7 @@ impl Inner {
                         match self.focus {
                             Some(focus) if on_slider => self.activate(focus, None, delta),
                             _ => {
-                                self.focus = controls::step_focus(self.focus, delta.signum() as i32, count);
-                                self.refresh();
+                                self.set_focus(controls::step_focus(self.focus, delta.signum() as i32, count));
                             }
                         }
                     }

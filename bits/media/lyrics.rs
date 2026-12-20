@@ -77,7 +77,7 @@ fn time_tag(tag: &str) -> Option<u64> {
         0 => 0,
         n => fraction.parse::<u64>().ok()? * 10u64.pow(3 - n as u32),
     };
-    Some(minutes.parse::<u64>().ok()? * 60_000 + seconds * 1000 + fraction_ms)
+    minutes.parse::<u64>().ok()?.checked_mul(60_000)?.checked_add(seconds * 1000 + fraction_ms)
 }
 
 /// The previous, current and next line at `position_ms`; before the first line only the next one is known.
@@ -105,6 +105,7 @@ mod tests {
     #[test]
     fn reads_lrc() {
         let text = "[ar:Someone]\n[00:01.5]One\n[00:12.34][01:02.000] Two \n[1:03:40]Three\nno time\n[00:20.00]\n";
+        assert_eq!(parse_lrc("[18446744073709551615:00]bad\n[00:01]Good"), lines(&[(1000, "Good")]));
         assert_eq!(
             parse_lrc(text),
             lines(&[(1500, "One"), (12_340, "Two"), (20_000, ""), (62_000, "Two"), (63_400, "Three")])

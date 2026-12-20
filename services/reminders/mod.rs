@@ -28,20 +28,14 @@ pub(crate) fn start(sink: Sink) -> Reminders {
 }
 
 fn run(inbox: &Inbox<ServiceCommand>, sink: &Sink) {
-    let path = match store::state_dir() {
+    let mut path = match store::state_dir() {
         Ok(dir) => Some(dir.join("reminders.txt")),
         Err(error) => {
             eprintln!("mochi: no state folder for reminders: {error}");
             None
         }
     };
-    let mut book = match path.as_deref().map(load).transpose() {
-        Ok(book) => book.unwrap_or_default(),
-        Err(error) => {
-            eprintln!("mochi: cannot read reminders: {error}");
-            Book::default()
-        }
-    };
+    let mut book = store::load(&mut path, load).unwrap_or_default();
     if !sink.send(Event::Reminders(book.list.clone())) {
         return;
     }

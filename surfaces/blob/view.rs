@@ -2,17 +2,59 @@
 
 use mochi_bits::{Activity, Level};
 use mochi_core::command::{Action, Invocation};
-use mochi_glaze::TextSize;
-use mochi_ui::{Node, Tone, glyph};
+use mochi_glaze::{Palette, TextSize};
+use mochi_ui::{Align, DrawOp, Node, RectF, Tone, glyph};
 
-use crate::logic::Sourced;
+use crate::logic::{Mode, Sourced};
 
-/// Space between two activities, DIPs.
-const BETWEEN: f32 = 18.0;
+/// The configured id routes clicks; the kind supplies the glyph even for renamed Bits.
+pub struct Tab<'a> {
+    pub id: &'a str,
+    pub kind: &'a str,
+    pub title: String,
+}
 
-/// The thin line shown at rest when no Bit is picked for it.
-pub fn line() -> Node {
-    Node::progress(0.0, 44.0)
+fn icon(kind: &str) -> char {
+    match kind {
+        "media" => glyph::MUSIC,
+        "clock" => glyph::CLOCK,
+        "calendar" => glyph::CALENDAR,
+        "timers" => glyph::STOPWATCH,
+        "clipboard" => glyph::CLIPBOARD,
+        "pocket" => glyph::POCKET,
+        "pings" => glyph::BELL,
+        "system" => glyph::PROCESSOR,
+        "power" => glyph::POWER,
+        "tray" => glyph::TRAY,
+        "status" => glyph::SETTINGS,
+        "launcher" => glyph::SEARCH,
+        "custom" => glyph::TERMINAL,
+        _ => glyph::APP,
+    }
+}
+
+/// At rest the elongated mark and glyph identify the tab a click will reopen.
+/// A narrow gap or a long tab list gets just the handle rather than a partial set of dots.
+pub fn line(kind: Option<&str>, count: usize, chosen: usize, width: f32) -> Node {
+    let Some(kind) = kind else { return Node::progress(0.0, 30.0) };
+    let dash = 22.0;
+    let marks = dash + count.saturating_sub(1) as f32 * 10.0;
+    if width < marks + 64.0 {
+        return Node::progress(1.0, dash);
+    }
+    let dots = (0..count).map(|i| if i == chosen { Node::progress(1.0, dash) } else { Node::progress(0.0, 4.0) });
+    let indicator = Node::Row { children: dots.collect(), gap: Some(6.0) };
+    Node::Row { children: vec![Node::icon_sized(icon(kind), TextSize::Body, Tone::Accent), indicator], gap: Some(12.0) }
+}
+
+/// The inner edge stays inside the compositor's clip. An attached shape extends beyond the screen.
+pub fn rim(bounds: RectF, radius: f32, mode: Mode, hovered: bool, palette: &Palette) -> DrawOp {
+    let colour = match mode {
+        Mode::Rest if hovered => palette.accent.with_alpha(165),
+        Mode::Peek => palette.accent.with_alpha(110),
+        _ => palette.border,
+    };
+    DrawOp::Stroke { rect: bounds.inset(0.5), radius: (radius - 0.5).max(0.0), colour, width: 1.0 }
 }
 
 /// One or two activities side by side; clicking one opens its tab.
@@ -21,7 +63,14 @@ pub fn live(activities: &[Sourced]) -> Node {
         Some(id) => Node::button(s.activity.look.clone(), id.clone(), Action::Command(open_tab(id))),
         None => s.activity.look.clone(),
     });
-    Node::Row { children: looks.collect(), gap: Some(BETWEEN) }
+    let mut children = Vec::with_capacity(activities.len() * 2);
+    for look in looks {
+        if !children.is_empty() {
+            children.push(Node::progress(0.0, 4.0));
+        }
+        children.push(look);
+    }
+    Node::Row { children, gap: Some(6.0) }
 }
 
 /// A peek; clicking one from a Bit opens its tab.
@@ -34,24 +83,34 @@ pub fn text_peek(text: &str) -> Activity {
     Activity {
         look: Node::row([
             Node::icon_sized(glyph::INFO, TextSize::Body, Tone::Accent),
-            Node::text(text).max_width(360.0).into(),
+            Node::text(text).bold().max_width(360.0).into(),
         ]),
         level: Level::Alert,
     }
 }
 
-/// The open Blob: a row of tabs, by title, over the chosen tab's content.
-pub fn open(tabs: &[(String, String)], chosen: usize, content: Node) -> Node {
-    let row = tabs.iter().enumerate().map(|(i, (id, title))| {
-        let label = if i == chosen { Node::text(title).bold() } else { Node::text(title).tone(Tone::Muted) };
-        Node::Button {
-            content: Box::new(label.into()),
-            action: Action::Command(Invocation::with_arg("blob.tab", id.clone())),
-            label: format!("{title} tab"),
+/// Tabs wrap rather than leaving the last titles with no room to draw or click.
+pub fn open(tabs: &[Tab<'_>], chosen: usize, content: Node) -> Node {
+    let mut buttons = Vec::with_capacity(tabs.len() + 1);
+    let compact = tabs.len() >= 6;
+    for (i, tab) in tabs.iter().enumerate() {
+        let tone = if i == chosen { Tone::Normal } else { Tone::Muted };
+        let text = Node::text(&tab.title).tone(tone);
+        let label = if i == chosen { text.bold() } else { text };
+        let face = Node::Row {
+            children: vec![Node::icon_sized(icon(tab.kind), TextSize::Caption, tone), label.into()],
+            gap: Some(if compact { 3.0 } else { 5.0 }),
+        };
+        buttons.push(Node::Button {
+            content: Box::new(face),
+            action: Action::Command(Invocation::with_arg("blob.tab", tab.id)),
+            label: format!("{} tab", tab.title),
             filled: i == chosen,
-        }
-    });
-    Node::column([Node::row(row), Node::Spacer(4.0), content])
+        });
+    }
+    buttons.push(Node::icon_button(glyph::CLOSE, "Close Blob", Action::command("blob.close")));
+    let tabs = Node::segments(Node::Wrap { children: buttons, gap: Some(if compact { 1.0 } else { 3.0 }) });
+    Node::Column { children: vec![tabs, content], gap: Some(14.0), align: Align::Centre }
 }
 
 /// A tab for a Bit with no open look: its Bar look, and the lines of its tooltip that say more.
@@ -92,15 +151,21 @@ mod tests {
 
     #[test]
     fn tabs_switch_and_mark_the_chosen_one() {
-        let tabs = vec![("media".to_string(), "Media".to_string()), ("clock".to_string(), "Calendar".to_string())];
+        let tabs = [
+            Tab { id: "media", kind: "media", title: "Media".into() },
+            Tab { id: "clock", kind: "calendar", title: "Calendar".into() },
+        ];
         let node = open(&tabs, 1, Node::text("content").into());
         assert_eq!(node.texts(), ["Media", "Calendar", "content"]);
         let switch = |id: &str| Action::Command(Invocation::with_arg("blob.tab", id));
-        assert_eq!(node.actions(), [switch("media"), switch("clock")]);
-        let Node::Column { children, .. } = node else { panic!("a column") };
-        let Node::Row { children: buttons, .. } = &children[0] else { panic!("a row of tabs") };
-        let filled: Vec<bool> = buttons.iter().map(|b| matches!(b, Node::Button { filled: true, .. })).collect();
-        assert_eq!(filled, [false, true]);
+        assert_eq!(node.actions(), [switch("media"), switch("clock"), Action::command("blob.close")]);
+        let mut selected = Vec::new();
+        node.visit(&mut |node| {
+            if let Node::Button { filled: true, action, .. } = node {
+                selected.push(action.clone());
+            }
+        });
+        assert_eq!(selected, [switch("clock")]);
     }
 
     #[test]

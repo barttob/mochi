@@ -140,6 +140,8 @@ impl Looper {
             .spawn(move || {
                 let Some((window, keep)) = make(rx) else { return };
                 *shared.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(window.waker());
+                // A command sent while `make` ran was queued before there was a window to wake.
+                window.waker().wake();
                 // Publish the thread id before looking at `stopping`; `drop` does the opposite, so one of the two
                 // always sees the other and the loop cannot miss its quit message.
                 shared.thread_id.store(window::current_thread_id(), Ordering::SeqCst);

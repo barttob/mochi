@@ -285,27 +285,6 @@ pub fn volume_glyph(level: Option<VolumeLevel>) -> char {
     }
 }
 
-/// The battery's glyph by tenths, charging and saver; None without a battery.
-pub fn battery_glyph(power: &PowerState) -> Option<char> {
-    let tenth = u32::from(power.battery_percent?.min(100)) / 10;
-    let code = match (power.charging, power.saver) {
-        (true, _) => match tenth {
-            10 => 0xEA93,
-            9 => 0xE83E,
-            n => 0xE85A + n,
-        },
-        (false, true) => match tenth {
-            9.. => 0xEA95,
-            n => 0xE863 + n,
-        },
-        (false, false) => match tenth {
-            10 => 0xE83F,
-            n => 0xE850 + n,
-        },
-    };
-    char::from_u32(code)
-}
-
 pub fn bluetooth_glyph(kind: BluetoothKind) -> char {
     match kind {
         BluetoothKind::Audio => mochi_ui::glyph::HEADPHONES,
@@ -396,7 +375,13 @@ impl State {
             Page::Vpn => network.is_some_and(|n| !n.vpns.is_empty()),
             Page::Projection => display.is_some_and(|d| d.projection.is_some()),
             Page::PowerMode => self.power.as_ref().is_some_and(|p| p.mode.is_some()),
-            Page::Sound => self.audio.as_ref().is_some_and(|a| a.output.is_some() || !a.devices.is_empty()),
+            Page::Sound => self.audio.as_ref().is_some_and(|a| {
+                a.output.is_some()
+                    || a.input.is_some()
+                    || !a.devices.is_empty()
+                    || !a.inputs.is_empty()
+                    || !a.apps.is_empty()
+            }),
             Page::Brightness => display.is_some_and(|d| !d.screens.is_empty()),
         }
     }
@@ -427,13 +412,14 @@ impl State {
             Tile::Bluetooth => {
                 let bluetooth = self.bluetooth.as_ref()?;
                 let on = bluetooth.radio?;
-                let connected: Vec<&str> =
-                    bluetooth.devices.iter().filter(|d| d.connected).map(|d| d.name.as_str()).collect();
-                let state = match (on, connected.as_slice()) {
+                let mut connected = bluetooth.devices.iter().filter(|d| d.connected);
+                let state = match (on, connected.next()) {
                     (false, _) => "Off".to_string(),
-                    (true, []) => "On".to_string(),
-                    (true, [one]) => one.to_string(),
-                    (true, many) => format!("{} connected", many.len()),
+                    (true, None) => "On".to_string(),
+                    (true, Some(first)) => match connected.count() {
+                        0 => first.name.clone(),
+                        more => format!("{} connected", more + 1),
+                    },
                 };
                 let action = switch("bluetooth.power", !on);
                 look(icon::BLUETOOTH, "Bluetooth", state, on, action, Some(Page::Bluetooth))
@@ -474,11 +460,7 @@ impl State {
             }
             Tile::PowerMode => {
                 let mode = self.power.as_ref()?.mode?;
-                let name = match mode {
-                    PowerMode::BestEfficiency => "Efficiency",
-                    PowerMode::Balanced => "Balanced",
-                    PowerMode::BestPerformance => "Performance",
-                };
+                let name = crate::power::mode_name(mode);
                 look(icon::POWER_MODE, "Power mode", name.to_string(), false, page_action(id, Page::PowerMode), None)
             }
             Tile::KeepAwake => {
@@ -702,19 +684,6 @@ mod tests {
         assert_eq!(volume_glyph(Some(VolumeLevel { level: 0.5, muted: true })), mochi_ui::glyph::VOLUME_MUTE);
         assert_eq!(volume_glyph(Some(VolumeLevel { level: 0.5, muted: false })), icon::VOLUME_2);
         assert_eq!(volume_glyph(Some(VolumeLevel { level: 0.0, muted: false })), icon::VOLUME_0);
-
-        let battery = |percent, charging, saver| PowerState {
-            battery_percent: Some(percent),
-            charging,
-            saver,
-            ..PowerState::default()
-        };
-        assert_eq!(battery_glyph(&PowerState::default()), None);
-        assert_eq!(battery_glyph(&battery(100, false, false)), Some('\u{E83F}'));
-        assert_eq!(battery_glyph(&battery(76, false, false)), Some('\u{E857}'));
-        assert_eq!(battery_glyph(&battery(95, true, false)), Some('\u{E83E}'));
-        assert_eq!(battery_glyph(&battery(5, true, false)), Some('\u{E85A}'));
-        assert_eq!(battery_glyph(&battery(42, false, true)), Some('\u{E867}'));
     }
 
     #[test]

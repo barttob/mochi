@@ -159,6 +159,10 @@ fn best_words(query: &str, main: &str, others: &[&str]) -> Option<i64> {
 }
 
 fn best_of(main: Option<u32>, query: &str, others: &[&str]) -> Option<i64> {
+    // A secondary match can add at most 70% of an exact match.
+    if main.is_some_and(|score| score >= 700) {
+        return main.map(i64::from);
+    }
     let other = others
         .iter()
         .filter_map(|text| fuzzy::score(query, text).filter(|&s| s >= IN_ORDER && words_start(query, text)))
@@ -169,10 +173,17 @@ fn best_of(main: Option<u32>, query: &str, others: &[&str]) -> Option<i64> {
 /// Whether every word of `query` starts a word of `text` (after a non-alphanumeric character or at its start), so
 /// `github` finds `https://github.com/…` but `km` does not find letters inside a token in an address.
 fn words_start(query: &str, text: &str) -> bool {
-    let text = text.to_lowercase();
     query.split_whitespace().all(|word| {
-        let word = word.to_lowercase();
-        text.match_indices(&word).any(|(at, _)| text[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric()))
+        let mut start = true;
+        text.char_indices().any(|(at, ch)| {
+            let boundary = start;
+            start = !ch.is_alphanumeric();
+            if !boundary {
+                return false;
+            }
+            let mut candidate = text[at..].chars().map(fuzzy::fold);
+            word.chars().map(fuzzy::fold).all(|c| candidate.next() == Some(c))
+        })
     })
 }
 
@@ -196,8 +207,7 @@ impl Index {
         let query = pop::parse(text);
         let words = query.text;
         let mut out: Vec<Candidate> = Vec::new();
-        let add = |out: &mut Vec<Candidate>, item: PopItem, icon: Option<IconSource>, score: Option<i64>| {
-            let Some(score) = score else { return };
+        let add = |out: &mut Vec<Candidate>, item: PopItem, icon: Option<IconSource>, score: i64| {
             let learned = if item.key.is_empty() { 0 } else { i64::from(picks.boost(&item.key, text, clock.utc)) };
             out.push(Candidate { score: score * weight(item.kind) / 100 + learned, item, icon });
         };
@@ -208,7 +218,8 @@ impl Index {
                 for answer in answers(words, clock) {
                     out.push(Candidate { score: TOP + 1, item: answer, icon: None });
                 }
-                self.keywords(words, settings, &mut out);
+                // A trailing space is significant: `deploy ` runs the script with no arguments.
+                self.keywords(text, settings, &mut out);
             }
             Scope::Calculator => {
                 out.extend(answers(words, clock).into_iter().map(|item| Candidate { score: TOP, item, icon: None }));
@@ -225,10 +236,11 @@ impl Index {
         if all {
             for app in &self.apps {
                 let program = app.path.as_deref().map(file_name).unwrap_or_default();
-                let icon = Some(IconSource::Target(app.target()));
-                add(&mut out, app_item(app), icon, score(&app.name, &[program]));
+                let Some(found) = score(&app.name, &[program]) else { continue };
+                add(&mut out, app_item(app), Some(IconSource::Target(app.target())), found);
             }
             for (name, title) in QUICK {
+                let Some(found) = score(title, &[name]) else { continue };
                 let item = item(
                     format!("cmd:{name}"),
                     PopKind::Command,
@@ -236,13 +248,14 @@ impl Index {
                     *name,
                     vec![action("Run", Action::command(*name))],
                 );
-                add(&mut out, item, None, score(title, &[name]));
+                add(&mut out, item, None, found);
             }
         }
         if wants(Scope::Commands) {
             for id in &settings.bits {
                 let name = format!("bit.{id}.open");
                 let title = format!("Open {id}");
+                let Some(found) = score(&title, &[&name]) else { continue };
                 let item = item(
                     format!("cmd:{name}"),
                     PopKind::Command,
@@ -250,7 +263,7 @@ impl Index {
                     &name,
                     vec![action("Open", Action::command(&name))],
                 );
-                add(&mut out, item, None, score(&title, &[&name]));
+                add(&mut out, item, None, found);
             }
         }
         if query.scope == Scope::Commands {
@@ -262,6 +275,7 @@ impl Index {
                         item(String::new(), PopKind::Command, format!("Run {typed}"), *about, vec![action("Run", run)]);
                     out.push(Candidate { score: TOP, item, icon: None });
                 }
+                let Some(found) = score(name, &[about]) else { continue };
                 let item = item(
                     format!("cmd:{name}"),
                     PopKind::Command,
@@ -269,11 +283,12 @@ impl Index {
                     *about,
                     vec![action("Run", Action::command(*name))],
                 );
-                add(&mut out, item, None, score(name, &[about]));
+                add(&mut out, item, None, found);
             }
         }
         if wants(Scope::Settings) {
             for (title, uri, extra) in pages::PAGES {
+                let Some(found) = score(title, &[extra]) else { continue };
                 let item = item(
                     format!("set:{uri}"),
                     PopKind::Setting,
@@ -281,11 +296,12 @@ impl Index {
                     *uri,
                     vec![action("Open", Action::Open(uri.to_string()))],
                 );
-                add(&mut out, item, None, score(title, &[extra]));
+                add(&mut out, item, None, found);
             }
         }
         if wants(Scope::Windows) {
             for window in &self.windows {
+                let Some(found) = score(&window.title, &[&window.program]) else { continue };
                 let id = window.id.to_string();
                 let actions = vec![
                     action("Switch to", command("window.focus", &id)),
@@ -293,12 +309,13 @@ impl Index {
                     action("Minimise", command("window.minimise", &id)),
                 ];
                 let item = item(String::new(), PopKind::Window, &window.title, &window.program, actions);
-                add(&mut out, item, Some(IconSource::Window(window.id)), score(&window.title, &[&window.program]));
+                add(&mut out, item, Some(IconSource::Window(window.id)), found);
             }
         }
         if query.scope == Scope::Processes {
             for process in &self.processes {
                 let pid = process.pid.to_string();
+                let Some(found) = score(&process.name, &[&pid]) else { continue };
                 let actions = vec![
                     action("End process", command("process.end", &pid)),
                     action("Copy id", command("text.copy", &pid)),
@@ -310,7 +327,7 @@ impl Index {
                     format!("Process {pid}"),
                     actions,
                 );
-                add(&mut out, item, None, score(&process.name, &[&pid]));
+                add(&mut out, item, None, found);
             }
         }
         if wants(Scope::Browser) {
@@ -318,6 +335,7 @@ impl Index {
             for profile in &library.profiles {
                 let Some((program, args)) = &profile.launch else { continue };
                 let title = format!("{}: {}", profile.browser, profile.name);
+                let Some(found) = score(&title, &[profile.browser]) else { continue };
                 let key = format!("profile:{}|{}", profile.browser, profile.dir.display());
                 let item = item(
                     key,
@@ -326,28 +344,33 @@ impl Index {
                     "Browser profile",
                     vec![action("Open", Action::Run(start_line(program, args, None)))],
                 );
-                add(&mut out, item, Some(IconSource::Target(program.clone())), score(&title, &[profile.browser]));
+                add(&mut out, item, Some(IconSource::Target(program.clone())), found);
             }
+            // Prefer a matching bookmark, but keep a page findable by its original title after a bookmark rename.
+            let mut bookmarked = std::collections::HashSet::new();
             for page in &library.bookmarks {
                 let folder = page.folder.as_deref().unwrap_or_default();
-                let found = page_score(&page.title, &[&page.url, folder]);
+                let Some(found) = page_score(&page.title, &[&page.url, folder]) else { continue };
+                bookmarked.insert(page.url.as_str());
                 add(&mut out, self.page_item(page, PopKind::Bookmark), None, found);
             }
             for page in &library.history {
-                if library.bookmarks.iter().any(|b| b.url == page.url) {
+                let Some(found) = page_score(&page.title, &[&page.url]) else { continue };
+                if bookmarked.contains(page.url.as_str()) {
                     continue;
                 }
-                // Pages visited often rank a little higher.
-                let visits = i64::from(page.visits.min(50));
-                let found = page_score(&page.title, &[&page.url]).map(|s| s + visits);
-                add(&mut out, self.page_item(page, PopKind::History), None, found);
+                // On a bare `*`, visits must not bury all profiles and bookmarks below the 40-result cut.
+                let visits = if words.is_empty() { 0 } else { i64::from(page.visits.min(50)) };
+                add(&mut out, self.page_item(page, PopKind::History), None, found + visits);
             }
         }
         if wants(Scope::Snippets) {
             for (name, text) in &settings.snippets {
-                add(&mut out, snippet_item(name, text), None, score(name, &[text]));
+                let Some(found) = score(name, &[text]) else { continue };
+                add(&mut out, snippet_item(name, text), None, found);
             }
             for (keyword, line) in &settings.scripts {
+                let Some(found) = score(keyword, &[line]) else { continue };
                 let item = item(
                     format!("script:{keyword}"),
                     PopKind::Script,
@@ -355,11 +378,12 @@ impl Index {
                     line,
                     vec![action("Type its arguments", command("pop.open", &format!("{keyword} ")))],
                 );
-                add(&mut out, item, None, score(keyword, &[line]));
+                add(&mut out, item, None, found);
             }
         }
         if all {
             for (keyword, address) in &settings.web {
+                let Some(found) = score(keyword, &[]) else { continue };
                 let item = item(
                     format!("web:{keyword}"),
                     PopKind::Web,
@@ -367,7 +391,7 @@ impl Index {
                     address,
                     vec![action("Type what to look for", command("pop.open", &format!("{keyword} ")))],
                 );
-                add(&mut out, item, None, score(keyword, &[]));
+                add(&mut out, item, None, found);
             }
         }
         sort(&mut out);
@@ -387,8 +411,9 @@ impl Index {
             actions.push(action(&label, Action::Run(start_line(program, args, Some(&page.url)))));
         }
         actions.push(action("Copy link", command("text.copy", &page.url)));
-        let title = if page.title.trim().is_empty() { page.url.clone() } else { page.title.clone() };
+        let title = if page.title.trim().is_empty() { &page.url } else { &page.title };
         let subtitle = match &page.folder {
+            _ if title == &page.url => page.folder.clone().unwrap_or_default(),
             Some(folder) if !folder.is_empty() => format!("{folder} · {}", page.url),
             _ => page.url.clone(),
         };
@@ -456,7 +481,7 @@ impl Index {
                 let app = self.apps.iter().find(|app| app_key(app)[4..] == *what)?;
                 Some((app_item(app), Some(IconSource::Target(app.target()))))
             }
-            "file" | "folder" => {
+            "file" | "folder" if settings.files != mochi_core::events::PopFiles::Off => {
                 let found = FoundFile { path: what.to_string(), folder: kind == "folder" };
                 std::path::Path::new(what).exists().then(|| file_item(&found))
             }
@@ -517,10 +542,7 @@ impl Index {
         utc: i64,
     ) -> Vec<Candidate> {
         let query = pop::parse(text);
-        let fallback = local.last().filter(|c| c.item.kind == PopKind::Web && c.score == 0).cloned();
-        if fallback.is_some() {
-            local.pop();
-        }
+        let fallback = local.pop_if(|c| c.item.kind == PopKind::Web && c.score == 0);
         for found in files {
             let name = file_name(&found.path);
             // Everything and the index match more loosely than Pop; such files still show, below good matches.
@@ -543,8 +565,14 @@ impl Index {
 fn sort(out: &mut Vec<Candidate>) {
     out.sort_by_key(|c| std::cmp::Reverse(c.score));
     let mut seen = std::collections::HashSet::new();
-    out.retain(|c| c.item.key.is_empty() || seen.insert(c.item.key.clone()));
-    out.truncate(MOST);
+    let mut kept = 0;
+    out.retain(|c| {
+        if kept == MOST || (!c.item.key.is_empty() && !seen.insert(c.item.key.clone())) {
+            return false;
+        }
+        kept += 1;
+        true
+    });
 }
 
 /// `app:<id>|<name>`: two Start entries may start the same program under different names.
@@ -593,7 +621,7 @@ fn help() -> Vec<Candidate> {
         .enumerate()
         .map(|(i, (prefix, _, about))| {
             let actions = vec![action("Use it", command("pop.open", &prefix.to_string()))];
-            let item = item(String::new(), PopKind::Hint, format!("{prefix}  {about}"), "", actions);
+            let item = item(String::new(), PopKind::Hint, *about, "", actions);
             Candidate { score: -(i as i64), item, icon: None }
         })
         .collect()
@@ -724,11 +752,36 @@ mod tests {
     }
 
     #[test]
+    fn bookmarks_remain_visible_and_the_original_page_title_is_still_searchable() {
+        let mut index = index();
+        index.library.bookmarks[0].title = "Saved project".into();
+        index.library.history[1].title = "Original title".into();
+        let picks = Picks::default();
+        let pages = search(&index, "*", &picks);
+        assert_eq!(titles(&pages), ["Saved project", "Visual Studio Code - Code Editing"]);
+        let by_original = search(&index, "*original", &picks);
+        assert_eq!(by_original[0].item.actions[0].action, Action::Open("https://github.com/barttob/mochi".into()));
+    }
+
+    #[test]
+    fn folder_names_match_across_accents_but_not_inside_words() {
+        let mut index = index();
+        index.library.bookmarks[0].folder = Some("Bar/Café".into());
+        let picks = Picks::default();
+        assert_eq!(titles(&search(&index, "*cafe", &picks)), ["Mochi on GitHub"]);
+        assert!(search(&index, "*afe", &picks).is_empty());
+    }
+
+    #[test]
     fn keywords_answers_and_prefixes() {
         let index = index();
         let picks = Picks::default();
         let found = search(&index, "gh mochi shell", &picks);
         assert_eq!(found[0].item.actions[0].action, Action::Open("https://github.com/search?q=mochi%20shell".into()));
+        let prompt = search(&index, "deploy", &picks);
+        assert_eq!(prompt[0].item.actions[0].action, command("pop.open", "deploy "));
+        let ready = search(&index, "deploy ", &picks);
+        assert_eq!(ready[0].item.actions[0].action, Action::Run("pwsh -File deploy.ps1 ".into()));
         let found = search(&index, "deploy staging eu", &picks);
         assert_eq!(found[0].item.actions[0].action, Action::Run("pwsh -File deploy.ps1 staging eu".into()));
         assert_eq!(script_line("backup", "now"), "backup now");

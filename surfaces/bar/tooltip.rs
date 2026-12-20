@@ -17,6 +17,7 @@ const MAX_WIDTH: f32 = 420.0;
 const MAX_LINES: usize = 12;
 
 pub(crate) struct Tooltip {
+    pub owner: Option<u32>,
     window: Window,
     layer: Layer,
     surface: Surface,
@@ -27,10 +28,11 @@ impl Tooltip {
     pub fn new(env: &Env) -> mochi_windows::Result<Self> {
         let spec = WindowSpec { title: "Mochi tooltip", kind: WindowKind::Overlay, rect: Rect::new(0, 0, 1, 1) };
         let window = Window::create(&spec, |_, _| {})?;
+        window.set_click_through();
         let layer = Layer::attach(&env.compositor, &window)?;
         let surface = env.painter.surface(1, 1)?;
         layer.add_surface(&surface, 0.0, 0.0)?;
-        Ok(Self { window, layer, surface, panel: None })
+        Ok(Self { owner: None, window, layer, surface, panel: None })
     }
 
     pub fn show(
@@ -43,11 +45,22 @@ impl Tooltip {
         theme: &Theme,
     ) -> mochi_windows::Result<()> {
         let s = monitor.scale();
-        let lines = text.lines().take(MAX_LINES).map(|line| Node::text(line).size(TextSize::Caption).into());
+        let lines = text.lines().take(MAX_LINES).enumerate().map(|(i, line)| {
+            if i == 0 {
+                Node::text(line).bold().into()
+            } else {
+                Node::text(line).size(TextSize::Caption).tone(mochi_ui::Tone::Muted).into()
+            }
+        });
         let node = Node::Column { children: lines.collect(), gap: Some(2.0), align: mochi_ui::Align::Start };
-        let laid = layout(&node, MAX_WIDTH, theme, env.painter.measurer());
+        let gap = (6.0 * s).round() as i32;
+        let room = geometry::popover_room(anchor, edge, monitor.work, gap);
+        let width = MAX_WIDTH.min(room.width as f32 / s - 2.0 * PAD);
+        let laid = layout(&node, width, theme, env.painter.measurer());
+        let s = s.min(room.height as f32 / (laid.height + 2.0 * PAD));
         let size = (((laid.width + 2.0 * PAD) * s).ceil() as i32, ((laid.height + 2.0 * PAD) * s).ceil() as i32);
-        let rect = geometry::popover_rect(anchor, size, edge, monitor.rect, (6.0 * s).round() as i32);
+        let rect = geometry::popover_rect(anchor, size, edge, monitor.work, gap);
+        let size = (rect.width, rect.height);
         self.window.set_rect(rect)?;
         let _ = self.layer.clear_panels();
         let radius = (theme.radius * 0.6).round() * s;
@@ -71,7 +84,8 @@ impl Tooltip {
         Ok(())
     }
 
-    pub fn hide(&self) {
+    pub fn hide(&mut self) {
+        self.owner = None;
         self.window.hide();
     }
 }

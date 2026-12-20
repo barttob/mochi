@@ -7,7 +7,7 @@ mod view;
 use mochi_core::command::Invocation;
 use mochi_core::events::{Event, Need};
 use mochi_core::time::LocalTime;
-use mochi_ui::Node;
+use mochi_ui::{Node, glyph};
 
 use crate::bit::{Activity, Bit, BitContext, Kind, Level};
 use crate::options::{OptionError, Options};
@@ -63,6 +63,7 @@ struct Timers {
 
 /// One running thing as the Blob and the Bar show it.
 struct Running {
+    icon: char,
     /// For the Blob when it comes first, e.g. `Focus 18:22 · 2/4`.
     full: String,
     /// For the Bar, or the Blob when something else comes first, e.g. `Focus 18:22`.
@@ -125,15 +126,16 @@ impl Timers {
         let mut out = Vec::new();
         if let Some(left) = self.timer.left(now).filter(|_| self.timer.running()) {
             let time = logic::clock(left);
-            out.push(Running { full: time.clone(), short: time, level: Level::Running });
+            out.push(Running { icon: glyph::CLOCK, full: time.clone(), short: time, level: Level::Running });
         }
         if let Some(focus) = &self.focus {
             let (full, short) = self.focus_labels(focus);
-            out.push(Running { full, short, level: Level::Running });
+            let icon = if focus.phase == Phase::Focus { glyph::BELL_OFF } else { glyph::BELL };
+            out.push(Running { icon, full, short, level: Level::Running });
         }
         if self.stopwatch.span.running() {
             let time = logic::clock(self.stopwatch.elapsed(now));
-            out.push(Running { full: time.clone(), short: time, level: Level::Ambient });
+            out.push(Running { icon: glyph::STOPWATCH, full: time.clone(), short: time, level: Level::Ambient });
         }
         out
     }
@@ -149,10 +151,16 @@ impl Timers {
         if let Some(focus) = &mut self.focus
             && focus.tick(now, &self.lengths)
         {
-            news = Some(match focus.phase {
+            let phase = match focus.phase {
                 Phase::Focus => format!("Back to focus · {}/{}", focus.round, self.lengths.rounds),
                 phase => format!("Break time · {}", logic::words(phase.length(&self.lengths))),
-            });
+            };
+            if let Some(timer) = &mut news {
+                timer.push_str("  ·  ");
+                timer.push_str(&phase);
+            } else {
+                news = Some(phase);
+            }
         }
         let happened = news.is_some();
         if happened {
@@ -175,8 +183,9 @@ impl Bit for Timers {
         match event {
             Event::Time(time) => {
                 let before = self.shown();
+                let lap_enabled = self.stopwatch.span.counting();
                 let news = self.tick(time.epoch_seconds() - i64::from(time.utc_offset_minutes) * 60);
-                news || self.shown() != before
+                news || lap_enabled != self.stopwatch.span.counting() || self.shown() != before
             }
             // Commands come through `command`; as events they only drive `sample`.
             Event::Command(invocation) => {
@@ -196,16 +205,15 @@ impl Bit for Timers {
 
     fn closed(&self) -> Node {
         let first = self.running_list().into_iter().next();
-        view::closed(first.as_ref().map(|r| r.short.as_str()))
+        view::closed(first)
     }
 
     fn open(&self) -> Option<Node> {
         let now = self.now();
-        let focus = self.focus.as_ref().map(|f| self.focus_labels(f).0);
         Some(view::open([
             view::timer(&self.id, &self.timer, self.timer.left(now), &self.draft, self.bad_draft),
             view::stopwatch(&self.id, &self.stopwatch, self.stopwatch.elapsed(now)),
-            view::focus(&self.id, focus, &self.lengths),
+            view::focus(&self.id, self.focus, now, &self.lengths),
         ]))
     }
 
@@ -244,12 +252,14 @@ impl Bit for Timers {
                 let text = arg.unwrap_or(self.draft.as_str());
                 let Some(seconds) = logic::parse(text) else {
                     // Only the text field's own submit explains itself; a bad script argument changes nothing.
-                    let shown = name == "start" && !text.is_empty();
-                    self.bad_draft |= shown;
-                    return shown;
+                    let explain = name == "start" && !text.trim().is_empty() && text.trim() == self.draft.trim();
+                    let changed = explain && !self.bad_draft;
+                    self.bad_draft |= explain;
+                    return changed;
                 };
                 if name == "start" {
                     self.timer.start(seconds, fresh);
+                    self.draft.clear();
                 } else {
                     self.timer.add(seconds, fresh);
                 }
@@ -283,8 +293,7 @@ impl Bit for Timers {
         let mut list = self.running_list().into_iter();
         let first = list.next()?;
         let level = first.level;
-        let others: Vec<String> = list.map(|r| r.short).collect();
-        Some(Activity { look: view::live(first.full, others), level })
+        Some(Activity { look: view::live(first, list), level })
     }
 
     fn take_peek(&mut self) -> Option<Activity> {
@@ -390,6 +399,55 @@ mod tests {
     }
 
     #[test]
+    fn a_single_round_plan_shows_the_break_that_will_run() {
+        let mut bit = bit("rounds = 1\nshort_break = \"2m\"\nlong_break = \"7m\"");
+        let open = bit.open().unwrap();
+        assert!(open.texts().iter().any(|t| t.contains("7 min break")));
+        assert!(!open.texts().iter().any(|t| t.contains("2 min break")));
+        bit.command("focus_start", None);
+        bit.command("focus_skip", None);
+        assert_eq!(bit.closed().texts(), ["Break 7:00"]);
+    }
+
+    #[test]
+    fn focus_card_tracks_each_phase_against_its_own_length() {
+        let mut bit = bit("focus = \"2m\"\nshort_break = \"1m\"\nlong_break = \"3m\"\nrounds = 2");
+        bit.command("focus_start", None);
+        bit.update(&tick(0));
+        for (seconds, phase, round, remaining) in [
+            (60, "Focus", "Round 1 of 2", "1:00"),
+            (150, "Break", "Round 1 of 2", "0:30"),
+            (240, "Focus", "Round 2 of 2", "1:00"),
+            (390, "Long break", "Round 2 of 2", "1:30"),
+        ] {
+            bit.update(&tick(seconds));
+            let open = bit.open().unwrap();
+            let texts = open.texts();
+            assert!(texts.contains(&phase) && texts.contains(&round) && texts.contains(&remaining));
+            let mut progress = None;
+            open.visit(&mut |node| {
+                if let Node::Progress { value, .. } = node {
+                    progress = Some(*value);
+                }
+            });
+            assert_eq!(progress, Some(0.5));
+        }
+    }
+
+    #[test]
+    fn simultaneous_alerts_keep_the_timer_and_the_break() {
+        let mut bit = bit("");
+        bit.command("start", Some("25m"));
+        bit.command("focus_start", None);
+        bit.update(&tick(0));
+        bit.update(&tick(1500));
+        let peek = bit.take_peek().unwrap();
+        let text = peek.look.texts().concat();
+        assert!(text.contains("Timer done") && text.contains("Break time"));
+        assert!(!bit.focusing());
+    }
+
+    #[test]
     fn focus_sessions_cycle_and_announce_each_phase() {
         let mut bit = bit("rounds = 2");
         bit.update(&tick(0));
@@ -426,7 +484,8 @@ mod tests {
         assert!(!bit.update(&tick(0)), "an idle tick changes nothing");
         bit.command("stopwatch_start", None);
         assert_eq!(bit.needs(), [Need::Clock { seconds: true }]);
-        bit.update(&tick(1));
+        assert!(bit.update(&tick(1)), "the first tick enables Lap");
+        assert!(bit.open().unwrap().texts().contains(&"Lap"));
         bit.update(&tick(61));
         assert!(bit.command("stopwatch_lap", None));
         assert_eq!(live_texts(bit.as_ref()), Some((vec!["1:00".into()], Level::Ambient)));
@@ -447,6 +506,8 @@ mod tests {
         let actions = bit.open().unwrap().actions();
         assert!(actions.contains(&mochi_core::command::Action::command("bit.timers.draft")));
         assert!(actions.contains(&mochi_core::command::Action::command("bit.timers.start")));
+        assert!(!bit.command("start", Some("never")), "a bad script argument isn't a field error");
+        assert!(!bit.open().unwrap().texts().iter().any(|t| t.starts_with("Try ")));
         assert!(bit.command("draft", Some("soon")));
         // Enter: submit with the text, then clear the field.
         assert!(bit.command("start", Some("soon")));

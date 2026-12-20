@@ -12,11 +12,20 @@ pub fn width(work: Rect, scale: f32, width: f32) -> f32 {
     width.min(work.width as f32 / scale - 2.0 * MARGIN).max(1.0)
 }
 
+fn top(work: Rect) -> i32 {
+    work.y + (work.height as f32 * TOP).round() as i32
+}
+
+/// DIPs below the anchor. Round the anchor in pixels just as placement does.
+pub(crate) fn available_height(work: Rect, scale: f32) -> f32 {
+    (work.bottom() - top(work)) as f32 / scale
+}
+
 /// The window's rectangle, pixels, for content `width` × `height` DIPs: centred across `work`, its top at `TOP`,
 /// cut at the work area's bottom.
 pub fn place(work: Rect, scale: f32, width: f32, height: f32) -> Rect {
     let w = ((width * scale).round() as i32).clamp(1, work.width.max(1));
-    let top = work.y + (work.height as f32 * TOP).round() as i32;
+    let top = top(work);
     let h = ((height * scale).ceil() as i32).clamp(1, (work.bottom() - top).max(1));
     Rect::new(work.x + (work.width - w) / 2, top, w, h)
 }
@@ -32,6 +41,15 @@ mod tests {
         assert_eq!(rect, Rect::new(-1280, 227, 640, 300));
         let rect = place(Rect::new(0, 0, 2560, 1380), 1.5, 640.0, 100.0);
         assert_eq!((rect.x, rect.width, rect.height), (800, 960, 150));
+    }
+
+    #[test]
+    fn fits_whole_selectable_rows_on_a_short_scaled_screen() {
+        let work = Rect::new(0, -680, 1280, 680);
+        let available = available_height(work, 2.0);
+        let rows = crate::view::rows_that_fit(available, &mochi_glaze::Theme::default());
+        assert!(crate::view::height(rows) <= available);
+        assert!(crate::view::height(rows + 1) > available);
     }
 
     #[test]

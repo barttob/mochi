@@ -58,28 +58,44 @@ pub fn place_pills(zones: [&[f32]; 3], length: f32, gap: f32) -> Vec<(f32, f32)>
     out
 }
 
+/// The part of the work area on the inner side of the Bar, with a gap on every side.
+pub(crate) fn popover_room(anchor: Rect, edge: Edge, screen: Rect, gap: i32) -> Rect {
+    let (mut x, mut y) = (screen.x + gap, screen.y + gap);
+    let (mut right, mut bottom) = (screen.right() - gap, screen.bottom() - gap);
+    match edge {
+        Edge::Top => y = y.max(anchor.bottom() + gap).min(bottom - 1),
+        Edge::Bottom => bottom = bottom.min(anchor.y - gap).max(y + 1),
+        Edge::Left => x = x.max(anchor.right() + gap).min(right - 1),
+        Edge::Right => right = right.min(anchor.x - gap).max(x + 1),
+    }
+    Rect::new(x, y, (right - x).max(1), (bottom - y).max(1))
+}
+
 /// Where a popover `size` pixels big opens for a pill at `anchor` (screen pixels) on a Bar along `edge`: just
 /// inside the screen, `gap` pixels off the Bar, centred on the pill where there is room.
 pub fn popover_rect(anchor: Rect, size: (i32, i32), edge: Edge, screen: Rect, gap: i32) -> Rect {
-    let (w, h) = size;
-    let clamp = |v: i32, lo: i32, hi: i32| v.min(hi).max(lo);
-    let centred_x = clamp(anchor.x + (anchor.width - w) / 2, screen.x + gap, screen.right() - gap - w);
-    let centred_y = clamp(anchor.y + (anchor.height - h) / 2, screen.y + gap, screen.bottom() - gap - h);
+    let room = popover_room(anchor, edge, screen, gap);
+    let (w, h) = (size.0.min(room.width), size.1.min(room.height));
+    let x = (anchor.x + (anchor.width - w) / 2).clamp(room.x, room.right() - w);
+    let y = (anchor.y + (anchor.height - h) / 2).clamp(room.y, room.bottom() - h);
     match edge {
-        Edge::Top => Rect::new(centred_x, anchor.bottom() + gap, w, h),
-        Edge::Bottom => Rect::new(centred_x, anchor.y - gap - h, w, h),
-        Edge::Left => Rect::new(anchor.right() + gap, centred_y, w, h),
-        Edge::Right => Rect::new(anchor.x - gap - w, centred_y, w, h),
+        Edge::Top => Rect::new(x, room.y, w, h),
+        Edge::Bottom => Rect::new(x, room.bottom() - h, w, h),
+        Edge::Left => Rect::new(room.x, y, w, h),
+        Edge::Right => Rect::new(room.right() - w, y, w, h),
     }
 }
 
 /// Where a peek `size` pixels big opens beside `owner` (a popover, screen pixels) for an item at `anchor`: to its
 /// right when there is room on `screen`, else to its left, level with the item and kept on the screen.
 pub fn beside(anchor: Rect, owner: Rect, size: (i32, i32), screen: Rect, gap: i32) -> Rect {
-    let (w, h) = size;
+    let w = size.0.min((screen.width - 2 * gap).max(1));
+    let h = size.1.min((screen.height - 2 * gap).max(1));
     let y = (anchor.y + (anchor.height - h) / 2).min(screen.bottom() - gap - h).max(screen.y + gap);
-    let x = if owner.right() + gap + w <= screen.right() { owner.right() + gap } else { owner.x - gap - w };
-    Rect::new(x, y, w, h)
+    let right = screen.right() - owner.right() - 2 * gap;
+    let left = owner.x - screen.x - 2 * gap;
+    let x = if right >= w || right > left { owner.right() + gap } else { owner.x - gap - w };
+    Rect::new(x.min(screen.right() - gap - w).max(screen.x + gap), y, w, h)
 }
 
 /// Where keyboard focus stops on a Bar, in order: `(pill, None)` for a pill, or `(pill, Some(n))` for each item of
@@ -185,6 +201,27 @@ mod tests {
         // Near the bottom it stays on the screen.
         let r = beside(Rect::new(1010, 1420, 280, 20), Rect::new(1000, 1000, 300, 440), (200, 100), SCREEN, 8);
         assert_eq!(r.bottom(), 1432);
+    }
+
+    #[test]
+    fn large_popovers_leave_the_bar_and_neighbouring_screens_clear() {
+        let work = Rect::new(-1000, -240, 1000, 720);
+        let full = (1600, 1400);
+        let top = Rect::new(-970, -240, 60, 60);
+        let bottom = Rect::new(-50, 420, 50, 60);
+        assert_eq!(popover_rect(top, full, Edge::Top, work, 12), Rect::new(-988, -168, 976, 636));
+        assert_eq!(popover_rect(bottom, full, Edge::Bottom, work, 12), Rect::new(-988, -228, 976, 636));
+        assert_eq!(popover_rect(top, full, Edge::Left, work, 12), Rect::new(-898, -228, 886, 696));
+        assert_eq!(popover_rect(bottom, full, Edge::Right, work, 12), Rect::new(-988, -228, 926, 696));
+    }
+
+    #[test]
+    fn a_peek_stays_on_its_monitor_when_neither_side_fits() {
+        let work = Rect::new(-800, -200, 800, 600);
+        let owner = Rect::new(-550, -190, 400, 560);
+        let item = Rect::new(-530, 320, 360, 40);
+        assert_eq!(beside(item, owner, (320, 140), work, 10), Rect::new(-790, 250, 320, 140));
+        assert_eq!(beside(item, owner, (920, 700), work, 10), Rect::new(-790, -190, 780, 580));
     }
 
     #[test]

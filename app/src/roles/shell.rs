@@ -507,6 +507,9 @@ impl Controller {
         }
         self.shortcut_problem = None;
         for (index, (command, shortcut)) in config.keys.iter().enumerate() {
+            if !config.shortcut_active(command) {
+                continue;
+            }
             let Ok(key) = Hotkey::parse(shortcut.get_ref()) else { continue };
             let id = index as i32 + 1;
             match hotkey::register(&self.window, id, key) {

@@ -38,11 +38,13 @@ pub fn failed() -> Node {
 
 /// The output's lines (or the error) with a refresh button.
 pub fn details(id: &str, lines: &[&str], error: Option<&str>) -> Node {
-    let mut children: Vec<Node> = match error {
+    let children: Vec<Node> = match error {
         Some(error) => vec![Node::text(error).tone(Tone::Warning).max_width(420.0).into()],
         None if lines.is_empty() => vec![Node::text("No output").tone(Tone::Muted).into()],
         None => lines.iter().map(|line| Node::text(*line).max_width(420.0).into()).collect(),
     };
-    children.push(Node::icon_button(glyph::REFRESH, "Refresh", Action::command(format!("bit.{id}.refresh"))));
-    Node::column(children)
+    Node::column([
+        Node::card(Node::column(children)),
+        Node::icon_button(glyph::REFRESH, "Refresh", Action::command(format!("bit.{id}.refresh"))),
+    ])
 }

@@ -20,6 +20,7 @@ One table per Bar. Without any, there is one Bar called `main` with the defaults
 | `thickness` | `36` | 24 to 96 DIPs |
 | `margin` | `0` | 0 to 48 DIPs between the Bar and the screen edge |
 
+Bits in the same zone share a background with fine dividers. Each still has its own click target and keyboard stop.
 On a left or right Bar, a pill's content is stacked instead of laid out in a row.
 
 ## `[blob]`
@@ -33,7 +34,7 @@ moment when something happens, and opens into its Bits as tabs.
 | --- | --- | --- |
 | `style` | `"pill"` | `pill` floats in the gap; `notch` hangs from the screen edge; `hidden` stays out of sight until the pointer touches the edge, a peek arrives or it is opened |
 | `bits` | `["media", "calendar", "timers", "clipboard", "pocket"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
-| `rest` | `"line"` | `line`, or a Bit id whose Bar look shows at rest |
+| `rest` | `"line"` | `line` marks the tab that will reopen with its icon and an elongated dot when space allows. Set a Bit id instead to show its Bar look. |
 | `width` | `160` | 60 to 400 DIPs: the Blob at rest, and the gap the Bar keeps |
 | `priority` | `[]` | Bit ids from `bits` whose activities win, first first; the rest go by how much each matters (an alert, then something running, then a song), then tab order |
 | `mute` | `[]` | Bit ids from `bits` whose activities and peeks never show |
@@ -42,8 +43,8 @@ moment when something happens, and opens into its Bits as tabs.
 
 Click the Blob, or press the `blob.open` shortcut (Win+Alt+O), to open it; click an activity or a peek to open its
 Bit's tab. Open, Ctrl+Tab and Ctrl+Shift+Tab switch tabs, Tab and the arrows move between controls, Enter or Space
-clicks, and Escape or a click elsewhere closes it. Middle click on a song plays or pauses it. Peeks that arrive
-while the Blob is open are dropped.
+clicks, and the close button, Escape or a click elsewhere closes it. Middle click on a song plays or pauses it. Peeks that arrive
+while the Blob is open are dropped. Use the wheel to scroll a long tab, or Tab to bring the next control into view.
 
 Text fields (the calendar's reminders, the clipboard's search, the timer's length) take typing as soon as the Blob or
 a popover has keyboard focus: typing goes to the focused field, or else the first one. Backspace deletes, Enter
@@ -133,8 +134,9 @@ A prefix as the first character limits a query to one kind of result:
 Without a prefix, Pop also answers `5 km in mi`, `100 f to c`, `20% of 80`, `today + 45 days`, `days until
 2027-01-01`, `week`, `time in tokyo`, `3pm london in new york`, `#89b4fa` and `rgb(30, 30, 46)`.
 
-Up and Down (or Tab) move, Enter does what a result does first (opens it, switches to the window, copies the
-answer), Ctrl+Enter its second action, Alt+1 … Alt+9 the first action of that row, and Ctrl+K lists everything a
+Up and Down (or Tab) move. Home and End jump to the first and last results. Enter runs the first action
+(open, switch to a window, copy an answer), Ctrl+Enter the second, and Alt+1 … Alt+9 the first action of that
+row. Ctrl+K lists everything a
 result can do: run as administrator, open file location, copy the path or link, open a page in the browser profile
 it came from, close a window, forget a suggestion. Escape empties the text, then closes Pop and gives the window that
 was in front back its focus.
@@ -222,14 +224,17 @@ Uninstalling from Settings, Apps (or `mochi uninstall`) removes all of that, and
 unless you keep them.
 
 When Mochi crashes, it saves a report in `%LOCALAPPDATA%\MochiShell\crashes` and says so once at the next start.
-Tune, Crash reports lists them; Send opens a GitHub issue with the report filled in, for you to read and submit.
-Nothing is sent otherwise.
+Tune lists them under Crash reports. Review the local file first: Send opens GitHub with the report in the
+address, so GitHub receives the text immediately. The issue only becomes public if you submit it.
 
 ## `[glaze]`
 
+`colour` sets the surface. If an accent, caption or warning would blend into it, Mochi lightens or darkens
+that colour for contrast. This also applies to the colours exported from Tune.
+
 | Option | Default | Values |
 | --- | --- | --- |
-| `colour` | `"system"` | `system` (Windows dark or light mode), `dark`, `light`, `accent`, `wallpaper`, `"#rrggbb"` |
+| `colour` | `"system"` | `system` (Windows dark or light mode), `dark`, `light`, `accent`, `wallpaper`, `"#rrggbb"`. Accent and wallpaper colours tint the Windows light or dark background and highlight controls. A hex colour sets the shell background directly; Tune uses it as a tint. |
 | `surface` | `"glass"` | `glass`, `solid`, `transparent`: what pills and popovers are made of |
 | `radius` | `10` | 0 to 48 DIPs |
 | `gap` | `6` | 0 to 32 DIPs between pills |
@@ -252,7 +257,8 @@ letter, digit, `F1`–`F24` or a key name (`Space`, `Enter`, `Tab`, `Escape`, `L
 ```
 
 A shortcut of `""` means none: `"pop.open" = ""` leaves Alt+Space to other programs, and a profile can drop a
-shortcut this way.
+shortcut this way. Disabling Pop or removing the Blob from every Bar releases its shortcuts. Two active commands
+cannot share a shortcut, even if the modifiers are written in a different order.
 
 `mochi commands` lists every command. With the Bar focused, arrows (or Tab) move between pills, Enter or Space
 clicks, the menu key or Shift+F10 right-clicks, and Escape gives focus back to the window that had it.
@@ -374,6 +380,9 @@ Options for one Bit. A Bit's id is its kind's name (`clock`), or any name with `
 An action is a command (`power.lock`, `bit.clock.open`, `media.seek 0.5`), a link or settings page
 (`https://…`, `ms-settings:display`), or else a command line, run without a window.
 
+Copies of a Bit share one history or task list. If you place multiple ids of the same kind, use the same
+`keep`, `secrets` and `save` for Clipboard, `keep` and `save` for Pings, and `numbers` and `progress` for Tasks.
+
 ### clock
 
 | Option | Default |
@@ -381,14 +390,15 @@ An action is a command (`power.lock`, `bit.clock.open`, `media.seek 0.5`), a lin
 | `format` | the locale's short time, then `  ddd d MMM` |
 
 `format` uses Windows date and time pictures: `d dd ddd dddd M MM MMM MMMM yy yyyy h hh H HH m mm s ss t tt`, with
-text in single quotes kept as written. With `s` or `ss` the clock ticks every second. Left click opens a calendar
+text in single quotes kept as written. With `s` or `ss` the clock ticks every second. Left click shows the local
+time, UTC offset and full date above a calendar. The clock stays on today while you browse months
 (`bit.<id>.previous_month`, `bit.<id>.next_month`, `bit.<id>.today`); right click opens Windows' date and time
 settings. In the Blob its tab is called Calendar.
 
 ### window
 
-No options. Shows the window in front; left click offers minimise, maximise, keep on top and close; middle click
-closes it.
+No options. Shows the window in front, with a pin when it stays on top. Left click shows its app and window
+state and offers Minimise, Maximise or Restore, Keep on top or Unpin, and Close. Middle click closes it.
 
 ### media
 
@@ -396,7 +406,8 @@ closes it.
 | --- | --- | --- |
 | `lyrics` | `false` | `true` shows synced lyrics in the open look: the previous, current and next line |
 
-Shows what is playing; left click opens controls, a position slider that moves while the track plays, and the audio
+Shows what is playing; left click opens playback controls, a seek slider with elapsed time on the left and
+duration on the right, and the audio
 output devices (the default one filled; a click makes another the default for every use, as Windows' sound settings
 do, `media.output <id>`); middle click plays or pauses. In the Blob, a playing song is an activity.
 
@@ -411,9 +422,10 @@ do, `media.output <id>`); middle click plays or pauses. In the Blob, a playing s
 | `every` | `"15m"` | how often each link is fetched again; at least `1m` |
 
 A month with ‹ › and Today (`bit.<id>.previous_month`, `next_month`, `today`); days with events or reminders are
-marked, and clicking one (`bit.<id>.day 2026-12-24`) lists its events and reminders. Events with a link get a Join
+marked with a dot. Clicking a day (`bit.<id>.day 2026-12-24`) lists its events and reminders. Events with a link get a Join
 (Teams, Zoom, Meet, Webex) or Open button. Under the list, type a reminder in plain words and press Enter
-(`reminders.add`); a line under the field shows what it understood. The Bar shows the next event or reminder today.
+(`reminders.add`); a line under the field shows what it understood. If no time is recognised, Enter leaves the
+draft in place to correct. The Bar shows the next event or reminder today.
 
 Plain words, in English: `in 20 min`, `in 2 hours`, `in 3 days at 5pm`, `at 5pm`, `5:30 pm`, `17:00`, `noon`,
 `tomorrow`, `tonight`, `morning`, `afternoon`, `evening`, `friday`, `on fri`, `next monday`, `24 dec`, `dec 24`,
@@ -438,7 +450,8 @@ the first time.
 | `rounds` | `4` | 1 to 12: a long break after this many focus sessions |
 
 A timer (presets 1, 5, 10, 25 min, or type `90s`, `5m`, `1h 30m`, `25` = minutes), a stopwatch with laps, and focus
-sessions. Commands: `bit.<id>.start <length>`, `pause`, `resume`, `add <length>`, `reset`; `stopwatch_start`,
+sessions. The focus card shows the current round and how much time remains in each focus or break phase.
+Commands: `bit.<id>.start <length>`, `pause`, `resume`, `add <length>`, `reset`; `stopwatch_start`,
 `stopwatch_pause`, `stopwatch_lap`, `stopwatch_reset`; `focus_start`, `focus_skip`, `focus_stop`. What runs is a
 Blob activity; a finished timer and every focus phase change peek. The Bar shows the running time. Timers count
 only while Mochi runs.
@@ -452,8 +465,11 @@ only while Mochi runs.
 | `save` | `false` | `true` keeps the history between runs |
 
 The text copied, newest first: type to search, click an entry to copy it again (the Blob closes and the window you
-came from gets focus back, ready to paste), pin entries to keep them, remove them, or Clear the rest. The list shows
-12 at a time; search finds the others. Copying a secret back marks it so Windows' own and cloud clipboard history
+came from gets focus back, ready to paste), pin entries to keep them above Recent, remove them, or choose
+Clear unpinned. The list shows 12 at a time; use the arrows below the list to browse older entries.
+Search skips secrets and hides Clear unpinned so
+you don't delete entries outside the results.
+Copying a secret back marks it so Windows' own and cloud clipboard history
 skip it.
 
 Pinned entries (and with `save`, the whole history) are kept in `%LOCALAPPDATA%\MochiShell\clipboard.bin`,
@@ -470,8 +486,9 @@ encrypted for the Windows user (DPAPI). Text only: images and files are not reco
 | `quiet_in_fullscreen` | `true` | no peeks while a fullscreen app, a game or a presentation is in front |
 
 Windows' notifications, grouped by app with the newest app first (three each; `N more` shows the rest). Click one to
-open its app, `×` to dismiss it from Windows' notification centre, `Clear` to dismiss them all; dismissed ones move
-to `History`, where search finds them and `×` forgets them. A notification with a login code (4 to 8 digits, or a
+open its app, `×` to dismiss it from Windows' notification centre, `Clear all` to dismiss them all; dismissed ones move
+to `History`, where search finds them and `×` forgets them. Use `Show older` to see more results. Bulk clearing
+is hidden while searching. A notification with a login code (4 to 8 digits, or a
 short code of capitals and digits, in a text that mentions a code) gets a Copy button, in the list and in its peek.
 The bell beside an app's name stops its peeks (it stays in the list); the eye hides it from Mochi altogether
 (Windows still shows it). `Apps` lists the apps given a rule, with `Show again`. Rules are commands too:
@@ -496,7 +513,9 @@ the answer is kept in Settings › Privacy & security › Notifications. Rules a
 
 No options. A stash for files, folders, text, links and pictures, in named pockets. Drag things onto the Blob: it
 opens on the Pocket tab, and a drop puts them in the pocket shown. Drag an item (or `All files`) out of the tab into
-a folder or an app. The Copy / Move switch decides what dragging files out does; text and links are always copied,
+a folder or an app. Drag from the name or its detail; the × on the right removes the item from Pocket.
+Use the arrows below the list to browse ten items at a time.
+The Copy / Move switch decides what dragging files out does; text and links are always copied,
 and with Move they leave the pocket once dropped. Click an item to open it (text is copied instead).
 
 Without a mouse: `Paste` puts what is on the clipboard in the pocket; Enter on a text copies it, and Enter on
@@ -519,12 +538,15 @@ Blob; on the Bar, the Pocket Bit's popover offers the same items with clicks, Pa
 | `every` | `"2s"` | at least `500ms` |
 | `show` | `["cpu", "memory"]` | any of `cpu`, `memory`, `network` |
 
+CPU and memory meters use the warning colour at 90% or higher. Open System to see memory used and total,
+download and upload rates, and a shortcut to Task Manager. The Bar's network reading shows download speed.
 The system service samples only while a Bar showing this Bit is visible.
 
 ### power
 
-No options. Shows the battery when there is one; left click offers lock, sleep, hibernate, restart, shut down and
-sign out; right click opens Windows' power settings.
+No options. The Bar shows a power icon or the battery level, with a warning at 20% or less on battery.
+Left click shows the current power mode when available, charging and saver status, and controls for lock, sleep,
+hibernate, restart, shut down, sign out and Mochi settings. Right click opens Windows' power settings.
 
 ### status
 
@@ -539,8 +561,9 @@ connection; dimmed without internet), a shield while a VPN is connected, the vol
 battery with its percentage when there is one; the tooltip says the same in words. The wheel changes the volume.
 Left click opens the Panel:
 
-- **Tiles**, three to a row: a glyph, a name and a line saying what it is at (the network, `Off`, `2 connected`),
-  filled in the accent colour when on. A click switches it with an explicit command (`network.wifi off` when Wi-Fi is
+- **Header**: battery level and charging or saver status when available, and a shortcut to Windows settings.
+- **Tiles**, two to a row: the icon, name and state (the network, `Off`, `2 connected`) share a click target,
+  tinted in the accent colour when on. A click switches it with an explicit command (`network.wifi off` when Wi-Fi is
   on). Wi-Fi, Bluetooth and VPN have a chevron beside them that opens their page; Project and Power mode open their
   page with the click itself, and so does VPN when there are several and none is connected. Tiles for what this PC
   lacks (no Wi-Fi adapter, no Bluetooth, no VPN set up, nothing to share a hotspot from, one screen for Project, no
@@ -548,8 +571,7 @@ Left click opens the Panel:
 - **Sliders**: the volume with a mute button and a chevron into the Sound page; the microphone with its mute button;
   the first screen's brightness, with a chevron into a page with every screen when there are several. A slider shows
   only when Windows reports it (an external screen needs DDC/CI).
-- **Footer**: the battery (with Charging or Saver on), Lock, Sleep, Restart, Shut down, Sign out, and Windows'
-  settings.
+- **Footer**: labelled buttons for Lock, Sleep, Restart, Shut down and Sign out.
 
 Pages (`bit.<id>.page <name>`, back with `bit.<id>.back`) have a back button, their title, their switch, a list and
 a More settings link to Windows' own page:
@@ -635,12 +657,14 @@ every command. Nothing is sent online; the commands in `check` run as you wrote 
 The taskbar's apps: pinned ones first in your order, then the others as they started. Each is its icon, with a
 badge (such as an unread count) in its corner and a line under it: none when it is only pinned, muted when it runs,
 in the accent colour when one of its windows is in front, and a progress bar while it reports progress (muted when
-paused or busy, warning-coloured on an error). A window asking for attention tints its app.
+paused or busy, warning-coloured on an error). An extra dot marks multiple windows when no progress is showing.
+A window asking for attention tints its app.
 
 Left click starts the app, brings up its window (or minimises it when it is already in front), or lists its windows
 with live previews and a close button each. Middle click starts another window. Right click lists the app's jump
 list (its tasks and recent or pinned files), then starts it, pins or unpins it, and closes its windows. Resting the
-pointer on an app previews its windows; drag an app along the Bar to move it. Commands: `tasks.activate <window>`,
+pointer on an app shows its window count and previews up to four windows; drag an app along the Bar to move it.
+Commands: `tasks.activate <window>`,
 `tasks.launch`, `tasks.pin`, `tasks.unpin`, `tasks.move <position>`, `tasks.close`, `tasks.jumplist` and
 `tasks.jump <id>` (each with the app's key last), and `tasks.number [new] <1-10>`.
 
@@ -655,9 +679,10 @@ No options. The notification area: icons you keep on the Bar, then a chevron tha
 Clicks go to the icon's app as they are (left, right, middle); resting the pointer on an icon shows its tip, unless
 the app shows its own pop-up. Drag icons along the Bar to reorder them.
 
-Crumbs has a search (by tip and app), and a row per icon: the icon (clicked like on the Bar), where it shows (On Bar,
-On Bar when active: for a minute after its icon or tip changes, In Crumbs: the default), move up and down, and its
-name. Use Windows' tray (`tray.windows`) hands the icons back to Windows' own taskbar, showing it if Mochi hid it;
+Crumbs shows how many icons are on the Bar and searches by tip and app. Click or drag an icon or its name just
+as on the Bar. Beside it, choose On Bar (pin), When active (stopwatch, for a minute after its icon or tip changes),
+or Crumbs only (crossed-out eye, the default). The arrows move the icon up or down.
+Use Windows' tray (`tray.windows`) hands the icons back to Windows' own taskbar, showing it if Mochi hid it;
 the Bar then shows one Windows tray button that takes them back (`tray.mochi`). Commands, each with the icon's key
 last: `tray.click <left|right|middle|double|key>`, `tray.hover <on|off>`, `tray.rule <always|active|never>`,
 `tray.move <position>`.

@@ -160,18 +160,23 @@ impl Bit for Status {
 
     fn update(&mut self, event: &Event) -> bool {
         let state = &mut self.state;
-        match event {
+        let changed = match event {
             Event::Network(network) => set(&mut state.network, network),
             Event::Bluetooth(bluetooth) => set(&mut state.bluetooth, bluetooth),
             Event::Display(display) => set(&mut state.display, display),
             Event::Audio(audio) => set(&mut state.audio, audio),
             Event::Power(power) => set(&mut state.power, power),
-            Event::Output { key, result } => self.custom_result(key, result),
+            Event::Output { key, result } => return self.custom_result(key, result),
             Event::Command(invocation) if invocation.name == format!("bit.{}.open", self.id) => {
-                self.page.take().is_some()
+                return self.page.take().is_some();
             }
-            _ => false,
+            _ => return false,
+        };
+        // Losing a device returns to the grid. Reconnecting it should not reopen its page over the user's work.
+        if changed && self.page.is_some_and(|page| !state.has_page(page)) {
+            self.page = None;
         }
+        changed
     }
 
     fn closed(&self) -> Node {
@@ -364,7 +369,48 @@ mod tests {
         bit.command("page", Some("wifi"));
         let open = bit.open().unwrap();
         assert!(open.texts().contains(&"Home 5G"), "the network in use shows without the list");
+        assert!(!open.texts().contains(&"Connected · Open"), "security is unknown without a scan");
         assert!(does(&open).contains(&"ms-settings:privacy-location".to_string()));
+    }
+
+    #[test]
+    fn wifi_shows_a_long_scan_without_duplicating_the_current_network() {
+        let mut bit = bit("");
+        let networks = (0..15)
+            .map(|i| WifiNetwork {
+                ssid: format!("Cafe {i}"),
+                signal: 80,
+                secured: true,
+                known: false,
+                connected: false,
+            })
+            .collect();
+        let wifi = WifiState { on: true, connected: Some("Cafe 3".into()), networks, ..WifiState::default() };
+        bit.update(&Event::Network(NetworkState { wifi: Some(wifi), ..NetworkState::default() }));
+        bit.command("page", Some("wifi"));
+        let open = bit.open().unwrap();
+        assert_eq!(open.texts().iter().filter(|&&s| s == "Cafe 3").count(), 1);
+        assert!(does(&open).contains(&command("network.connect Cafe 14")));
+        assert!(!does(&open).contains(&command("network.connect Cafe 3")));
+    }
+
+    #[test]
+    fn microphone_only_has_sound_settings_and_does_not_reopen_after_reconnecting() {
+        let mut bit = bit("sliders = [\"microphone\"]");
+        let microphone = Event::Audio(AudioState {
+            input: Some(VolumeLevel { level: 0.73, muted: false }),
+            inputs: vec![AudioDevice { name: "USB microphone".into(), id: "mic".into() }],
+            ..AudioState::default()
+        });
+        bit.update(&microphone);
+        let grid = bit.open().unwrap();
+        assert!(grid.texts().contains(&"73%"));
+        assert!(does(&grid).contains(&command("bit.status.page sound")));
+        assert!(bit.command("page", Some("sound")));
+        assert!(does(&bit.open().unwrap()).contains(&command("audio.input mic")));
+        bit.update(&Event::Audio(AudioState::default()));
+        bit.update(&microphone);
+        assert!(bit.open().unwrap().texts().contains(&"73%"));
     }
 
     #[test]

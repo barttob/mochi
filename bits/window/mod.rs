@@ -113,6 +113,25 @@ mod tests {
     }
 
     #[test]
+    fn controls_follow_size_and_pin_changes_without_repeating_the_app() {
+        let mut bit = bit();
+        let Event::Foreground(Some(mut window)) = (KIND.sample)().remove(0) else { unreachable!() };
+        bit.update(&Event::Foreground(Some(window.clone())));
+        let before = bit.open().unwrap();
+        assert!(before.texts().contains(&"Restore") && before.texts().contains(&"Keep on top"));
+        window.maximised = false;
+        window.topmost = true;
+        window.title.clear();
+        bit.update(&Event::Foreground(Some(window)));
+        let after = bit.open().unwrap();
+        let texts = after.texts();
+        assert_eq!(texts.iter().filter(|&&text| text == "Code").count(), 1);
+        assert!(texts.contains(&"Maximise") && texts.contains(&"Unpin"));
+        assert_eq!(bit.tooltip().as_deref(), Some("Code\nOn top"));
+        assert_eq!(before.actions(), after.actions());
+    }
+
+    #[test]
     fn rejects_options() {
         let locale = mochi_core::time::LocaleNames::english();
         let options: Options = toml::from_str("x = 1").unwrap();

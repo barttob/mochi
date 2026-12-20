@@ -2,7 +2,9 @@
 
 Mochi is a native Rust desktop shell for Windows 11. This file says what to build, in which order, and how to tell that each phase is finished.
 
-**Current phase: 1, Bar and the first Bits**
+**Current status: alpha.** The Bar, Blob, Pop and Phase 4 taskbar features are implemented, along with
+Tune profiles and Flavours. Earlier testing and release gates are still open. Poke and the Phase 5 surfaces
+are not built yet.
 
 ## Overview
 
@@ -24,7 +26,7 @@ The weeks are rough estimates for one experienced Rust developer working full ti
 - Pocket, Puff and the larger Bits need the Blob.
 - Box needs Pop's app index. Spread needs the window list built for Tasks.
 - Hiding the Windows taskbar for users (phase 4) needs Bounce, which is proven in phase 0.
-- Mods and Flavours need a stable config format, so they come last.
+- Flavours use the existing settings format. Mods still need a stable interface.
 
 ## Rules for every change
 

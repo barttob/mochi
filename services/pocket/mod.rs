@@ -28,20 +28,15 @@ pub(crate) fn start(sink: Sink) -> Pocket {
 }
 
 fn run(inbox: &Inbox<ServiceCommand>, sink: &Sink) {
-    let (path, folder) = match store::state_dir() {
-        Ok(dir) => (Some(dir.join("pocket.txt")), Some(dir.join("pocket"))),
+    let mut path = match store::state_dir() {
+        Ok(dir) => Some(dir.join("pocket.txt")),
         Err(error) => {
             eprintln!("mochi: no state folder for the pocket: {error}");
-            (None, None)
+            None
         }
     };
-    let mut pockets = match &path {
-        Some(path) => pockets::load(path, folder.clone()).unwrap_or_else(|error| {
-            eprintln!("mochi: cannot read the pocket: {error}");
-            Pockets::new(folder)
-        }),
-        None => Pockets::new(folder),
-    };
+    let mut pockets = store::load(&mut path, |path| pockets::load(path, Some(path.with_file_name("pocket"))))
+        .unwrap_or_else(|| Pockets::new(None));
     if !sink.send(Event::Pocket(pockets.state())) {
         return;
     }
@@ -89,7 +84,7 @@ fn run(inbox: &Inbox<ServiceCommand>, sink: &Sink) {
             continue;
         }
         if let Some(path) = &path
-            && let Err(error) = store::write_atomically(path, pockets.to_text().as_bytes())
+            && let Err(error) = pockets.save(path)
         {
             eprintln!("mochi: cannot save the pocket: {error}");
         }

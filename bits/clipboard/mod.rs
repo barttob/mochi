@@ -39,7 +39,13 @@ pub const KIND: Kind = Kind {
 
 fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionError> {
     let config = config::Config::read(options)?;
-    Ok(Box::new(Clipboard { id: ctx.id.to_string(), config, entries: Vec::new(), search: String::new() }))
+    Ok(Box::new(Clipboard {
+        id: ctx.id.to_string(),
+        config,
+        entries: Vec::new(),
+        search: String::new(),
+        page: Default::default(),
+    }))
 }
 
 struct Clipboard {
@@ -48,6 +54,7 @@ struct Clipboard {
     /// Newest first, as the service sends them.
     entries: Vec<ClipEntry>,
     search: String,
+    page: crate::pages::Page,
 }
 
 impl Bit for Clipboard {
@@ -68,7 +75,7 @@ impl Bit for Clipboard {
             }
             // Opening starts with a fresh search.
             Event::Command(invocation) if invocation.name == format!("bit.{}.open", self.id) => {
-                !std::mem::take(&mut self.search).is_empty()
+                self.page.set(0) | !std::mem::take(&mut self.search).is_empty()
             }
             _ => false,
         }
@@ -79,15 +86,17 @@ impl Bit for Clipboard {
     }
 
     fn open(&self) -> Option<Node> {
-        Some(view::open(&self.id, &self.search, &self.entries))
+        Some(view::open(&self.id, &self.search, &self.entries, &self.page))
     }
 
     fn command(&mut self, name: &str, arg: Option<&str>) -> bool {
         match name {
+            "page" => self.page.select(arg),
             "search" => {
                 let search = arg.unwrap_or_default();
                 let changed = self.search != search;
                 if changed {
+                    self.page.set(0);
                     self.search = search.to_string();
                 }
                 changed
@@ -140,17 +149,16 @@ mod tests {
     fn open_lists_pinned_first_and_hides_secrets() {
         let open = sampled().open().unwrap();
         let texts = open.texts();
-        assert_eq!(texts[0], "Clear");
-        assert_eq!(texts[1..3], ["09:02", "bt@example.com"]);
+        assert_eq!(texts[..5], ["Clear unpinned", "Pinned", "bt@example.com", "09:02", "Recent"]);
         assert!(texts.contains(&view::HIDDEN) && texts.contains(&"Meeting notes"));
         assert!(!texts.iter().any(|t| t.contains("ship the Blob")));
         let actions = open.actions();
         assert_eq!(actions[..2], [Action::command("bit.clip.search"), Action::command("clipboard.clear")]);
         assert_eq!(
             actions[2..5],
-            [command("clipboard.unpin", 1), command("clipboard.remove", 1), command("clipboard.copy", 1)]
+            [command("clipboard.copy", 1), command("clipboard.unpin", 1), command("clipboard.remove", 1)]
         );
-        assert_eq!(actions[5], command("clipboard.pin", 5));
+        assert_eq!(actions[6], command("clipboard.pin", 5));
     }
 
     #[test]
@@ -160,6 +168,7 @@ mod tests {
         assert!(!bit.command("search", Some("MEETING")));
         let open = bit.open().unwrap();
         assert!(open.texts().contains(&"Meeting notes") && !open.texts().contains(&view::HIDDEN));
+        assert!(!open.actions().contains(&Action::command("clipboard.clear")));
         assert!(bit.command("search", Some("zzz")));
         assert!(bit.open().unwrap().texts().contains(&"Nothing matches"));
         assert!(bit.update(&Event::Command(Invocation::new("bit.clip.open"))));
@@ -168,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn says_how_many_more_match() {
+    fn pages_through_history_and_restarts_at_the_first_match() {
         let mut bit = bit("");
         let entries = (1..=15)
             .rev()
@@ -181,15 +190,21 @@ mod tests {
             })
             .collect();
         bit.update(&Event::Clipboard(entries));
-        assert_eq!(bit.open().unwrap().texts().last(), Some(&"3 more · search to find them"));
+        assert!(bit.open().unwrap().actions().contains(&command("bit.clip.page", 1)));
+        assert!(bit.command("page", Some("1")));
+        assert!(bit.open().unwrap().actions().contains(&command("clipboard.copy", 1)));
+        bit.command("search", Some("entry"));
+        assert!(bit.open().unwrap().actions().contains(&command("clipboard.copy", 15)));
         bit.command("search", Some("entry 1"));
-        assert_eq!(bit.open().unwrap().texts().last(), Some(&"entry 1"));
+        let results = bit.open().unwrap();
+        assert!(results.texts().contains(&"entry 1"));
+        assert!(!results.actions().contains(&command("clipboard.copy", 9)));
     }
 
     #[test]
     fn empty_history() {
         let open = bit("").open().unwrap();
-        assert_eq!(open.texts(), ["Nothing copied yet"]);
+        assert!(open.texts().contains(&"Nothing copied yet"));
         assert_eq!(open.actions(), [Action::command("bit.clip.search")]);
     }
 }

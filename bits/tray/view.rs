@@ -4,52 +4,87 @@
 use mochi_core::command::Action;
 use mochi_core::events::{TrayIcon, TrayRule, TrayState};
 use mochi_glaze::TextSize;
-use mochi_ui::ItemState;
-use mochi_ui::{Align, Node, Tone, glyph};
+use mochi_ui::node::GroupStyle;
+use mochi_ui::{Align, ItemState, ListItem, Node, Tone, glyph};
 
 use super::logic;
 
-const ICON: f32 = 16.0;
-const SEARCH_WIDTH: f32 = 240.0;
+const WIDTH: f32 = 376.0;
+const NAME_WIDTH: f32 = 134.0;
+
+fn tile(content: Node) -> Node {
+    Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(content) }
+}
+
+fn caption(text: impl Into<String>) -> Node {
+    Node::text(text).size(TextSize::Caption).tone(Tone::Muted).into()
+}
+
+fn face(icon: &TrayIcon, size: f32) -> Node {
+    match icon.icon {
+        Some(handle) => Node::AppIcon { icon: handle, size },
+        None => Node::Badged {
+            base: Box::new(Node::Spacer(size)),
+            badge: Box::new(Node::icon_sized(glyph::APP, TextSize::Caption, Tone::Muted)),
+        },
+    }
+}
+
+fn summary(state: &TrayState) -> String {
+    let visible = state.icons.iter().filter(|icon| logic::on_bar(icon)).count();
+    format!("{visible} on Bar · {} total", state.icons.len())
+}
+
+pub fn crumbs_peek(state: &TrayState) -> Node {
+    Node::row([
+        tile(Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Accent)),
+        Node::column([Node::text("Crumbs").bold().into(), caption(summary(state))]),
+    ])
+}
 
 pub fn closed(state: &TrayState) -> Node {
     if state.windows_tray {
         let content = Node::row([Node::icon(glyph::TRAY), Node::text("Windows tray").tone(Tone::Muted).into()]);
         return Node::item(content, logic::WINDOWS_TRAY, "Windows tray", ItemState::Plain);
     }
-    let mut items: Vec<Node> = logic::bar_icons(state).into_iter().map(|i| item(i, &i.key)).collect();
-    items.push(Node::item(Node::icon(glyph::CHEVRON_DOWN), logic::CRUMBS, "Crumbs: every tray icon", ItemState::Plain));
+    let mut items: Vec<_> = logic::bar_icons(state)
+        .into_iter()
+        .map(|icon| Node::item(face(icon, 16.0), &icon.key, logic::name(icon), ItemState::Plain))
+        .collect();
+    let chevron = Node::icon_sized(glyph::CHEVRON_DOWN, TextSize::Caption, Tone::Normal);
+    items.push(Node::item(Node::segments(chevron), logic::CRUMBS, "Crumbs: every tray icon", ItemState::Plain));
     Node::Row { children: items, gap: Some(2.0) }
-}
-
-/// The icon (or the app glyph) as an item keyed `key`.
-fn item(icon: &TrayIcon, key: &str) -> Node {
-    let content = match icon.icon {
-        Some(handle) => Node::AppIcon { icon: handle, size: ICON },
-        None => Node::icon_sized(glyph::APP, TextSize::Caption, Tone::Normal),
-    };
-    Node::item(content, key, logic::name(icon), ItemState::Plain)
 }
 
 /// The tip, one text per line, or the app's name.
 pub fn peek(icon: &TrayIcon) -> Node {
-    let lines: Vec<Node> = icon
+    let mut lines: Vec<Node> = icon
         .tip
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .map(|l| Node::text(l).max_width(360.0).into())
+        .enumerate()
+        .map(|(index, line)| {
+            let text = Node::text(line).max_width(360.0);
+            if index == 0 { text.bold().into() } else { text.tone(Tone::Muted).into() }
+        })
         .collect();
     if lines.is_empty() {
-        return Node::text(&icon.app).into();
+        lines.push(Node::text(&icon.app).bold().max_width(360.0).into());
     }
-    Node::Column { children: lines, gap: Some(2.0), align: Align::Start }
+    Node::Row {
+        children: vec![tile(face(icon, 20.0)), Node::Column { children: lines, gap: Some(2.0), align: Align::Start }],
+        gap: Some(10.0),
+    }
 }
 
 pub fn windows_tray_peek() -> Node {
-    Node::column([
-        Node::text("Windows has the tray now").bold().into(),
-        Node::text("Click to bring the icons back to Mochi").tone(Tone::Muted).into(),
+    Node::row([
+        tile(Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Accent)),
+        Node::column([
+            Node::text("Windows has the tray now").bold().into(),
+            caption("Click to bring the icons back to Mochi"),
+        ]),
     ])
 }
 
@@ -57,36 +92,79 @@ pub fn windows_tray_peek() -> Node {
 pub fn open(id: &str, search: &str, state: &TrayState) -> Node {
     if state.windows_tray {
         return Node::column([
-            Node::text("Windows' own tray has the icons now").tone(Tone::Muted).into(),
-            Node::button(Node::text("Use Mochi's tray").into(), "Use Mochi's tray", Action::command("tray.mochi")),
+            Node::text("Crumbs").size(TextSize::Title).bold().into(),
+            Node::card(Node::row([
+                tile(Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Accent)),
+                Node::text("Windows' own tray has the icons now").into(),
+            ])),
+            Node::Button {
+                content: Box::new(Node::text("Use Mochi's tray").bold().into()),
+                label: "Use Mochi's tray".into(),
+                action: Action::command("tray.mochi"),
+                filled: true,
+            },
         ]);
     }
-    let mut rows = vec![Node::input(search, "Search icons", format!("bit.{id}.search"), SEARCH_WIDTH)];
-    let found = logic::found(state, search);
-    if found.is_empty() {
+    let mut rows = vec![
+        Node::Wrap {
+            children: vec![Node::text("Crumbs").size(TextSize::Title).bold().into(), tile(caption(summary(state)))],
+            gap: Some(10.0),
+        },
+        Node::input(search, "Search tray icons", format!("bit.{id}.search"), WIDTH),
+    ];
+    let mut found = logic::found(state, search).peekable();
+    if found.peek().is_none() {
         let empty = if state.icons.is_empty() { "No tray icons yet" } else { "No icon matches" };
-        rows.push(Node::text(empty).tone(Tone::Muted).into());
+        let glyph = if state.icons.is_empty() { glyph::TRAY } else { glyph::SEARCH };
+        rows.push(Node::card(Node::row([
+            tile(Node::icon_sized(glyph, TextSize::Body, Tone::Accent)),
+            Node::text(empty).tone(Tone::Muted).into(),
+        ])));
+    } else {
+        rows.push(Node::card(Node::Column {
+            children: found.map(|(index, icon)| row(icon, index, state.icons.len())).collect(),
+            gap: Some(10.0),
+            align: Align::Start,
+        }));
     }
-    rows.extend(found.iter().map(|icon| row(state, icon)));
     rows.push(Node::button(
-        Node::text("Use Windows' tray").into(),
+        Node::row([
+            Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Accent),
+            Node::text("Use Windows' tray").into(),
+        ]),
         "Hand the tray back to Windows",
         Action::command("tray.windows"),
     ));
-    Node::Column { children: rows, gap: Some(4.0), align: Align::Start }
+    Node::Column { children: rows, gap: Some(10.0), align: Align::Start }
 }
 
-/// The icon (clicked as on the Bar), its rule, up and down, then its name: buttons first so they line up.
-fn row(state: &TrayState, icon: &TrayIcon) -> Node {
+/// The app and its rule share the tray item's clicks, hover and drag. Keep rule and move controls separate.
+fn row(icon: &TrayIcon, index: usize, count: usize) -> Node {
     let key = &icon.key;
+    let name = logic::name(icon);
+    let status = match icon.rule {
+        TrayRule::Always => "On Bar",
+        TrayRule::Active if icon.recent => "When active · on Bar",
+        TrayRule::Active => "When active",
+        TrayRule::Never => "Crumbs only",
+    };
+    let labels = Node::Column {
+        children: vec![
+            Node::Row { children: vec![Node::Spacer(0.0), Node::Spacer(0.0)], gap: Some(NAME_WIDTH) },
+            Node::text(name).bold().max_width(NAME_WIDTH).into(),
+            Node::text(status).size(TextSize::Caption).tone(Tone::Muted).max_width(NAME_WIDTH).into(),
+        ],
+        gap: Some(0.0),
+        align: Align::Start,
+    };
+    let app = Node::Row { children: vec![face(icon, 20.0), labels], gap: Some(8.0) };
+    let app = Node::item(app, format!("{}{key}", logic::IN_CRUMBS), name, ItemState::Plain);
     let rule = |rule: TrayRule, glyph: char, label: &str| Node::Button {
-        content: Box::new(Node::icon(glyph)),
+        content: Box::new(Node::icon_sized(glyph, TextSize::Caption, Tone::Muted)),
         action: logic::rule(key, rule),
-        label: label.to_string(),
+        label: format!("{name}: {label}"),
         filled: icon.rule == rule,
     };
-    let index = state.icons.iter().position(|i| i.key == *key).unwrap_or_default();
-    let last = state.icons.len().saturating_sub(1);
     let rules = Node::Row {
         children: vec![
             rule(TrayRule::Always, glyph::PIN, "On Bar"),
@@ -95,17 +173,29 @@ fn row(state: &TrayState, icon: &TrayIcon) -> Node {
         ],
         gap: Some(2.0),
     };
+    let arrow = |glyph, direction: &str, target| {
+        if let Some(position) = target {
+            Node::button(
+                Node::icon_sized(glyph, TextSize::Caption, Tone::Normal),
+                format!("Move {name} {direction}"),
+                logic::move_to(key, position),
+            )
+        } else {
+            // Keep the column aligned without putting a no-op button in the keyboard order.
+            Node::List(vec![ListItem {
+                content: Node::icon_sized(glyph, TextSize::Caption, Tone::Muted),
+                action: None,
+                label: String::new(),
+                selected: false,
+            }])
+        }
+    };
     let moves = Node::Row {
         children: vec![
-            Node::icon_button(glyph::ARROW_UP, "Move up", logic::move_to(key, index.saturating_sub(1))),
-            Node::icon_button(glyph::ARROW_DOWN, "Move down", logic::move_to(key, (index + 1).min(last))),
+            arrow(glyph::ARROW_UP, "up", index.checked_sub(1)),
+            arrow(glyph::ARROW_DOWN, "down", (index + 1 < count).then_some(index + 1)),
         ],
         gap: Some(2.0),
     };
-    Node::row([
-        item(icon, &format!("{}{key}", logic::IN_CRUMBS)),
-        rules,
-        moves,
-        Node::text(logic::name(icon)).max_width(150.0).into(),
-    ])
+    Node::Wrap { children: vec![app, Node::segments(rules), moves], gap: Some(6.0) }
 }

@@ -18,7 +18,7 @@ use mochi_windows::paint::{TextMeasurer, render_png};
 use crate::args::RenderOptions;
 
 /// Padding around a pill and a popover's content, as on the Bar.
-const PILL_PAD: f32 = 10.0;
+const PILL_PAD: f32 = mochi_bar::geometry::PILL_PAD;
 const POPOVER_PAD: f32 = 14.0;
 const MAX_WIDTH: f32 = 420.0;
 /// The Blob as it sits in the default Bar's gap: a pill 28 DIPs tall and 160 wide, in its 560 by 560 window.
@@ -132,17 +132,24 @@ pub fn sample_look(kind: &Kind, open: bool, page: Option<&str>, theme: &Theme, m
 /// The Blob's four looks with sample Bits: a song and a live Custom Bit side by side, a text peek and a
 /// notification's peek, and the media tab open. Each with its box and its laid-out content.
 pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mode, Boxed, Laid)> {
-    let media = sample_bit(&mochi_bits::media::KIND, Options::new()).expect("media");
+    let mut media_options = Options::new();
+    media_options.insert("lyrics".into(), true.into());
+    let media = sample_bit(&mochi_bits::media::KIND, media_options).expect("media");
     let mut live = Options::new();
     live.insert("live".into(), true.into());
     let custom = sample_bit(&mochi_bits::custom::KIND, live).expect("custom");
-    let clock = sample_bit(&mochi_bits::clock::KIND, Options::new()).expect("clock");
     let sourced = |id: &str, bit: &dyn Bit| Sourced { id: Some(id.into()), activity: bit.live().expect("live") };
     let activities = [sourced("media", media.as_ref()), sourced("custom", custom.as_ref())];
-    let tabs = [("media".to_string(), media.title()), ("clock".to_string(), clock.title())];
+    let tabs = [
+        view::Tab { id: "media", kind: "media", title: media.title() },
+        view::Tab { id: "calendar", kind: "calendar", title: "Calendar".into() },
+        view::Tab { id: "timers", kind: "timers", title: "Timers".into() },
+        view::Tab { id: "clipboard", kind: "clipboard", title: "Clipboard".into() },
+        view::Tab { id: "pocket", kind: "pocket", title: "Pocket".into() },
+    ];
     let ping = Sourced { id: Some("pings".into()), activity: ping_peek() };
     let looks = [
-        ("rest", Mode::Rest, view::line()),
+        ("rest", Mode::Rest, view::line(Some(tabs[0].kind), tabs.len(), 0, BLOB_REST_WIDTH)),
         ("live", Mode::Live, view::live(&activities)),
         ("peek", Mode::Peek, view::peek(&Sourced { id: None, activity: view::text_peek("Download finished") })),
         ("peek-ping", Mode::Peek, view::peek(&ping)),
@@ -180,11 +187,12 @@ fn ping_peek() -> mochi_bits::Activity {
 
 fn render_blob(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
-    for (name, _, boxed, laid) in blob_looks(theme, measure) {
+    for (name, mode, boxed, laid) in blob_looks(theme, measure) {
         let bounds = RectF::new(0.0, 0.0, boxed.width, boxed.height);
         let mut ops =
             vec![DrawOp::Fill { rect: bounds, radius: boxed.radius, colour: theme.palette.surface.with_alpha(255) }];
         ops.extend(laid.ops.into_iter().map(|op| op.offset(boxed.offset.0, boxed.offset.1)));
+        ops.push(view::rim(bounds, boxed.radius, mode, false, &theme.palette));
         let path = out.join(format!("blob-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, boxed.width, boxed.height, scale, None, &path)?;
         paths.push(path);
@@ -200,7 +208,7 @@ pub fn puff_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(String, Laid)> {
         if looks.iter().any(|(n, _)| n == &name) {
             name.push_str("-2");
         }
-        looks.push((name, layout(&mochi_puff::view::look(&news), MAX_WIDTH, theme, measure)));
+        looks.push((name, layout(&mochi_puff::view::look(&news), mochi_puff::view::WIDTH, theme, measure)));
     }
     looks
 }
@@ -208,11 +216,18 @@ pub fn puff_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(String, Laid)> {
 fn render_puff(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     for (name, laid) in puff_looks(theme, measure) {
-        let (w, h) = (laid.width + 2.0 * POPOVER_PAD, laid.height + 2.0 * PILL_PAD);
+        let pad = mochi_puff::PAD;
+        let (w, h) = (laid.width + 2.0 * pad, laid.height + 2.0 * pad);
         let bounds = RectF::new(0.0, 0.0, w, h);
         let mut ops =
             vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: theme.palette.surface.with_alpha(255) }];
-        ops.extend(laid.ops.into_iter().map(|op| op.offset(POPOVER_PAD, PILL_PAD)));
+        ops.extend(laid.ops.into_iter().map(|op| op.offset(pad, pad)));
+        ops.push(DrawOp::Stroke {
+            rect: bounds.inset(0.5),
+            radius: theme.radius,
+            colour: theme.palette.border,
+            width: 1.0,
+        });
         let path = out.join(format!("puff-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, w, h, scale, None, &path)?;
         paths.push(path);
@@ -264,12 +279,13 @@ fn render(
 ) -> crate::Result<Option<PathBuf>> {
     let Some(laid) = sample_look(kind, open, page, theme, measure) else { return Ok(None) };
     let pad = if open { POPOVER_PAD } else { PILL_PAD };
-    let (w, h) = (laid.width + 2.0 * pad, laid.height + if open { 2.0 * pad } else { 8.0 });
+    let (w, h) = (laid.width + 2.0 * pad, if open { laid.height + 2.0 * pad } else { BLOB_BASE });
     let bounds = RectF::new(0.0, 0.0, w, h);
     let radius = if open { theme.radius } else { theme.radius.min(h / 2.0) };
     let mut ops = vec![DrawOp::Fill { rect: bounds, radius, colour: theme.palette.surface.with_alpha(255) }];
     let dy = if open { pad } else { ((h - laid.height) / 2.0).round() };
     ops.extend(laid.ops.into_iter().map(|op| op.offset(pad, dy)));
+    ops.push(DrawOp::Stroke { rect: bounds.inset(0.5), radius, colour: theme.palette.border, width: 1.0 });
     let suffix = match (open, page) {
         (true, Some(page)) => format!("-open-{}", page.replace('_', "-")),
         (true, None) => "-open".to_string(),
@@ -339,6 +355,75 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn full_clipboard_page_keeps_copy_actions_and_next_page_reachable() {
+        use mochi_core::events::{ClipEntry, Event};
+        let measure = TextMeasurer::new().unwrap();
+        let theme = sample_theme(Scheme::Dark);
+        let mut bit = sample_bit(&mochi_bits::clipboard::KIND, Options::new()).unwrap();
+        let entries = (1..=13)
+            .map(|id| ClipEntry {
+                id,
+                text: "Long preview ".repeat(20),
+                copied: Default::default(),
+                secret: false,
+                pinned: id == 1,
+            })
+            .collect();
+        bit.update(&Event::Clipboard(entries));
+        let laid = paged_tab(bit.as_ref(), &theme, &measure);
+        assert_eq!(laid.hits.iter().filter(|hit| hit.label.starts_with("Copy ")).count(), 12);
+        assert_eq!(laid.hits.iter().filter(|hit| hit.label == "Remove").count(), 12);
+    }
+
+    #[test]
+    fn full_pocket_page_keeps_drag_targets_separate_from_remove() {
+        use mochi_core::events::{Event, PocketItem, PocketKind, PocketState};
+        let measure = TextMeasurer::new().unwrap();
+        let theme = sample_theme(Scheme::Dark);
+        let mut bit = sample_bit(&mochi_bits::pocket::KIND, Options::new()).unwrap();
+        let items = (1..=11)
+            .map(|id| PocketItem {
+                id,
+                kind: PocketKind::File,
+                value: format!(r"C:\Long folder name\Long filename for the preview {id}.txt"),
+                missing: false,
+                saved: false,
+            })
+            .collect();
+        bit.update(&Event::Pocket(PocketState {
+            pockets: vec![("Desk".into(), 11), ("Trip".into(), 0)],
+            items,
+            ..Default::default()
+        }));
+        let laid = paged_tab(bit.as_ref(), &theme, &measure);
+        let mut pairs = 0;
+        for pair in laid.hits.windows(2).filter(|pair| pair[0].label.starts_with("Open ")) {
+            let (item, remove) = (&pair[0], &pair[1]);
+            assert!(item.drag.is_some() && remove.drag.is_none());
+            assert!(remove.label.starts_with("Remove ") && remove.rect.x >= item.rect.right());
+            assert!(remove.rect.y < item.rect.bottom());
+            pairs += 1;
+        }
+        assert_eq!(pairs, 10);
+    }
+
+    fn paged_tab(bit: &dyn Bit, theme: &Theme, measure: &dyn Measure) -> Laid {
+        let tabs = ["media", "calendar", "timers", "clipboard", "pocket", "pings"].map(|id| {
+            let mut title = id.to_owned();
+            title[..1].make_ascii_uppercase();
+            view::Tab { id, kind: id, title }
+        });
+        let title = bit.title();
+        let chosen = tabs.iter().position(|tab| tab.title == title).unwrap();
+        let node = view::open(&tabs, chosen, bit.open().unwrap());
+        let laid = layout(&node, geometry::content_room(Mode::Open, BLOB_ROOM), theme, measure);
+        let boxed = geometry::boxed(Mode::Open, (laid.width, laid.height), BLOB_BASE, BLOB_REST_WIDTH, BLOB_ROOM);
+        let next = laid.hits.iter().find(|hit| hit.label == "Next page").unwrap();
+        assert!(next.rect.bottom() <= boxed.height - 2.0 * boxed.offset.1, "Next page at {:?} in {boxed:?}", next.rect);
+        laid
     }
 
     #[test]

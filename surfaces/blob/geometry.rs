@@ -3,6 +3,7 @@
 
 use mochi_core::config::{BlobStyle, Edge};
 use mochi_core::geometry::{Rect, Slot};
+use mochi_ui::RectF;
 use mochi_windows::composition::Shape;
 
 use crate::logic::Mode;
@@ -57,6 +58,42 @@ pub fn boxed(mode: Mode, size: (f32, f32), base: f32, rest_width: f32, room: (f3
     Boxed { width, height, radius, offset: (((width - cw) / 2.0).round(), top) }
 }
 
+/// The part of a tall tab that fits between the open Blob's insets, in content DIPs.
+#[derive(Default)]
+pub(crate) struct Viewport {
+    pub top: f32,
+    pub height: f32,
+    max: f32,
+}
+
+impl Viewport {
+    pub fn fit(&mut self, boxed: Boxed, content: f32) {
+        self.height = (boxed.height - 2.0 * OPEN_PAD).max(0.0);
+        self.max = (content - self.height).max(0.0);
+        self.top = self.top.min(self.max);
+    }
+
+    pub fn scroll(&mut self, by: f32) -> bool {
+        let next = (self.top + by).clamp(0.0, self.max);
+        let changed = self.top != next;
+        self.top = next;
+        changed
+    }
+
+    pub fn reveal(&mut self, rect: RectF) {
+        self.top = self.top.max(rect.bottom() - self.height).min(rect.y).clamp(0.0, self.max);
+    }
+
+    pub fn thumb(&self, x: f32) -> Option<RectF> {
+        if self.max == 0.0 {
+            return None;
+        }
+        let height = (self.height * self.height / (self.height + self.max)).max(18.0).min(self.height);
+        let y = OPEN_PAD + (self.height - height) * (self.top / self.max);
+        Some(RectF::new(x, y, 3.0, height))
+    }
+}
+
 /// Where the Blob's window and shape go for a gap, in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
@@ -80,6 +117,7 @@ pub fn place(slot: &Slot, style: BlobStyle) -> Placement {
     let s = slot.scale;
     let from_bottom = slot.edge == Edge::Bottom;
     let (w, h) = ((MAX_WIDTH * s).round() as i32, (MAX_HEIGHT * s).round() as i32);
+    let (w, h) = (w.min(slot.screen.width), h.min(slot.screen.height));
     let centre = slot.gap.x + slot.gap.width / 2;
     let x = (centre - w / 2).min(slot.screen.right() - w).max(slot.screen.x);
     let y = if from_bottom { slot.screen.bottom() - h } else { slot.screen.y };
@@ -217,6 +255,28 @@ mod tests {
         let huge = boxed(Mode::Open, (900.0, 900.0), 28.0, 160.0, room);
         assert_eq!((huge.width, huge.height), room);
         assert_eq!(content_room(Mode::Open, room), 528.0);
+    }
+
+    #[test]
+    fn a_tall_tab_stays_reachable_on_a_short_scaled_screen() {
+        let mut slot = slot(Edge::Top, 900, 2.0);
+        slot.screen.height = 768;
+        let placement = place(&slot, BlobStyle::Pill);
+        assert_eq!(placement.window.bottom(), slot.screen.bottom());
+        let panel = boxed(Mode::Open, (400.0, 900.0), 28.0, 160.0, placement.room());
+        let mut viewport = Viewport::default();
+        viewport.fit(panel, 900.0);
+        assert!(viewport.scroll(120.0));
+        viewport.reveal(RectF::new(0.0, 870.0, 80.0, 30.0));
+        assert_eq!(viewport.top + viewport.height, 900.0);
+        assert!(!viewport.scroll(100.0));
+        assert_eq!(viewport.thumb(0.0).unwrap().bottom(), panel.height - OPEN_PAD);
+        viewport.reveal(RectF::new(0.0, 0.0, 80.0, 30.0));
+        assert_eq!(viewport.top, 0.0);
+        viewport.scroll(200.0);
+        viewport.fit(panel, 100.0);
+        assert_eq!(viewport.top, 0.0);
+        assert!(viewport.thumb(0.0).is_none());
     }
 
     #[test]

@@ -57,6 +57,37 @@ fn kind_names() -> String {
 /// Specs for every Bit placed on a Bar, used by the Blob, or configured in a `[bit.<id>]` table, keyed by id.
 pub fn resolve(config: &Config, text: &str, locale: &LocaleNames) -> Result<BTreeMap<String, Spec>, ConfigError> {
     let mut specs = BTreeMap::new();
+    let placed = || {
+        let blob = config.has_blob().then(|| config.blob.bit_ids()).into_iter().flatten();
+        config.bar.values().flat_map(|bar| bar.bit_ids()).chain(blob)
+    };
+    // These services own one file and publish one shared state, even when several Bit ids show it.
+    // Compare resolved needs, not raw tables: explicit defaults and different looks are fine.
+    let mut shared = BTreeMap::new();
+    let mut check = |spec: &Spec, offset| {
+        let at = |message| ConfigError::at(text, offset, message);
+        let bit = spec.create(locale).map_err(|error| at(format!("[bit.{}] {error}", spec.id)))?;
+        let options = match spec.kind.name {
+            "clipboard" => "keep, secrets and save",
+            "pings" => "keep and save",
+            "tasks" => "numbers and progress",
+            _ => return Ok(()),
+        };
+        if placed().any(|id| id.get_ref() == &spec.id) {
+            let needs = bit.needs();
+            if let Some((other, first)) = shared.get(spec.kind.name) {
+                if first != &needs {
+                    return Err(at(format!(
+                        "{} and {other} share the {} service; set the same {options} for both",
+                        spec.id, spec.kind.name
+                    )));
+                }
+            } else {
+                shared.insert(spec.kind.name, (spec.id.clone(), needs));
+            }
+        }
+        Ok(())
+    };
     for (id, table) in &config.bit {
         let at = |message: String| ConfigError::at(text, table.span().start, format!("[bit.{id}] {message}"));
         let mut options = table.get_ref().clone();
@@ -84,12 +115,11 @@ pub fn resolve(config: &Config, text: &str, locale: &LocaleNames) -> Result<BTre
             *slot = Some(action);
         }
         let spec = Spec { id: id.clone(), kind, options, overrides };
-        spec.create(locale).map_err(|error| at(error.to_string()))?;
+        check(&spec, table.span().start)?;
         specs.insert(id.clone(), spec);
     }
 
-    let blob = config.has_blob().then(|| config.blob.bit_ids()).into_iter().flatten();
-    for id in config.bar.values().flat_map(|bar| bar.bit_ids()).chain(blob) {
+    for id in placed() {
         let name = id.get_ref();
         if specs.contains_key(name) {
             continue;
@@ -102,7 +132,7 @@ pub fn resolve(config: &Config, text: &str, locale: &LocaleNames) -> Result<BTre
             )
         })?;
         let spec = Spec { id: name.clone(), kind, options: Options::new(), overrides: Overrides::default() };
-        spec.create(locale).map_err(|error| ConfigError::at(text, id.span().start, format!("{name}: {error}")))?;
+        check(&spec, id.span().start)?;
         specs.insert(name.clone(), spec);
     }
 
@@ -165,6 +195,26 @@ mod tests {
         let error = run("[blob]\nbits = [\"media\",\n \"weather\"]\n").unwrap_err();
         assert_eq!(error.line, 3, "{error}");
         assert!(error.message.contains("no Bit \"weather\""), "{error}");
+    }
+
+    #[test]
+    fn placed_aliases_cannot_start_competing_writers() {
+        for (kind, setting) in [
+            ("clipboard", "secrets = \"encrypt\""),
+            ("clipboard", "keep = 1"),
+            ("pings", "save = true"),
+            ("tasks", "numbers = false"),
+        ] {
+            let text = format!(
+                "[bar.main]\nleft = [\"other\"]\n[blob]\nbits = [\"{kind}\"]\n[bit.other]\ntype = \"{kind}\"\n{setting}"
+            );
+            let error = run(&text).unwrap_err();
+            assert!(error.message.contains("other") && error.message.contains(kind), "{error}");
+        }
+
+        let text = "[bar.main]\nleft = [\"pings\", \"other\"]\n[bit.other]\ntype = \"pings\"\n\
+                    keep = 100\nquiet_in_focus = false\n[bit.unused]\ntype = \"pings\"\nsave = true";
+        assert!(run(text).is_ok());
     }
 
     #[test]

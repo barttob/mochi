@@ -178,7 +178,7 @@ impl Calendar {
         let mut peek = None;
         for reminder in self.due() {
             if !self.peeked_reminders.contains(&reminder.id) {
-                peek = Some((format!("⏰ {}", reminder.text), Some(reminder.id), None));
+                peek = Some((reminder.text.clone(), Some(reminder.id), None));
             }
         }
         for (item, minutes) in self.upcoming() {
@@ -193,7 +193,7 @@ impl Calendar {
         let due: Vec<u64> = self.due().map(|r| r.id).collect();
         self.peeked_reminders.extend(due.into_iter().chain(reminder));
         self.peeked_events.extend(event);
-        self.peek = Some(Activity { look: view::compact(&text), level: Level::Alert });
+        self.peek = Some(Activity { look: view::compact(&text, reminder.is_some()), level: Level::Alert });
         true
     }
 
@@ -242,7 +242,7 @@ impl Calendar {
             if logic::date_of(&reminder.at) == day {
                 let entry = Entry {
                     time: logic::clock(&reminder.at),
-                    text: format!("⏰ {}", reminder.text),
+                    text: reminder.text.clone(),
                     button: Some(EntryButton::Remove(reminder.id)),
                 };
                 entries.push((reminder.at.epoch_seconds(), entry));
@@ -289,6 +289,8 @@ impl Bit for Calendar {
         match event {
             Event::Time(time) => {
                 let before = self.live();
+                let next = self.next_today();
+                let offset_changed = self.now.is_some_and(|t| t.utc_offset_minutes != time.utc_offset_minutes);
                 let old = self.today();
                 let today = logic::date_of(time);
                 self.now = Some(*time);
@@ -301,10 +303,17 @@ impl Bit for Calendar {
                         self.selected = Some(today);
                     }
                     self.selected = self.selected.filter(|d| (d.0, d.1) == self.shown);
+                }
+                if old != Some(today) || offset_changed {
                     self.expand();
                 }
                 let peeked = self.check();
-                old != Some(today) || peeked || !self.draft.is_empty() || self.live() != before
+                old != Some(today)
+                    || offset_changed
+                    || peeked
+                    || !self.draft.is_empty()
+                    || self.live() != before
+                    || self.next_today() != next
             }
             Event::Reminders(list) if *list != self.reminders => {
                 self.reminders = list.clone();
@@ -321,15 +330,15 @@ impl Bit for Calendar {
         let mut due = self.due();
         if let Some(first) = due.next() {
             let more = due.count();
-            let text = match more {
-                0 => format!("⏰ {}", first.text),
-                _ => format!("⏰ {} (+{more})", first.text),
+            let look = match more {
+                0 => view::compact(&first.text, true),
+                _ => view::compact(&format!("{} (+{more})", first.text), true),
             };
-            return Some(Activity { look: view::compact(&text), level: Level::Alert });
+            return Some(Activity { look, level: Level::Alert });
         }
         let (item, minutes) = self.upcoming().find(|(_, minutes)| *minutes <= LIVE_MINUTES)?;
         let text = logic::starting(&self.event(item).summary, minutes);
-        Some(Activity { look: view::compact(&text), level: Level::Running })
+        Some(Activity { look: view::compact(&text, false), level: Level::Running })
     }
 
     fn take_peek(&mut self) -> Option<Activity> {
@@ -483,30 +492,22 @@ mod tests {
         assert!(texts.contains(&"December 2026"));
         assert!(texts.contains(&"Wednesday 16 December"));
         assert!(texts.contains(&"Design review"));
-        assert!(texts.contains(&"⏰ Call Ana"));
-        assert!(!texts.contains(&"⏰ Buy wrapping paper"), "another day's reminder is not listed");
+        assert!(texts.contains(&"Call Ana"));
+        assert!(!texts.contains(&"Buy wrapping paper"), "another day's reminder is not listed");
         let actions = open.actions();
         assert!(actions.contains(&Action::Open("https://teams.microsoft.com/l/meetup-join/sample".into())));
         assert!(actions.contains(&Action::Command(Invocation::with_arg("reminders.remove", "1"))));
         assert!(actions.contains(&Action::Command(Invocation::with_arg("bit.calendar.day", "2026-12-24"))));
-        let Node::Column { children, .. } = &open else { panic!("a column") };
-        let Node::Column { children: month, .. } = &children[0] else { panic!("the month first") };
-        let Node::Grid { cells, .. } = &month[1] else { panic!("then the grid") };
+        let cells = crate::month::cells(&open);
         let day = |n: &str| {
-            cells
-                .iter()
-                .find_map(|c| match c {
-                    Node::Button { content, filled, .. } => match content.as_ref() {
-                        Node::Text(t) if t.text == n => Some((t.tone, t.bold, *filled)),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .unwrap()
+            let cell = cells.iter().find(|c| c.texts() == [n]).unwrap();
+            let mut marked = false;
+            cell.visit(&mut |node| marked |= matches!(node, Node::Progress { .. }));
+            (marked, matches!(cell, Node::Button { filled: true, .. }))
         };
-        assert_eq!(day("16"), (mochi_ui::Tone::Accent, true, true), "today: marked, bold and chosen");
-        assert_eq!(day("18"), (mochi_ui::Tone::Accent, false, false));
-        assert_eq!(day("17"), (mochi_ui::Tone::Normal, false, false));
+        assert_eq!(day("16"), (true, true), "today: marked and chosen");
+        assert_eq!(day("18"), (true, false));
+        assert_eq!(day("17"), (false, false));
         assert_eq!(bit.closed().texts(), ["11:00 Design review"]);
     }
 
@@ -514,7 +515,7 @@ mod tests {
     fn chooses_days_and_months() {
         let mut bit = linked();
         assert!(bit.command("day", Some("2026-12-18")));
-        assert!(bit.open().unwrap().texts().contains(&"⏰ Buy wrapping paper"));
+        assert!(bit.open().unwrap().texts().contains(&"Buy wrapping paper"));
         assert!(!bit.command("day", Some("2026-12-18")));
         assert!(!bit.command("day", Some("someday")));
         assert!(bit.command("next_month", None));
@@ -539,6 +540,7 @@ mod tests {
         assert!(open.actions().contains(&Action::command("reminders.add")));
         assert!(bit.command("draft", Some("call Ana")));
         assert!(bit.open().unwrap().texts().iter().any(|t| t.starts_with("Add when")));
+        assert!(!bit.open().unwrap().actions().contains(&Action::command("reminders.add")));
         assert!(bit.command("draft", None));
         assert!(!bit.command("draft", Some("")));
     }
@@ -552,11 +554,11 @@ mod tests {
             reminder(2, "2026-12-16T09:42", "Water plants"),
         ]));
         let peek = bit.take_peek().unwrap();
-        assert_eq!((peek.look.texts(), peek.level), (vec!["⏰ Stretch"], Level::Alert));
-        assert_eq!(bit.live().unwrap().look.texts(), ["⏰ Stretch"]);
+        assert_eq!((peek.look.texts(), peek.level), (vec!["Stretch"], Level::Alert));
+        assert_eq!(bit.live().unwrap().look.texts(), ["Stretch"]);
         assert!(bit.update(&Event::Time(at("2026-12-16T09:42"))));
-        assert_eq!(bit.take_peek().unwrap().look.texts(), ["⏰ Water plants"]);
-        assert_eq!(bit.live().unwrap().look.texts(), ["⏰ Stretch (+1)"]);
+        assert_eq!(bit.take_peek().unwrap().look.texts(), ["Water plants"]);
+        assert_eq!(bit.live().unwrap().look.texts(), ["Stretch (+1)"]);
         bit.update(&Event::Time(at("2026-12-16T09:43")));
         assert_eq!(bit.take_peek(), None, "a reminder peeks once");
         bit.update(&Event::Reminders(Vec::new()));

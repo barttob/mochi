@@ -3,7 +3,7 @@
 //! setting, undo, updates and crash reports.
 
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -16,13 +16,15 @@ use mochi_core::profile::valid_name;
 use mochi_core::time::LocaleNames;
 use mochi_fresh::update::Manifest;
 use mochi_fresh::{crash, install, update};
-use mochi_glaze::{Palette, TextSize, templates};
-use mochi_ui::{HitTarget, ItemState, Node, Tone, glyph};
+use mochi_glaze::{Palette, Rgba, TextSize, Theme, dominant, templates};
+use mochi_ui::{Align, HitTarget, ItemState, Laid, ListItem, Measure, Node, Tone, glyph};
 use mochi_windows::shell;
 use mochi_windows::window::{Modifiers, Waker};
 
 use crate::edits::{self, BAR_BITS, Choice, Edit, Scope, Setting, TABS, ZONES};
-use crate::kit::{App, Flow, VK_ESCAPE, VK_TAB};
+use crate::kit::{App, Flow, Focus, VK_ESCAPE, VK_TAB};
+
+mod page;
 
 /// The widest a line of text may be, DIPs; longer lines are cut.
 const LINE: f32 = 500.0;
@@ -78,6 +80,20 @@ impl Section {
         }
     }
 
+    fn icon(self) -> char {
+        match self {
+            Self::General => glyph::SETTINGS,
+            Self::Elements => glyph::APP,
+            Self::Layout => glyph::TRAY,
+            Self::Style => glyph::COLOUR,
+            Self::Flavours => glyph::PICTURE,
+            Self::Shortcuts => glyph::KEYBOARD,
+            Self::Profiles => glyph::PERSON,
+            Self::Updates => glyph::DOWNLOAD,
+            Self::Crashes => glyph::HISTORY,
+        }
+    }
+
     fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
@@ -105,8 +121,9 @@ pub(crate) enum Updating {
     Downloading,
 }
 
-/// Results from the update thread.
+/// Results from background workers.
 enum Done {
+    Wallpaper(Option<Rgba>),
     Checked(Result<Option<Manifest>, String>),
     Downloaded(Result<PathBuf, String>),
 }
@@ -132,10 +149,6 @@ impl Entry {
     fn new(words: &str, node: Node) -> Self {
         Self { words: words.to_lowercase(), node, tall: None }
     }
-
-    fn matches(&self, query: &str) -> bool {
-        query.split_whitespace().all(|word| self.words.contains(&word.to_lowercase()))
-    }
 }
 
 /// A flavour file opened for import, waiting for the user to say yes.
@@ -157,15 +170,21 @@ fn title(name: &str) -> String {
     capital(name)
 }
 
-/// A file in `folder` named `stem.extension`, or `stem-2.extension` and so on when taken; created empty, so no
-/// other file is ever written over.
-fn new_file(folder: &Path, stem: &str, extension: &str) -> io::Result<PathBuf> {
+/// Writes a new file, numbering it from 2 when the name is taken. Keep the exclusive handle until written.
+fn new_file(folder: &Path, stem: &str, extension: &str, text: &str) -> io::Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     for n in 1.. {
         let name = if n == 1 { format!("{stem}.{extension}") } else { format!("{stem}-{n}.{extension}") };
         let path = folder.join(name);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(_) => return Ok(path),
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(text.as_bytes()) {
+                    drop(file);
+                    let _ = std::fs::remove_file(path);
+                    return Err(e);
+                }
+                return Ok(path);
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
@@ -402,7 +421,7 @@ fn set(edit: &Edit) -> Action {
 }
 
 fn heading(text: &str) -> Node {
-    Node::text(text).size(TextSize::Subtitle).bold().into()
+    Node::text(text).size(TextSize::Title).bold().into()
 }
 
 fn label(text: &str) -> Node {
@@ -425,18 +444,24 @@ fn labelled_button(text: &str, label: String, action: Action, filled: bool) -> N
     Node::Button { content: Box::new(Node::text(text).into()), action, label, filled }
 }
 
-/// A labelled row of controls, with a Reset button at its end when `reset` is given.
+/// Keep Reset beside the label so even a full row of options gets the whole width.
 fn titled(name: &str, controls: Vec<Node>, reset: Option<&Setting>) -> Node {
-    let mut row = controls;
-    if let Some(setting) = reset {
-        row.push(labelled_button(
-            "Reset",
-            format!("Reset {}", setting_name(setting)),
-            set(&Edit::Reset(setting.clone())),
-            false,
-        ));
+    let title = Node::text(name).bold().into();
+    let mut children = vec![match reset {
+        Some(setting) => Node::row([
+            title,
+            Node::button(
+                Node::text("Reset").size(TextSize::Caption).tone(Tone::Accent).into(),
+                format!("Reset {}", setting_name(setting)),
+                set(&Edit::Reset(setting.clone())),
+            ),
+        ]),
+        None => title,
+    }];
+    if !controls.is_empty() {
+        children.push(Node::Wrap { children: controls, gap: Some(4.0) });
     }
-    Node::column([label(name), Node::row(row)])
+    Node::Column { children, gap: Some(3.0), align: Align::Start }
 }
 
 /// On and Off buttons, the current one filled.
@@ -502,15 +527,14 @@ pub(crate) struct Settings {
     message: Option<String>,
     /// Whether Mochi starts at sign-in; None when it is not installed.
     sign_in: Option<bool>,
-    /// The shortcut text in each `[keys]` row, by command, as typed.
+    /// Unsubmitted shortcut edits, by command.
     drafts: BTreeMap<String, String>,
     new_command: String,
     new_shortcut: String,
     new_profile: NewProfile,
     /// What the search field holds; while it is not empty, matching settings show instead of the section.
     query: String,
-    /// The search field should take focus.
-    focus_search: bool,
+    focus: Option<Focus>,
     undo: Vec<Step>,
     redo: Vec<Step>,
     /// The Bar entry chosen in the layout (zone, index), for moving it with buttons.
@@ -519,6 +543,9 @@ pub(crate) struct Settings {
     looks: BTreeMap<String, Node>,
     locale: LocaleNames,
     palette: PaletteFor,
+    window: Palette,
+    wallpaper: Option<Rgba>,
+    sampling: bool,
     /// The name typed for an export.
     export_name: String,
     /// The path typed for an import.
@@ -539,8 +566,12 @@ impl Settings {
     /// Settings for mochi.toml at `path`, nothing read yet; Bits' looks use `locale`, colour templates `palette`.
     pub fn new(path: PathBuf, locale: LocaleNames, palette: PaletteFor) -> Self {
         let (tx, rx) = mpsc::channel();
+        let window = palette(&GlazeConfig::default());
         Self {
             path,
+            window,
+            wallpaper: None,
+            sampling: false,
             text: String::new(),
             base: Config::default(),
             config: Config::default(),
@@ -554,7 +585,7 @@ impl Settings {
             new_shortcut: String::new(),
             new_profile: NewProfile::default(),
             query: String::new(),
-            focus_search: false,
+            focus: None,
             undo: Vec::new(),
             redo: Vec::new(),
             selected: None,
@@ -583,29 +614,38 @@ impl Settings {
         }
     }
 
-    /// Reads mochi.toml, the sign-in setting and the crash reports again.
-    pub fn reload(&mut self) {
+    /// Switching away to look up a shortcut must not discard unfinished edits.
+    fn reload(&mut self, initial: bool) {
         match self.read() {
-            Ok(text) => self.take(text),
-            Err(e) => {
-                self.base = Config::default();
-                self.config = Config::default();
-                self.broken = Some(e);
-            }
+            Ok(text) if initial || text != self.text => self.external(text),
+            Ok(text) if self.broken.is_some() => self.take(text),
+            Ok(_) => {}
+            Err(e) => self.broken = Some(e),
         }
-        self.reset_drafts();
         self.sign_in = install::installed_exe().map(|_| install::start_at_sign_in());
         self.reports = crash::reports();
     }
 
+    /// Bar positions, import warnings and undo steps only apply to the file they were shown for.
+    fn external(&mut self, text: String) {
+        self.undo.clear();
+        self.redo.clear();
+        self.review = None;
+        self.take(text);
+    }
+
     /// Shows the settings in `text`.
     fn take(&mut self, text: String) {
+        self.selected = None;
+        let old_keys = std::mem::take(&mut self.config.keys);
         self.base = match Config::parse(&text) {
             Ok(base) => base,
             Err(e) => {
                 self.base = Config::default();
                 self.config = Config::default();
                 self.broken = Some(e.to_string());
+                self.looks.clear();
+                self.drafts.clear();
                 self.text = text;
                 return;
             }
@@ -626,19 +666,63 @@ impl Settings {
                 self.broken = Some(e);
             }
         }
-        let zones = edits::zones(&self.config);
-        self.selected = self.selected.filter(|&(z, i)| i < zones[z].len());
+        self.refresh_colours();
+        // Keep only drafts whose underlying shortcut has not changed.
+        self.drafts.retain(|name, _| {
+            old_keys.get(name).is_some_and(|old| {
+                self.config
+                    .keys
+                    .get(name)
+                    .is_some_and(|new| !new.get_ref().is_empty() && old.get_ref() == new.get_ref())
+            })
+        });
         self.text = text;
     }
 
-    fn reset_drafts(&mut self) {
-        self.drafts = edits::shortcuts(&self.config).map(|(c, s)| (c.clone(), s.get_ref().clone())).collect();
+    fn palette_for(&self, glaze: &GlazeConfig) -> Palette {
+        if glaze.colour.get_ref() == "wallpaper"
+            && let Some(base) = self.wallpaper
+        {
+            return Palette::toned((self.palette)(&GlazeConfig::default()).scheme, base);
+        }
+        (self.palette)(glaze)
+    }
+
+    fn refresh_colours(&mut self) {
+        let mode = self.config.glaze.colour.get_ref().as_str();
+        if (mode == "wallpaper" || self.section == Section::Style)
+            && self.wallpaper.is_none()
+            && !self.sampling
+            && let Some(waker) = self.waker
+        {
+            let tx = self.tx.clone();
+            self.sampling = std::thread::Builder::new()
+                .name("mochi-tune-wallpaper".into())
+                .spawn(move || {
+                    let colour = mochi_windows::colours::wallpaper_pixels().as_deref().and_then(dominant);
+                    let _ = tx.send(Done::Wallpaper(colour));
+                    waker.wake();
+                })
+                .is_ok();
+        }
+        let shell = self.palette_for(&self.config.glaze);
+        self.window = if mode.starts_with('#') {
+            let system = (self.palette)(&GlazeConfig::default());
+            Palette::toned(system.scheme, shell.surface.with_alpha(255))
+        } else {
+            shell
+        };
     }
 
     /// Makes `edit` to mochi.toml when the result is valid, else shows why not. A change that changes the file can
     /// be undone.
     fn change(&mut self, edit: &Edit) {
         let result = self.read().and_then(|before| {
+            if before != self.text {
+                // In particular, a position on the Bar may now refer to a different Bit.
+                self.external(before);
+                return Err("mochi.toml changed outside Tune. Review the new settings and try again.".into());
+            }
             let after = edits::apply(&before, &self.scope, edit)?;
             if after != before {
                 write_atomically(&self.path, &after).map_err(|e| format!("Cannot save mochi.toml: {e}"))?;
@@ -648,14 +732,22 @@ impl Settings {
         match result {
             Ok((before, after)) => {
                 self.message = None;
+                self.notice = None;
+                match edit {
+                    Edit::Shortcut { command, .. } | Edit::Reset(Setting::Shortcut(command)) => {
+                        self.drafts.remove(command.trim());
+                    }
+                    Edit::Reset(Setting::Shortcuts) => self.drafts.clear(),
+                    _ => {}
+                }
                 if before != after {
+                    self.take(after.clone());
                     self.undo.push(Step { label: describe(edit), before, after });
                     if self.undo.len() > MAX_UNDO {
                         self.undo.remove(0);
                     }
                     self.redo.clear();
                 }
-                self.reload();
             }
             Err(e) => self.message = Some(e),
         }
@@ -664,8 +756,8 @@ impl Settings {
     /// Takes back the last change (or, with `redo`, makes the last one taken back again), as long as mochi.toml
     /// is still as Tune left it.
     fn restore(&mut self, redo: bool) {
-        let step = if redo { self.redo.pop() } else { self.undo.pop() };
-        let Some(step) = step else { return };
+        let history = if redo { &self.redo } else { &self.undo };
+        let Some(step) = history.last() else { return };
         let (expected, wanted) = if redo { (&step.before, &step.after) } else { (&step.after, &step.before) };
         let current = match self.read() {
             Ok(current) => current,
@@ -675,36 +767,31 @@ impl Settings {
             }
         };
         if current != *expected {
-            self.undo.clear();
-            self.redo.clear();
+            self.external(current);
             self.message = Some("Tune cannot undo or redo: mochi.toml was changed outside Tune.".into());
             return;
         }
-        // The same places may hold other Bits now.
-        self.selected = None;
         if let Err(e) = write_atomically(&self.path, wanted) {
             self.message = Some(format!("Cannot save mochi.toml: {e}"));
-            if redo {
-                self.redo.push(step)
-            } else {
-                self.undo.push(step)
-            }
             return;
         }
         self.message = None;
-        if redo {
-            self.undo.push(step)
-        } else {
-            self.redo.push(step)
-        }
-        self.reload();
+        self.notice = None;
+        self.review = None;
+        self.take(wanted.clone());
+        let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
+        to.push(from.pop().expect("history step just restored"));
     }
 
     fn open_section(&mut self, section: Section) {
         self.section = section;
+        self.focus = Some(Focus::Top);
         self.message = None;
         self.notice = None;
         self.query.clear();
+        if section == Section::Style {
+            self.refresh_colours();
+        }
         if section == Section::Crashes {
             crash::mark_seen();
             self.reports = crash::reports();
@@ -769,7 +856,8 @@ impl Settings {
             Entry::new(
                 "version edit mochi.toml file text",
                 Node::column([
-                    label(&format!("Version {}", mochi_fresh::VERSION)),
+                    label(&format!("Mochi Shell  ·  Version {}", mochi_fresh::VERSION)),
+                    line("Changes are saved automatically to mochi.toml."),
                     button("Edit mochi.toml", Action::command("edit-file"), false),
                 ]),
             ),
@@ -887,7 +975,7 @@ impl Settings {
             out.push(Node::Grid { columns: 5, cells: cells.collect() });
         }
         if let Some(reset) = self.reset(Setting::Zones) {
-            out.push(titled("Every Bit back where it starts", Vec::new(), Some(&reset)));
+            out.push(titled("Bar layout", Vec::new(), Some(&reset)));
         }
         let node = Node::Column { children: out, gap: Some(8.0), align: mochi_ui::Align::Start };
         vec![Entry {
@@ -917,7 +1005,9 @@ impl Settings {
             let reset = self.reset(Setting::Choice(choice));
             let controls = if buttons.len() > 5 { vec![Node::Grid { columns: 4, cells: buttons }] } else { buttons };
             let words = format!("{} {} style look", choice_label(choice), choice.options().join(" "));
-            out.push(Entry::new(&words, titled(choice_label(choice), controls, reset.as_ref())));
+            let name = choice_label(choice);
+            let name = if current.starts_with('#') { format!("{name}  ·  {current}") } else { name.to_string() };
+            out.push(Entry::new(&words, titled(&name, controls, reset.as_ref())));
         }
         out.push(Entry::new(
             "motion animation animations",
@@ -932,12 +1022,13 @@ impl Settings {
 
     fn shortcuts(&self) -> Vec<Entry> {
         let mut out = Vec::new();
-        for (name, draft) in &self.drafts {
+        for (name, saved) in edits::shortcuts(&self.config) {
+            let draft = self.drafts.get(name).unwrap_or_else(|| saved.get_ref());
             let description = BUILT_IN.iter().find(|(n, _)| n == name).map_or(name.as_str(), |(_, d)| d);
             let mut row = vec![
                 Node::column([
-                    Node::text(description).max_width(200.0).into(),
-                    Node::text(name).size(TextSize::Caption).tone(Tone::Muted).max_width(200.0).into(),
+                    Node::text(description).max_width(180.0).into(),
+                    Node::text(name).size(TextSize::Caption).tone(Tone::Muted).max_width(180.0).into(),
                 ]),
                 Node::input(draft, "Shortcut", format!("key-edit:{name}"), 150.0).on_submit(format!("key-save:{name}")),
             ];
@@ -950,15 +1041,17 @@ impl Settings {
                 format!("Remove the shortcut for {name}"),
                 set(&Edit::RemoveShortcut(name.clone())),
             ));
-            out.push(Entry::new(&format!("shortcut keys hotkey {description} {name} {draft}"), Node::row(row)));
+            // Search the saved keys: editing a matching field must not make its own row vanish.
+            let words = format!("shortcut keys hotkey {description} {name} {}", saved.get_ref());
+            out.push(Entry::new(&words, Node::Wrap { children: row, gap: Some(6.0) }));
         }
-        if self.drafts.is_empty() {
+        if out.is_empty() {
             out.push(Entry::new("shortcut keys hotkey", line("No shortcuts.")));
         }
         out.push(Entry::new(
             "add shortcut keys hotkey command",
             Node::column([
-                label("Add one: a command (mochi commands lists them) and keys such as Win+Alt+T"),
+                label("Add a command and shortcut, e.g. Win+Alt+T"),
                 Node::row([
                     Node::input(&self.new_command, "Command, e.g. tune.open", "new-command", 200.0)
                         .on_submit("key-add"),
@@ -1080,7 +1173,14 @@ impl Settings {
         if self.reports.len() > MAX_REPORTS {
             out.push(label(&format!("{} more in the folder", self.reports.len() - MAX_REPORTS)));
         }
-        out.push(label("A report stays on this PC unless you send it as a GitHub issue."));
+        out.push(Node::Column {
+            children: vec![
+                caption("Send opens GitHub with the report in the link. GitHub receives it then."),
+                caption("Only submit the issue if you want to make the report public."),
+            ],
+            gap: Some(3.0),
+            align: Align::Start,
+        });
         out.push(button("Open folder", Action::command("crash-folder"), false));
         let node = Node::Column { children: out, gap: Some(14.0), align: mochi_ui::Align::Start };
         vec![Entry { words: "crash reports errors send delete folder".into(), node, tall: Some("Crash reports") }]
@@ -1225,18 +1325,19 @@ impl Settings {
 
     /// Opens the flavour file typed for import and shows what it would do.
     fn open_import(&mut self) {
-        let path = self.import_path.trim().trim_matches('"').to_string();
+        let path = self.import_path.trim().trim_matches('"');
         if path.is_empty() {
             self.message = Some("Type the path of a flavour file first.".into());
             return;
         }
-        let read = std::fs::read_to_string(&path).map_err(|e| format!("Cannot read {path}: {e}"));
+        let read = std::fs::read_to_string(path).map_err(|e| format!("Cannot read {path}: {e}"));
         match read.and_then(|text| {
             flavour::read_file(&text)
                 .map_err(|e| format!("{path}: {}", e.to_string().replacen("mochi.toml", "flavour file", 1)))
         }) {
             Ok(f) => {
                 let replaces = self.base.flavours.contains_key(&f.name);
+                self.open_section(Section::Flavours);
                 self.review = Some(Review { runs: flavour::runs(&f), flavour: f, page: 0, replaces });
                 self.message = None;
                 self.notice = None;
@@ -1256,9 +1357,7 @@ impl Settings {
         let saved = flavour::export(&self.text, &name, "A look exported from Mochi Tune")
             .map_err(|e| e.to_string())
             .and_then(|f| {
-                let path = new_file(&self.folder("flavours"), &name, "toml").map_err(|e| e.to_string())?;
-                write_atomically(&path, &flavour::file_text(&f)).map_err(|e| e.to_string())?;
-                Ok(path)
+                new_file(&self.folder("flavours"), &name, "toml", &flavour::file_text(&f)).map_err(|e| e.to_string())
             });
         match saved {
             Ok(path) => {
@@ -1273,7 +1372,7 @@ impl Settings {
 
     /// Writes the colours in use as a colour scheme for Windows Terminal, or settings for VS Code.
     fn template(&mut self, terminal: bool) {
-        let palette = (self.palette)(&self.config.glaze);
+        let palette = self.palette_for(&self.config.glaze);
         let written = if terminal {
             terminal_fragment().ok_or_else(|| "Cannot find the local app data folder".to_string()).and_then(|path| {
                 write_atomically(&path, &templates::windows_terminal("Mochi Shell", &palette))
@@ -1281,8 +1380,8 @@ impl Settings {
                     .map_err(|e| e.to_string())
             })
         } else {
-            let path = self.folder("templates").join("vscode-colours.json");
-            write_atomically(&path, &templates::vscode(&palette)).map(|()| path).map_err(|e| e.to_string())
+            new_file(&self.folder("templates"), "vscode-colours", "json", &templates::vscode(&palette))
+                .map_err(|e| e.to_string())
         };
         match written {
             Ok(path) => {
@@ -1316,39 +1415,39 @@ impl Settings {
 
     /// The settings matching the search, each under its section's name; a tall one as a button to its section.
     fn results(&self) -> Vec<Node> {
-        let found: Vec<(Section, Entry)> = Section::ALL
-            .into_iter()
-            .flat_map(|section| {
-                self.entries(section).into_iter().map(move |mut entry| {
-                    entry.words.push(' ');
-                    entry.words.push_str(&section.name().to_lowercase());
-                    (section, entry)
-                })
-            })
-            .filter(|(_, entry)| entry.matches(&self.query))
-            .collect();
+        let query = self.query.to_lowercase();
         let mut out = Vec::new();
-        if found.is_empty() {
+        let mut more = 0;
+        for section in Section::ALL {
+            let name = section.name().to_lowercase();
+            for entry in self.entries(section) {
+                if !query.split_whitespace().all(|word| entry.words.contains(word) || name.contains(word)) {
+                    continue;
+                }
+                if out.len() >= MAX_RESULTS {
+                    more += 1;
+                    continue;
+                }
+                let node = match entry.tall {
+                    Some(name) => labelled_button(
+                        &format!("Open {name}"),
+                        format!("Open the {name} section"),
+                        command("section", section.index().to_string()),
+                        false,
+                    ),
+                    None => entry.node,
+                };
+                out.push(Node::Column {
+                    children: vec![caption(section.name()), node],
+                    gap: Some(4.0),
+                    align: Align::Start,
+                });
+            }
+        }
+        if out.is_empty() {
             out.push(line(&format!("No setting matches \"{}\".", self.query)));
-        }
-        for (section, entry) in found.iter().take(MAX_RESULTS) {
-            let node = match entry.tall {
-                Some(name) => labelled_button(
-                    &format!("Open {name}"),
-                    format!("Open the {name} section"),
-                    command("section", section.index().to_string()),
-                    false,
-                ),
-                None => entry.node.clone(),
-            };
-            out.push(Node::Column {
-                children: vec![caption(section.name()), node],
-                gap: Some(4.0),
-                align: mochi_ui::Align::Start,
-            });
-        }
-        if found.len() > MAX_RESULTS {
-            out.push(label(&format!("{} more: type more words to narrow it down", found.len() - MAX_RESULTS)));
+        } else if more > 0 {
+            out.push(label(&format!("{more} more: type more words to narrow it down")));
         }
         out
     }
@@ -1394,13 +1493,40 @@ fn parse_place(key: &str) -> Option<(usize, usize)> {
 }
 
 impl App for Settings {
+    fn window_palette(&self) -> Option<Palette> {
+        Some(self.window)
+    }
     fn sidebar(&self) -> Option<Node> {
-        let mut children = vec![Node::input(&self.query, "Search settings", "search", 160.0)];
-        let searching = !self.query.is_empty();
-        children.extend(
-            Section::ALL
-                .map(|s| button(s.name(), command("section", s.index().to_string()), s == self.section && !searching)),
-        );
+        let section = |s: Section| {
+            let selected = s == self.section && self.query.trim().is_empty();
+            let tone = if selected { Tone::Accent } else { Tone::Muted };
+            let name = Node::text(s.name());
+            ListItem {
+                content: Node::Row {
+                    children: vec![
+                        Node::icon_sized(s.icon(), TextSize::Subtitle, tone),
+                        if selected { name.bold().into() } else { name.into() },
+                        Node::Spacer(28.0),
+                    ],
+                    gap: Some(9.0),
+                },
+                action: Some(command("section", s.index().to_string())),
+                label: s.name().into(),
+                selected,
+            }
+        };
+        let group = |items: &[Section]| Node::List(items.iter().copied().map(section).collect());
+        let mut children = vec![
+            Node::row([Node::icon_sized(glyph::SETTINGS, TextSize::Title, Tone::Accent), heading("Tune")]),
+            Node::Spacer(5.0),
+            Node::input(&self.query, "Search settings    Ctrl+F", "search", 176.0).on_submit("search-results"),
+            Node::Spacer(10.0),
+            group(&Section::ALL[..5]),
+            Node::Spacer(8.0),
+            group(&Section::ALL[5..7]),
+            Node::Spacer(8.0),
+            group(&Section::ALL[7..]),
+        ];
         let mut history = Vec::new();
         if let Some(step) = self.undo.last() {
             history.push(labelled_button("Undo", format!("Undo: {}", step.label), Action::command("undo"), false));
@@ -1415,7 +1541,10 @@ impl App for Settings {
         Some(Node::Column { children, gap: Some(4.0), align: mochi_ui::Align::Start })
     }
 
-    fn view(&self) -> Node {
+    fn body(&self, width: f32, theme: &Theme, measure: &dyn Measure) -> Laid {
+        let mut page = page::Page::new(width, theme, measure);
+        let searching = !self.query.trim().is_empty();
+        page.line(heading(if searching { "Search" } else { self.section.name() }));
         let mut out = Vec::new();
         if let Some(problem) = &self.broken {
             out.push(Node::row([
@@ -1423,16 +1552,22 @@ impl App for Settings {
                 Node::text(problem).tone(Tone::Warning).max_width(LINE - 30.0).into(),
             ]));
         }
-        if self.query.is_empty() {
-            out.push(heading(self.section.name()));
-            if self.section.scoped() {
-                out.extend(self.scope_banner());
-            }
-            out.extend(self.entries(self.section).into_iter().map(|e| e.node));
-        } else {
-            out.push(heading("Search"));
+        if !searching && self.section == Section::Shortcuts {
+            out.push(caption("Enter to save a shortcut  ·  Esc to cancel"));
+        }
+        if searching || self.section.scoped() {
             out.extend(self.scope_banner());
-            out.extend(self.results());
+        }
+        for item in out.drain(..) {
+            page.line(item);
+        }
+        if searching {
+            page.entries(self.results(), false);
+        } else if self.section == Section::Style {
+            page.style(self);
+        } else {
+            let cards = matches!(self.section, Section::General | Section::Updates | Section::Profiles);
+            page.entries(self.entries(self.section).into_iter().map(|e| e.node), cards);
         }
         if let Some(notice) = self.notice.as_ref().filter(|_| self.message.is_none()) {
             out.push(Node::row([
@@ -1446,22 +1581,32 @@ impl App for Settings {
                 Node::text(capital(message)).tone(Tone::Warning).max_width(LINE - 30.0).into(),
             ]));
         }
-        Node::Column { children: out, gap: Some(12.0), align: mochi_ui::Align::Start }
+        for item in out {
+            page.line(item);
+        }
+        page.finish()
     }
 
     fn started(&mut self, waker: Waker) {
         self.waker = Some(waker);
-        self.reload();
+        self.reload(true);
     }
 
     fn activated(&mut self) {
-        self.reload();
+        self.reload(false);
     }
 
     fn woke(&mut self) -> Flow {
         let mut flow = Flow::Stay;
         while let Ok(done) = self.rx.try_recv() {
             match done {
+                Done::Wallpaper(colour) => {
+                    self.sampling = false;
+                    self.wallpaper = colour;
+                    if colour.is_some() && self.config.glaze.colour.get_ref() == "wallpaper" {
+                        self.refresh_colours();
+                    }
+                }
                 Done::Checked(Ok(Some(manifest))) => self.updating = Updating::Found(manifest),
                 Done::Checked(Ok(None)) => self.updating = Updating::UpToDate,
                 Done::Checked(Err(e)) | Done::Downloaded(Err(e)) => self.updating = Updating::Failed(e),
@@ -1477,8 +1622,11 @@ impl App for Settings {
     fn key(&mut self, vk: u16, modifiers: Modifiers, focused: Option<&HitTarget>) -> Option<Flow> {
         if modifiers.ctrl && !modifiers.alt {
             match vk {
-                VK_TAB => self.open_section(self.section.step(if modifiers.shift { -1 } else { 1 })),
-                VK_F => self.focus_search = true,
+                VK_TAB => {
+                    self.open_section(self.section.step(if modifiers.shift { -1 } else { 1 }));
+                    self.focus = Some(Focus::Content);
+                }
+                VK_F => self.focus = Some(Focus::Field("search")),
                 VK_Z if modifiers.shift => self.restore(true),
                 VK_Z => self.restore(false),
                 VK_Y => self.restore(true),
@@ -1486,17 +1634,29 @@ impl App for Settings {
             }
             return Some(Flow::Stay);
         }
-        // Escape in a shortcut puts back the saved one.
-        let field = match focused {
-            Some(HitTarget::Input { on_change, .. }) => on_change.as_str(),
-            _ => return None,
-        };
-        let command = field.strip_prefix("key-edit:")?;
         if vk != VK_ESCAPE {
             return None;
         }
-        let saved = self.config.keys.get(command).map(|s| s.get_ref().clone()).unwrap_or_default();
-        self.drafts.insert(command.to_string(), saved);
+        if let Some(HitTarget::Input { on_change, .. }) = focused {
+            if let Some(command) = on_change.strip_prefix("key-edit:") {
+                self.drafts.remove(command);
+                self.message = None;
+                return Some(Flow::Stay);
+            }
+            return None;
+        }
+        if !self.query.is_empty() {
+            self.query.clear();
+            self.focus = Some(Focus::Field("search"));
+        } else if self.section == Section::Flavours && self.review.is_some() {
+            self.review = None;
+            self.focus = Some(Focus::Field("import-path"));
+        } else if self.section == Section::Layout && self.selected.is_some() {
+            self.selected = None;
+        } else {
+            return None;
+        }
+        self.message = None;
         Some(Flow::Stay)
     }
 
@@ -1519,8 +1679,8 @@ impl App for Settings {
         Flow::Stay
     }
 
-    fn take_focus(&mut self) -> Option<String> {
-        std::mem::take(&mut self.focus_search).then(|| "search".to_string())
+    fn take_focus(&mut self) -> Option<Focus> {
+        self.focus.take()
     }
 
     fn act(&mut self, invocation: Invocation) -> Flow {
@@ -1531,13 +1691,17 @@ impl App for Settings {
                 let section = arg.parse().ok().and_then(|i: usize| Section::ALL.get(i).copied());
                 self.open_section(section.unwrap_or(Section::General));
             }
-            "search" => self.query = arg,
+            "search" => {
+                self.query = arg;
+                self.message = None;
+                self.notice = None;
+                self.focus = Some(Focus::Field("search"));
+            }
+            "search-results" => self.focus = Some(Focus::Content),
             "set" => match decode(&arg) {
                 Some(edit) => {
                     self.change(&edit);
-                    if let Edit::Unplace(..) = edit {
-                        self.selected = None;
-                    } else if let (Edit::Move { to, .. }, None) = (&edit, &self.message) {
+                    if let (Edit::Move { to, .. }, None) = (&edit, &self.message) {
                         self.selected = Some(*to);
                     }
                 }
@@ -1546,23 +1710,28 @@ impl App for Settings {
             "undo" => self.restore(false),
             "redo" => self.restore(true),
             "scope" => {
-                self.scope = if arg.is_empty() { Scope::Everyday } else { Scope::Profile(arg) };
-                self.selected = None;
-                self.message = None;
-                self.reload();
-                if !self.section.scoped() {
-                    self.open_section(Section::Elements);
+                let scope = if arg.is_empty() { Scope::Everyday } else { Scope::Profile(arg) };
+                if scope != self.scope {
+                    self.scope = scope;
+                    self.drafts.clear();
+                    let text = std::mem::take(&mut self.text);
+                    self.take(text);
                 }
+                self.open_section(if self.section.scoped() { self.section } else { Section::Elements });
             }
             "sign-in" => match install::set_start_at_sign_in(arg == "on") {
                 Ok(()) => self.sign_in = Some(install::start_at_sign_in()),
                 Err(e) => self.message = Some(e),
             },
             "edit-file" => {
-                let created = match self.path.try_exists() {
-                    Ok(true) => Ok(()),
-                    _ => write_atomically(&self.path, ""),
-                };
+                let created = self.path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&self.path)
+                        .map(|_| ())
+                        .or_else(|e| if e.kind() == io::ErrorKind::AlreadyExists { Ok(()) } else { Err(e) })
+                });
                 let opened = created
                     .map_err(|e| e.to_string())
                     .and_then(|()| shell::open(&self.path.to_string_lossy()).map_err(|e| e.to_string()));
@@ -1592,18 +1761,21 @@ impl App for Settings {
                 }
             }
             "import-yes" => {
-                if let Some(review) = self.review.take() {
+                if let Some(review) = &self.review {
                     let name = review.flavour.name.clone();
                     self.change(&Edit::Import { name: name.clone(), text: flavour::config_text(&review.flavour) });
                     if self.message.is_none() {
+                        self.review = None;
                         self.import_path.clear();
                         self.notice = Some(format!("{} is imported and in use.", title(&name)));
-                    } else {
-                        self.review = Some(review);
                     }
                 }
             }
-            "import-no" => self.review = None,
+            "import-no" => {
+                self.review = None;
+                self.message = None;
+                self.focus = Some(Focus::Field("import-path"));
+            }
             "show-saved" => {
                 if let Some(path) = &self.saved {
                     self.message = shell::reveal(&path.to_string_lossy()).err().map(|e| format!("Cannot show it: {e}"));
@@ -1656,10 +1828,16 @@ fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tune");
+    temporary.push(format!(".{}.tune", std::process::id()));
     let temporary = PathBuf::from(temporary);
-    std::fs::write(&temporary, text)?;
-    std::fs::rename(&temporary, path)
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let written = file.write_all(text.as_bytes());
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -1692,8 +1870,18 @@ mod tests {
             Box::new(|_| Palette::new(mochi_glaze::Scheme::Dark, mochi_glaze::Rgba::rgb(76, 194, 255))),
         );
         s.take(text.to_string());
-        s.reset_drafts();
         s
+    }
+
+    #[test]
+    fn wallpaper_preview_matches_the_window() {
+        let mut settings = on_file("wallpaper", "[glaze]\ncolour = \"wallpaper\"");
+        settings.wallpaper = Some(Rgba::rgb(234, 65, 24));
+        settings.refresh_colours();
+        assert_eq!(settings.window, settings.palette_for(&settings.config.glaze));
+        assert!(settings.window.surface.r.abs_diff(settings.window.surface.b) < 25);
+        assert!(settings.window.accent.r > settings.window.accent.b);
+        let _ = std::fs::remove_dir_all(settings.path.parent().unwrap());
     }
 
     fn file(s: &Settings) -> String {
@@ -1894,15 +2082,15 @@ mod tests {
             HitTarget::Input { on_change, .. } => on_change.clone(),
             other => format!("{other:?}"),
         };
-        let before = lay_out(&s, 700.0, &theme, &FixedMeasure);
+        let (before, _) = lay_out(&s, 700.0, 520.0, &theme, &FixedMeasure);
         let at = (0..before.hits.len()).find(|&i| field(&before, i) == "new-shortcut");
-        s.drafts.insert("tune.open".into(), "Win+Alt+T".into());
-        let after = lay_out(&s, 700.0, &theme, &FixedMeasure);
+        s.change(&Edit::Shortcut { command: "tune.open".into(), shortcut: "Win+Alt+T".into() });
+        let (after, _) = lay_out(&s, 700.0, 520.0, &theme, &FixedMeasure);
         let moved = crate::kit::follow(&before, &after, at).unwrap();
         assert_eq!(field(&after, moved), "new-shortcut");
         assert!(moved > at.unwrap(), "the field moved down with the new row");
-        s.drafts.remove("tune.open");
-        let gone = lay_out(&s, 700.0, &theme, &FixedMeasure);
+        s.restore(false);
+        let (gone, _) = lay_out(&s, 700.0, 520.0, &theme, &FixedMeasure);
         assert_eq!(
             crate::kit::follow(&after, &gone, Some(moved)).map(|i| field(&gone, i)).as_deref(),
             Some("new-shortcut")
@@ -1961,8 +2149,13 @@ mod tests {
         assert!(s.message.as_deref().is_some_and(|m| m.contains("built-in")));
 
         s.template(false);
-        let vscode = std::fs::read_to_string(s.saved.as_ref().unwrap()).unwrap();
+        let first = s.saved.clone().unwrap();
+        let vscode = std::fs::read_to_string(&first).unwrap();
         assert!(vscode.contains("workbench.colorCustomizations"));
+        std::fs::write(&first, "edited").unwrap();
+        s.template(false);
+        assert_ne!(s.saved.as_ref(), Some(&first));
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "edited");
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
     }
 
@@ -1973,7 +2166,7 @@ mod tests {
         s.section = Section::Layout;
         s.selected = Some((2, 0));
         let label = |laid: &Laid, i: usize| laid.hits[i].label.clone();
-        let before = lay_out(&s, 700.0, &theme, &FixedMeasure);
+        let (before, _) = lay_out(&s, 700.0, 520.0, &theme, &FixedMeasure);
         let at = (0..before.hits.len()).find(|&i| label(&before, i) == "Move system right");
         let HitTarget::Action(Action::Command(invocation)) = before.hits[at.unwrap()].target.clone() else {
             panic!("a button")
@@ -1981,9 +2174,79 @@ mod tests {
         // The move also brings an Undo button into the sidebar, above every control of the section.
         s.act(invocation);
         assert_eq!(edits::zones(&s.config)[2], ["clock", "system", "power"]);
-        let after = lay_out(&s, 700.0, &theme, &FixedMeasure);
+        let (after, _) = lay_out(&s, 700.0, 520.0, &theme, &FixedMeasure);
         let moved = crate::kit::follow(&before, &after, at).unwrap();
         assert_eq!(label(&after, moved), "Move system right");
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn long_sections_scroll_without_moving_navigation() {
+        let mut s = on_file("scroll", "");
+        s.section = Section::Shortcuts;
+        let width = crate::TUNE.min_width - 2.0 * PAD;
+        let height = crate::TUNE.min_height - 2.0 * PAD;
+        for i in 0..16 {
+            s.config.keys.insert(format!("bit.clock.action{i}"), toml::Spanned::new(0..0, format!("Ctrl+F{}", i + 1)));
+        }
+        let (mut laid, mut scroll) = lay_out(&s, width, height, &Theme::default(), &FixedMeasure);
+        let search = laid.hits[0].rect;
+        let add = laid.hits.iter().position(|hit| hit.label == "Add").unwrap();
+        let before = laid.hits[add].rect;
+        assert!(before.bottom() > height);
+        scroll.reveal(&mut laid, Some(add));
+        let visible = laid.hits[add].rect;
+        assert!(visible.y >= 0.0 && visible.bottom() <= height);
+        assert_eq!(laid.hit_at(visible.x + 1.0, visible.y + 1.0).unwrap().0, add);
+        assert_eq!(laid.hits[0].rect, search);
+        scroll.to(&mut laid, 0.0);
+        assert_eq!(laid.hits[add].rect, before);
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_draft_stays_in_search_until_saved_or_cancelled() {
+        let mut s = on_file("drafts", "");
+        s.act(Invocation::with_arg("search", "Alt+Space"));
+        s.act(Invocation::with_arg("key-edit:pop.open", "Ctrl+"));
+        s.change(&Edit::Motion(false));
+        let (laid, _) = lay_out(&s, 640.0, 520.0, &Theme::default(), &FixedMeasure);
+        let field = laid.hits.iter().find(|h| {
+            matches!(&h.target, HitTarget::Input { on_change, value, .. } if on_change == "key-edit:pop.open" && value == "Ctrl+")
+        }).unwrap();
+        s.key(VK_ESCAPE, Modifiers::default(), Some(&field.target));
+        assert!(s.drafts.is_empty());
+        assert_eq!(s.config.keys["pop.open"].get_ref(), "Alt+Space");
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn changed_zones_do_not_apply_a_move_to_a_different_bit() {
+        let mut s = on_file("external", "");
+        s.item("2:1");
+        let outside = "[bar.main]\nright = [\"system\", \"power\"]\n";
+        std::fs::write(&s.path, outside).unwrap();
+        s.dropped("2:1", "0:0");
+        assert_eq!(file(&s), outside);
+        assert_eq!(s.selected, None);
+        assert_eq!(edits::zones(&s.config)[2], ["system", "power"]);
+        assert!(s.message.as_deref().is_some_and(|m| m.contains("outside Tune")));
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn colour_preview_and_label_activate_the_same_choice() {
+        let mut s = on_file("preview", "");
+        s.section = Section::Style;
+        let (laid, _) = lay_out(&s, crate::TUNE.min_width - 2.0 * PAD, 520.0, &Theme::default(), &FixedMeasure);
+        for value in Choice::Colour.options() {
+            let target = HitTarget::Action(set(&Edit::Choice(Choice::Colour, value.to_string())));
+            let rect = laid.hits.iter().find(|h| h.target == target).unwrap().rect;
+            let x = rect.x + rect.w / 2.0;
+            for y in [rect.y + 10.0, rect.bottom() - 10.0] {
+                assert_eq!(laid.hit_at(x, y).unwrap().1.target, target);
+            }
+        }
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
     }
 
@@ -1993,7 +2256,7 @@ mod tests {
         let (width, height) = (crate::TUNE.min_width - 2.0 * PAD, crate::TUNE.min_height - 2.0 * PAD);
         let mut s = busy();
         let check = |s: &Settings, what: &str| {
-            let laid = lay_out(s, width, &theme, &FixedMeasure);
+            let (laid, _) = lay_out(s, width, height, &theme, &FixedMeasure);
             assert!(laid.width <= width, "{what} is {} wide", laid.width);
             assert!(laid.height <= height, "{what} is {} tall", laid.height);
             for hit in &laid.hits {

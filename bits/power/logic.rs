@@ -1,7 +1,7 @@
 //! The power menu's entries and the battery text.
 
-use mochi_core::events::PowerState;
-use mochi_ui::glyph;
+use mochi_core::events::{PowerMode, PowerState};
+use mochi_ui::{Tone, glyph};
 
 /// Glyph, label and command of every power menu entry, in menu order; the last opens Tune.
 pub const ENTRIES: [(char, &str, &str); 7] = [
@@ -14,10 +14,35 @@ pub const ENTRIES: [(char, &str, &str); 7] = [
     (glyph::SETTINGS, "Mochi settings", "tune.open"),
 ];
 
-/// `76%`, with `⚡` while charging; None without a battery.
-pub fn battery_text(state: &PowerState) -> Option<String> {
-    let percent = state.battery_percent?;
-    Some(if state.charging { format!("{percent}% ⚡") } else { format!("{percent}%") })
+pub(crate) fn mode_name(mode: PowerMode) -> &'static str {
+    match mode {
+        PowerMode::BestEfficiency => "Efficiency",
+        PowerMode::Balanced => "Balanced",
+        PowerMode::BestPerformance => "Performance",
+    }
+}
+
+/// Power and the Panel use the same Windows battery glyphs and low-charge threshold.
+pub(crate) fn battery(power: &PowerState) -> Option<(char, u8, Tone)> {
+    let percent = power.battery_percent?.min(100);
+    let tenth = u32::from(percent) / 10;
+    let code = match (power.charging, power.saver) {
+        (true, _) => match tenth {
+            10 => 0xEA93,
+            9 => 0xE83E,
+            n => 0xE85A + n,
+        },
+        (false, true) => match tenth {
+            9.. => 0xEA95,
+            n => 0xE863 + n,
+        },
+        (false, false) => match tenth {
+            10 => 0xE83F,
+            n => 0xE850 + n,
+        },
+    };
+    let tone = if power.on_battery && percent <= 20 { Tone::Warning } else { Tone::Accent };
+    Some((char::from_u32(code)?, percent, tone))
 }
 
 pub fn tooltip(state: &PowerState) -> String {
@@ -39,17 +64,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn battery() {
+    fn battery_levels_and_modes() {
+        let reading = |percent, charging, saver| {
+            battery(&PowerState {
+                battery_percent: Some(percent),
+                charging,
+                on_battery: !charging,
+                saver,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        assert_eq!(reading(100, false, false).0, '\u{E83F}');
+        assert_eq!(reading(76, false, false).0, '\u{E857}');
+        assert_eq!(reading(95, true, false).0, '\u{E83E}');
+        assert_eq!(reading(5, true, false), ('\u{E85A}', 5, Tone::Accent));
+        assert_eq!(reading(42, false, true).0, '\u{E867}');
+        assert_eq!(reading(20, false, false).2, Tone::Warning);
+        assert_eq!(reading(21, false, false).2, Tone::Accent);
         let mut s = PowerState::default();
-        assert_eq!(battery_text(&s), None);
+        assert_eq!(battery(&s), None);
         assert_eq!(tooltip(&s), "Power");
         s.battery_percent = Some(76);
         s.on_battery = true;
-        assert_eq!(battery_text(&s).as_deref(), Some("76%"));
         assert_eq!(tooltip(&s), "Battery 76%");
         s.charging = true;
         s.on_battery = false;
-        assert_eq!(battery_text(&s).as_deref(), Some("76% ⚡"));
         assert_eq!(tooltip(&s), "Battery 76%, charging");
     }
 }

@@ -5,8 +5,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use mochi_core::command::{Action, Invocation};
 use mochi_fresh::install;
-use mochi_glaze::TextSize;
-use mochi_ui::{Align, HitTarget, Node, Tone};
+use mochi_glaze::{TextSize, Theme};
+use mochi_ui::{Align, HitTarget, Laid, Measure, Node, Tone, layout};
 use mochi_windows::window::{Modifiers, Waker};
 
 use crate::kit::{App, Flow, VK_ESCAPE};
@@ -24,7 +24,7 @@ pub(crate) enum Step {
 }
 
 fn heading(text: &str) -> Node {
-    Node::text(text).size(TextSize::Subtitle).bold().into()
+    Node::text(text).size(TextSize::Title).bold().into()
 }
 
 fn line(text: &str) -> Node {
@@ -48,7 +48,13 @@ fn switch(name: &str, on: bool) -> Node {
         label: format!("{name}: {}", text.to_lowercase()),
         filled: on == value,
     };
-    Node::column([Node::text(name).tone(Tone::Muted).into(), Node::row([choice(true, "On"), choice(false, "Off")])])
+    Node::card(Node::Wrap {
+        children: vec![
+            Node::text(name).bold().into(),
+            Node::segments(Node::row([choice(true, "On"), choice(false, "Off")])),
+        ],
+        gap: Some(12.0),
+    })
 }
 
 fn column(children: Vec<Node>) -> Node {
@@ -110,9 +116,9 @@ impl Setup {
 }
 
 impl App for Setup {
-    fn view(&self) -> Node {
+    fn body(&self, width: f32, theme: &Theme, measure: &dyn Measure) -> Laid {
         let working = if self.update { "Updating Mochi Shell…" } else { "Installing Mochi Shell…" };
-        column(match &self.step {
+        let node = column(match &self.step {
             Step::Ask => {
                 let mut out = vec![heading("Install Mochi Shell")];
                 match &self.folder {
@@ -138,7 +144,8 @@ impl App for Setup {
                 failed(e),
                 Node::row([button("Try again", "install", true), button("Close", "close", false)]),
             ],
-        })
+        });
+        layout(&node, width, theme, measure)
     }
 
     fn started(&mut self, waker: Waker) {
@@ -199,8 +206,8 @@ impl Uninstall {
 }
 
 impl App for Uninstall {
-    fn view(&self) -> Node {
-        column(match &self.step {
+    fn body(&self, width: f32, theme: &Theme, measure: &dyn Measure) -> Laid {
+        let node = column(match &self.step {
             Step::Ask => vec![
                 heading("Uninstall Mochi Shell"),
                 line("This removes Mochi from this PC and gives the taskbar back."),
@@ -214,7 +221,8 @@ impl App for Uninstall {
                 failed(e),
                 Node::row([button("Try again", "uninstall", true), button("Close", "close", false)]),
             ],
-        })
+        });
+        layout(&node, width, theme, measure)
     }
 
     fn started(&mut self, waker: Waker) {
@@ -271,7 +279,7 @@ mod tests {
 
     fn fits(app: &dyn App, spec: &crate::kit::Spec, what: &str) {
         let (width, height) = (spec.min_width - 2.0 * PAD, spec.min_height - 2.0 * PAD);
-        let laid = lay_out(app, width, &Theme::default(), &FixedMeasure);
+        let (laid, _) = lay_out(app, width, height, &Theme::default(), &FixedMeasure);
         assert!(laid.width <= width && laid.height <= height, "{what}: {} × {}", laid.width, laid.height);
     }
 

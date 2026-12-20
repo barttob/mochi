@@ -7,17 +7,15 @@ use mochi_core::time::LocalTime;
 pub const MAX_ROWS: usize = 12;
 
 /// The entries matching `search` (case-insensitive, anywhere in the text; secrets only while not searching),
-/// pinned first, then newest, at most `MAX_ROWS`; and how many more match. `entries` comes newest first.
-pub fn shown<'a>(entries: &'a [ClipEntry], search: &str) -> (Vec<&'a ClipEntry>, usize) {
+/// pinned first, then newest. `entries` comes newest first.
+pub fn shown<'a>(entries: &'a [ClipEntry], search: &str) -> Vec<&'a ClipEntry> {
     let search = search.trim().to_lowercase();
     let mut shown: Vec<&ClipEntry> = entries
         .iter()
         .filter(|e| search.is_empty() || (!e.secret && e.text.to_lowercase().contains(&search)))
         .collect();
     shown.sort_by_key(|e| !e.pinned);
-    let more = shown.len().saturating_sub(MAX_ROWS);
-    shown.truncate(MAX_ROWS);
-    (shown, more)
+    shown
 }
 
 /// The first line of `text` that is not blank, trimmed.
@@ -39,7 +37,7 @@ mod tests {
     }
 
     fn ids(entries: &[ClipEntry], search: &str) -> Vec<u64> {
-        shown(entries, search).0.iter().map(|e| e.id).collect()
+        shown(entries, search).iter().map(|e| e.id).collect()
     }
 
     #[test]
@@ -50,10 +48,6 @@ mod tests {
         assert_eq!(ids(&entries, ""), [3, 5, 4, 2]);
         assert_eq!(ids(&entries, " HELLO "), [3, 4]);
         assert_eq!(ids(&entries, "nothing"), Vec::<u64>::new());
-        let many: Vec<_> = (0..40).map(|i| entry(i, "x", false)).collect();
-        let (rows, more) = shown(&many, "");
-        assert_eq!((rows.len(), more), (12, 28));
-        assert_eq!(shown(&many[..12], "").1, 0);
     }
 
     #[test]

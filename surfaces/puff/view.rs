@@ -2,34 +2,73 @@
 
 use mochi_core::events::{PuffKind, PuffNews};
 use mochi_glaze::TextSize;
-use mochi_ui::{Node, Tone, glyph};
+use mochi_ui::node::GroupStyle;
+use mochi_ui::{Align, Node, Tone, glyph};
 
 /// The widest a pop-up's content gets, DIPs.
 pub const WIDTH: f32 = 320.0;
-const GAP: f32 = 8.0;
-const PROGRESS_WIDTH: f32 = 120.0;
-/// Widest the words get beside a level, and alone.
-const TEXT_BESIDE_LEVEL: f32 = 110.0;
-const TEXT_ALONE: f32 = 270.0;
-/// A battery below this, not charging, shows its icon as a warning.
-const LOW_BATTERY: f32 = 0.15;
+const GAP: f32 = 12.0;
+/// Reserve space for the icon and a three-digit reading.
+const PROGRESS_WIDTH: f32 = 200.0;
+const TEXT_ALONE: f32 = 264.0;
+/// Match the first discharge alert, at 20%.
+const LOW_BATTERY: f32 = 0.20;
 
 /// The pop-up's content, the same in the bubble and in the Blob: one row, at most about 320 DIPs wide.
 pub fn look(news: &PuffNews) -> Node {
-    let tone = if news.off { Tone::Muted } else { Tone::Normal };
     let level = news.level.map(|level| level.clamp(0.0, 1.0));
-    let icon_tone = match level {
-        Some(level) if news.kind == PuffKind::Battery && news.off && level < LOW_BATTERY => Tone::Warning,
-        _ => tone,
+    let muted = news.off && news.kind != PuffKind::Battery;
+    let tone = if news.kind == PuffKind::Battery && news.off && level.is_some_and(|v| v <= LOW_BATTERY) {
+        Tone::Warning
+    } else if muted {
+        Tone::Muted
+    } else {
+        Tone::Accent
     };
-    let mut children = vec![Node::icon_sized(icon(news), TextSize::Subtitle, icon_tone)];
+    let tile = |content| Node::Group { style: GroupStyle::Tile(tone), content: Box::new(content) };
+    let mut children = Vec::with_capacity(3);
+    children.push(tile(Node::icon_sized(icon(news), TextSize::Body, tone)));
     if let Some(level) = level {
-        children.push(Node::progress(level, PROGRESS_WIDTH));
-        children.push(Node::text(format!("{}%", (level * 100.0).round())).tone(tone).into());
-    }
-    if !news.text.is_empty() {
-        let cap = if level.is_some() { TEXT_BESIDE_LEVEL } else { TEXT_ALONE };
-        children.push(Node::text(news.text.clone()).tone(tone).max_width(cap).into());
+        // Lay out the reading first so even large type and long device names leave it intact.
+        let reading = Node::text(format!("{}%", (level * 100.0).round())).size(TextSize::Title).bold();
+        children.push(reading.tone(if tone == Tone::Accent { Tone::Normal } else { tone }).into());
+        let bar = Node::Progress { value: level, width: PROGRESS_WIDTH, tone };
+        let name = match (news.kind, muted, news.text.as_str()) {
+            (PuffKind::Volume, true, "") => Node::text("Muted"),
+            (PuffKind::Volume, true, device) => Node::text(format!("Muted · {device}")),
+            (PuffKind::Volume, false, "") => Node::text("Volume"),
+            (_, _, text) => Node::text(text),
+        };
+        if name.text.is_empty() {
+            children.push(bar);
+        } else {
+            let label = name.max_width(PROGRESS_WIDTH).tone(if muted { Tone::Muted } else { Tone::Normal });
+            children.push(Node::Column { children: vec![label.into(), bar], gap: Some(5.0), align: Align::Start });
+        }
+    } else if matches!(news.kind, PuffKind::Microphone | PuffKind::CapsLock) {
+        let label = if news.kind == PuffKind::Microphone { "Microphone" } else { "Caps Lock" };
+        children.push(Node::text(label).bold().into());
+        let state = Node::text(if news.off { "Off" } else { "On" }).size(TextSize::Caption).bold().tone(tone);
+        children.push(tile(state.into()));
+    } else if news.kind == PuffKind::Devices
+        && let Some((name, status @ ("connected" | "disconnected" | "removed"))) = news.text.rsplit_once(' ')
+    {
+        // Give the state its own line so an ellipsis can never hide the change.
+        let status = match status {
+            "connected" => "Connected",
+            "removed" => "Removed",
+            _ => "Disconnected",
+        };
+        children.push(Node::Column {
+            children: vec![
+                Node::text(name).bold().max_width(TEXT_ALONE).into(),
+                Node::text(status).size(TextSize::Caption).tone(tone).into(),
+            ],
+            gap: Some(0.0),
+            align: Align::Start,
+        });
+    } else if !news.text.is_empty() {
+        children.push(Node::text(&news.text).bold().max_width(TEXT_ALONE).into());
     }
     Node::Row { children, gap: Some(GAP) }
 }
@@ -61,7 +100,7 @@ fn names_headphones(text: &str) -> bool {
     ["headphone", "headset", "earbud", "buds", "airpods"].iter().any(|word| text.contains(word))
 }
 
-/// One typical news per kind, and a muted volume, for `mochi render` and tests.
+/// Examples for every kind, including mute, low battery and disconnects.
 pub fn samples() -> Vec<PuffNews> {
     let news = |kind, level, off, text: &str| PuffNews { kind, level, off, text: text.into() };
     vec![
@@ -72,6 +111,8 @@ pub fn samples() -> Vec<PuffNews> {
         news(PuffKind::CapsLock, None, false, "Caps Lock on"),
         news(PuffKind::Battery, Some(0.42), false, "Charging"),
         news(PuffKind::Devices, None, false, "USB drive (E:) connected"),
+        news(PuffKind::Battery, Some(0.15), true, "Battery low"),
+        news(PuffKind::Devices, None, true, "Headphones (WH-1000XM4) disconnected"),
     ]
 }
 
@@ -101,10 +142,20 @@ mod tests {
             let laid = layout(&look(news), 1000.0, &theme, &FixedMeasure);
             assert!(laid.width <= WIDTH, "{:?} is {} wide", news.kind, laid.width);
             assert!(laid.height <= 32.0, "{:?} is {} tall", news.kind, laid.height);
-            let texts = laid.ops.iter().filter(|op| matches!(op, DrawOp::Text { .. })).count();
-            let expected = 1 + usize::from(news.level.is_some()) + usize::from(!news.text.is_empty());
-            assert_eq!(texts, expected, "{:?}", news.kind);
         }
+    }
+
+    #[test]
+    fn long_names_cannot_hide_a_disconnect_or_a_muted_level() {
+        let name = "Audio interface ".repeat(20);
+        let device = PuffNews { kind: PuffKind::Devices, level: None, off: true, text: format!("{name} disconnected") };
+        let volume = PuffNews { text: name, level: Some(1.0), ..samples()[1].clone() };
+        for (news, expected) in [(device, "Disconnected"), (volume, "100%")] {
+            let laid = layout(&look(&news), WIDTH, &Theme::default(), &FixedMeasure);
+            assert!(laid.ops.iter().any(|op| matches!(op, DrawOp::Text { text, rect, font, .. }
+                if text == expected && rect.w >= FixedMeasure.text(text, font).0)));
+        }
+        assert!(look(&samples()[1]).texts().iter().any(|t| t.starts_with("Muted")));
     }
 
     #[test]
@@ -134,8 +185,9 @@ mod tests {
         };
         let p = &theme.palette;
         assert!(colours(&samples()[1]).iter().all(|&c| c == p.text_muted));
-        assert!(colours(&samples()[0]).iter().all(|&c| c == p.text));
-        let low = PuffNews { kind: PuffKind::Battery, level: Some(0.1), off: true, text: "Battery low".into() };
-        assert_eq!(colours(&low)[0], p.warning);
+        assert_eq!(colours(&samples()[0]), [p.accent, p.text, p.text]);
+        let low = PuffNews { kind: PuffKind::Battery, level: Some(0.2), off: true, text: "Battery low".into() };
+        assert_eq!(colours(&low), [p.warning, p.warning, p.text]);
+        assert_eq!(colours(&PuffNews { off: false, ..low }), [p.accent, p.text, p.text]);
     }
 }

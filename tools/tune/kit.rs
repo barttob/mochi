@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use mochi_core::command::{Action, Invocation};
 use mochi_core::geometry::Rect;
-use mochi_glaze::{Scheme, Theme};
+use mochi_glaze::{Palette, Scheme, Theme};
 use mochi_ui::{DrawOp, HitTarget, Laid, Measure, Node, RectF, controls, layout};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors;
@@ -17,7 +17,7 @@ use mochi_windows::window::{self, Modifiers, MouseButton, Waker, Window, WindowE
 /// Space between the window's edge and its content, DIPs.
 pub(crate) const PAD: f32 = 20.0;
 /// Space between the sidebar and the content, DIPs.
-const SIDEBAR_GAP: f32 = 24.0;
+const SIDEBAR_GAP: f32 = 36.0;
 /// The widest the sidebar may be, DIPs.
 const SIDEBAR_WIDTH: f32 = 180.0;
 /// About what a Windows 11 caption and frame add to the content, DIPs.
@@ -30,6 +30,8 @@ pub(crate) const VK_ESCAPE: u16 = 0x1B;
 const VK_BACK: u16 = 0x08;
 const VK_RETURN: u16 = 0x0D;
 const VK_SPACE: u16 = 0x20;
+const VK_PAGE_UP: u16 = 0x21;
+const VK_PAGE_DOWN: u16 = 0x22;
 const VK_LEFT: u16 = 0x25;
 const VK_UP: u16 = 0x26;
 const VK_RIGHT: u16 = 0x27;
@@ -42,13 +44,24 @@ pub(crate) enum Flow {
     Close,
 }
 
+/// Where navigation should put the keyboard after a change of page.
+pub(crate) enum Focus {
+    Field(&'static str),
+    Content,
+    Top,
+}
+
 /// What a window shows and how it reacts. Every change is followed by a fresh layout and paint.
 pub(crate) trait App {
     /// The content, laid out to the window's width.
-    fn view(&self) -> Node;
+    fn body(&self, width: f32, theme: &Theme, measure: &dyn Measure) -> Laid;
 
     /// What goes in a column on the left, laid out at its own height.
     fn sidebar(&self) -> Option<Node> {
+        None
+    }
+
+    fn window_palette(&self) -> Option<Palette> {
         None
     }
 
@@ -82,8 +95,8 @@ pub(crate) trait App {
         Flow::Stay
     }
 
-    /// The text field (by its `on_change`) that should take keyboard focus now, asked after every change.
-    fn take_focus(&mut self) -> Option<String> {
+    /// An explicit navigation request, asked after every change.
+    fn take_focus(&mut self) -> Option<Focus> {
         None
     }
 }
@@ -97,15 +110,78 @@ pub(crate) struct Spec {
     pub min_height: f32,
 }
 
-/// The sidebar and content laid out side by side, as one list of draw operations and hits (sidebar hits first), at
-/// `width` DIPs.
-pub(crate) fn lay_out(app: &dyn App, width: f32, theme: &Theme, measure: &dyn Measure) -> Laid {
-    let Some(sidebar) = app.sidebar() else { return layout(&app.view(), width, theme, measure) };
+/// A long section scrolls without moving the navigation. Its hits and drawing move together.
+#[derive(Default)]
+pub(crate) struct Scroll {
+    first_op: usize,
+    first_hit: usize,
+    top: f32,
+    height: f32,
+    viewport: f32,
+}
+
+impl Scroll {
+    fn limit(&self) -> f32 {
+        (self.height - self.viewport).max(0.0)
+    }
+
+    pub(crate) fn to(&mut self, laid: &mut Laid, top: f32) -> bool {
+        let top = top.clamp(0.0, self.limit());
+        let delta = self.top - top;
+        if delta == 0.0 {
+            return false;
+        }
+        self.top = top;
+        for op in &mut laid.ops[self.first_op..] {
+            let rect = match op {
+                DrawOp::Text { rect, .. }
+                | DrawOp::Fill { rect, .. }
+                | DrawOp::Stroke { rect, .. }
+                | DrawOp::AppIcon { rect, .. }
+                | DrawOp::Thumbnail { rect, .. } => rect,
+            };
+            rect.y += delta;
+        }
+        for hit in &mut laid.hits[self.first_hit..] {
+            hit.rect.y += delta;
+            if let HitTarget::Slider { track, .. } = &mut hit.target {
+                track.y += delta;
+            }
+        }
+        true
+    }
+
+    pub(crate) fn reveal(&mut self, laid: &mut Laid, focus: Option<usize>) {
+        let Some(i) = focus.filter(|&i| i >= self.first_hit) else { return };
+        let rect = laid.hits[i].rect;
+        let delta = rect.y.min(0.0) + (rect.bottom() - self.viewport).max(0.0);
+        self.to(laid, self.top + delta);
+    }
+}
+
+/// The sidebar and content laid out side by side, as one list of draw operations and hits (sidebar hits first).
+pub(crate) fn lay_out(app: &dyn App, width: f32, height: f32, theme: &Theme, measure: &dyn Measure) -> (Laid, Scroll) {
+    let Some(sidebar) = app.sidebar() else {
+        let laid = app.body(width, theme, measure);
+        let scroll = Scroll { height: laid.height, viewport: height, ..Scroll::default() };
+        return (laid, scroll);
+    };
     let mut laid = layout(&sidebar, SIDEBAR_WIDTH, theme, measure);
     let x = laid.width + SIDEBAR_GAP;
-    let body = layout(&app.view(), (width - x).max(0.0), theme, measure);
-    let rule = RectF::new(x - SIDEBAR_GAP / 2.0, 0.0, 1.0, laid.height.max(body.height));
+    let body = app.body((width - x).max(0.0), theme, measure);
+    let edge = x - SIDEBAR_GAP / 2.0;
+    let rect = RectF::new(-PAD, -PAD, edge + PAD, height + 2.0 * PAD);
+    let colour = theme.palette.raised.with_alpha(10);
+    laid.ops.insert(0, DrawOp::Fill { rect, radius: 0.0, colour });
+    let rule = RectF::new(edge, -PAD, 1.0, rect.h);
     laid.ops.push(DrawOp::Fill { rect: rule, radius: 0.0, colour: theme.palette.border });
+    let scroll = Scroll {
+        first_op: laid.ops.len(),
+        first_hit: laid.hits.len(),
+        top: 0.0,
+        height: body.height,
+        viewport: height,
+    };
     laid.ops.extend(body.ops.into_iter().map(|op| op.offset(x, 0.0)));
     laid.hits.extend(body.hits.into_iter().map(|mut hit| {
         hit.rect = hit.rect.offset(x, 0.0);
@@ -113,7 +189,7 @@ pub(crate) fn lay_out(app: &dyn App, width: f32, theme: &Theme, measure: &dyn Me
     }));
     laid.width = x + body.width;
     laid.height = laid.height.max(body.height);
-    laid
+    (laid, scroll)
 }
 
 struct Kit<A> {
@@ -123,19 +199,18 @@ struct Kit<A> {
     surface: Surface,
     panel: Panel,
     /// Holds the panel and surface on the window.
-    _layer: Layer,
+    layer: Layer,
     painter: Painter,
     /// Kept for the painter and layer, which draw through it; dropped last.
     _compositor: Compositor,
     laid: Laid,
+    scroll: Scroll,
     focus: Option<usize>,
     hover: Option<usize>,
-    /// The item under the pointer when the left button went down, and where: a drag starts once it moves.
+    /// The control under the pointer when the left button went down, and where.
     press: Option<(usize, i32, i32)>,
     /// The item being dragged; `hover` is then the item it would be dropped on.
     dragging: Option<usize>,
-    /// Escape ended a drag with the button still down: its release is not a click.
-    swallow_click: bool,
 }
 
 /// Runs `app` in a new window until it closes.
@@ -163,28 +238,32 @@ pub(crate) fn run<A: App + 'static>(spec: &Spec, theme: Theme, mut app: A) -> Re
     })
     .map_err(text)?;
     window.set_min_size(spec.min_width + FRAME.0, spec.min_height + FRAME.1);
+    app.started(window.waker());
+    let mut theme = theme;
+    if let Some(palette) = app.window_palette() {
+        theme.palette = palette;
+    }
     window.set_dark_caption(theme.palette.scheme == Scheme::Dark);
     let layer = Layer::attach(&compositor, &window).map_err(text)?;
     let panel = layer.add_panel(0.0, 0.0, 1.0, 1.0, 0.0, Fill::Solid(theme.palette.surface.with_alpha(255)));
     let panel = panel.map_err(text)?;
     let surface = painter.surface(1, 1).map_err(text)?;
     layer.add_surface(&surface, 0.0, 0.0).map_err(text)?;
-    app.started(window.waker());
     let mut kit = Kit {
         app,
         theme,
         window,
         surface,
         panel,
-        _layer: layer,
+        layer,
         painter,
         _compositor: compositor,
         laid: Laid::default(),
+        scroll: Scroll::default(),
         focus: None,
         hover: None,
         press: None,
         dragging: None,
-        swallow_click: false,
     };
     kit.refresh();
     *slot.borrow_mut() = Some(kit);
@@ -194,26 +273,22 @@ pub(crate) fn run<A: App + 'static>(spec: &Spec, theme: Theme, mut app: A) -> Re
     Ok(())
 }
 
-/// Where focus goes after `before` is laid out again as `after`: the same control when it is still there (rows
-/// added or removed above it move it), else the same place.
+/// A move button changes its action when the Bit moves. Only a unique label can stand in for it; never
+/// leave focus on a different control that happens to take a removed one's place.
 pub(crate) fn follow(before: &Laid, after: &Laid, focus: Option<usize>) -> Option<usize> {
-    let focus = focus?;
-    let same = |a: &HitTarget, b: &HitTarget| match (a, b) {
-        (HitTarget::Action(a), HitTarget::Action(b)) => a == b,
-        (HitTarget::Input { on_change: a, .. }, HitTarget::Input { on_change: b, .. }) => a == b,
-        (HitTarget::Slider { command: a, .. }, HitTarget::Slider { command: b, .. }) => a == b,
-        (HitTarget::Item { key: a }, HitTarget::Item { key: b }) => a == b,
-        _ => false,
-    };
-    let button = |h: &mochi_ui::Hit| matches!(h.target, HitTarget::Action(_)) && !h.label.is_empty();
-    let moved = before.hits.get(focus).and_then(|was| {
-        let same_target = after.hits.iter().position(|h| same(&was.target, &h.target));
-        // A button whose action changed (one that moves a Bit carries where it is) is still the one with its label.
-        same_target.or_else(|| {
-            button(was).then(|| after.hits.iter().position(|h| button(h) && h.label == was.label)).flatten()
-        })
-    });
-    moved.or_else(|| (focus < after.hits.len()).then_some(focus))
+    controls::remap_focus(before, after, focus).or_else(|| {
+        let was = before.hits.get(focus?)?;
+        if !matches!(was.target, HitTarget::Action(_)) || was.label.is_empty() {
+            return None;
+        }
+        let mut matches = after
+            .hits
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| matches!(h.target, HitTarget::Action(_)) && h.label == was.label);
+        let (index, _) = matches.next()?;
+        matches.next().is_none().then_some(index)
+    })
 }
 
 /// The window's outer rectangle: `spec`'s size plus a frame, in the middle of the main screen's work area.
@@ -232,17 +307,40 @@ impl<A: App> Kit<A> {
 
     fn refresh(&mut self) {
         let s = self.scale();
-        let (w, _) = self.window.client_size();
-        let width = (w as f32 / s - 2.0 * PAD).max(0.0);
-        let laid = lay_out(&self.app, width, &self.theme, self.painter.measurer());
-        self.focus = follow(&self.laid, &laid, self.focus);
-        self.laid = laid;
-        if let Some(field) = self.app.take_focus() {
-            let input =
-                |h: &mochi_ui::Hit| matches!(&h.target, HitTarget::Input { on_change, .. } if *on_change == field);
-            self.focus = self.laid.hits.iter().position(input).or(self.focus);
+        let (w, h) = self.window.client_size();
+        if let Some(palette) = self.app.window_palette()
+            && palette != self.theme.palette
+        {
+            if palette.surface != self.theme.palette.surface {
+                let fill = Fill::Solid(palette.surface.with_alpha(255));
+                let _ = self.layer.clear_panels();
+                if let Ok(panel) = self.layer.add_panel(0.0, 0.0, w as f32, h as f32, 0.0, fill) {
+                    self.panel = panel;
+                }
+            }
+            self.window.set_dark_caption(palette.scheme == Scheme::Dark);
+            self.theme.palette = palette;
         }
-        self.hover = self.hover.filter(|&h| h < self.laid.hits.len());
+        let width = (w as f32 / s - 2.0 * PAD).max(0.0);
+        let height = (h as f32 / s - 2.0 * PAD).max(0.0);
+        let (mut laid, mut scroll) = lay_out(&self.app, width, height, &self.theme, self.painter.measurer());
+        let focus = follow(&self.laid, &laid, self.focus);
+        self.focus = match self.app.take_focus() {
+            Some(Focus::Field(field)) => laid
+                .hits
+                .iter()
+                .position(|h| matches!(&h.target, HitTarget::Input { on_change, .. } if on_change == field)),
+            Some(Focus::Content) => (scroll.first_hit < laid.hits.len()).then_some(scroll.first_hit).or(focus),
+            Some(Focus::Top) => focus.filter(|&i| i < scroll.first_hit),
+            None => {
+                scroll.to(&mut laid, self.scroll.top);
+                focus
+            }
+        };
+        scroll.reveal(&mut laid, self.focus);
+        self.laid = laid;
+        self.scroll = scroll;
+        self.hover = None;
         if self.dragging.is_some() || self.press.is_some() {
             // What was under the pointer may be gone.
             self.cancel_drag();
@@ -266,7 +364,27 @@ impl<A: App> Kit<A> {
             let rect = hit.rect.offset(PAD, PAD).inset(-1.0);
             ops.push(DrawOp::Stroke { rect, radius, colour: palette.accent, width: 2.0 });
         }
+        if self.scroll.limit() > 0.0 {
+            let track = self.scroll.viewport;
+            let thumb = (track * track / self.scroll.height).max(24.0).min(track);
+            let y = (track - thumb) * self.scroll.top / self.scroll.limit();
+            let rect = RectF::new(w as f32 / s - PAD / 2.0, PAD + y, 4.0, thumb);
+            ops.push(DrawOp::Fill { rect, radius: 2.0, colour: palette.text_muted });
+        }
         self.painter.draw(&self.surface, &ops, s)
+    }
+
+    fn scroll_to(&mut self, top: f32) -> bool {
+        if !self.scroll.to(&mut self.laid, top) {
+            return false;
+        }
+        // Never let Enter or Space activate a control the user has scrolled out of view.
+        self.focus = self.focus.filter(|&i| {
+            let rect = self.laid.hits[i].rect;
+            rect.y >= 0.0 && rect.bottom() <= self.scroll.viewport
+        });
+        self.hover = None;
+        true
     }
 
     /// The item under (`x`, `y`), if what is there is an item.
@@ -336,13 +454,13 @@ impl<A: App> Kit<A> {
     /// Presses control `index`: a button runs its action; a text field takes focus.
     fn press(&mut self, index: usize) -> Flow {
         let Some(hit) = self.laid.hits.get(index) else { return Flow::Stay };
+        self.focus = Some(index);
         match &hit.target {
             HitTarget::Action(action) => {
                 let action = action.clone();
                 self.act(Some(action))
             }
             HitTarget::Input { .. } => {
-                self.focus = Some(index);
                 let _ = self.paint();
                 Flow::Stay
             }
@@ -352,7 +470,6 @@ impl<A: App> Kit<A> {
             }
             HitTarget::Item { key } => {
                 let key = key.clone();
-                self.focus = Some(index);
                 let flow = self.app.item(&key);
                 self.refresh();
                 flow
@@ -363,15 +480,12 @@ impl<A: App> Kit<A> {
     fn event(&mut self, event: WindowEvent) -> Flow {
         match event {
             WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
-                self.press = self.item_at(x, y).map(|i| (i, x, y));
-                self.swallow_click = false;
+                self.press = self.hit_at(x, y).map(|i| (i, x, y));
                 Flow::Stay
             }
-            WindowEvent::Click { button: MouseButton::Left, .. } if self.swallow_click => {
-                self.swallow_click = false;
-                Flow::Stay
-            }
-            WindowEvent::MouseMove { x, y } if self.press.is_some() => {
+            WindowEvent::MouseMove { x, y }
+                if self.press.is_some_and(|(i, _, _)| matches!(self.laid.hits[i].target, HitTarget::Item { .. })) =>
+            {
                 self.drag_to(x, y);
                 Flow::Stay
             }
@@ -393,17 +507,23 @@ impl<A: App> Kit<A> {
                 Flow::Stay
             }
             WindowEvent::MouseLeave => {
+                self.press = None;
                 if self.hover.take().is_some() {
                     let _ = self.paint();
                 }
                 Flow::Stay
             }
-            WindowEvent::Click { button: MouseButton::Left, x, y } => {
-                self.press = None;
-                match self.hit_at(x, y) {
-                    Some(i) => self.press(i),
-                    None => Flow::Stay,
+            WindowEvent::Click { button: MouseButton::Left, x, y } => match (self.press.take(), self.hit_at(x, y)) {
+                (Some((down, _, _)), Some(i)) if i == down => self.press(i),
+                _ => Flow::Stay,
+            },
+            WindowEvent::Wheel { delta, x, y } => {
+                let top = self.scroll.top - delta as f32 * 60.0 / 120.0;
+                if self.scroll_to(top) {
+                    self.hover = if self.dragging.is_some() { self.item_at(x, y) } else { self.hit_at(x, y) };
+                    let _ = self.paint();
                 }
+                Flow::Stay
             }
             WindowEvent::Char(ch) => {
                 let focused = self.focus.and_then(|f| self.laid.hits.get(f)).filter(|h| controls::is_input(h));
@@ -440,13 +560,20 @@ impl<A: App> Kit<A> {
     fn key(&mut self, vk: u16, modifiers: Modifiers) -> Flow {
         if vk == VK_ESCAPE && self.dragging.is_some() {
             self.cancel_drag();
-            self.swallow_click = true;
             self.hover = None;
             let _ = self.paint();
             return Flow::Stay;
         }
-        let target = self.focus.and_then(|f| self.laid.hits.get(f)).map(|hit| hit.target.clone());
-        if let Some(flow) = self.app.key(vk, modifiers, target.as_ref()) {
+        if matches!(vk, VK_PAGE_UP | VK_PAGE_DOWN) && self.scroll.limit() > 0.0 {
+            let page = (self.scroll.viewport - 40.0).max(1.0);
+            let top = self.scroll.top + if vk == VK_PAGE_UP { -page } else { page };
+            if self.scroll_to(top) {
+                let _ = self.paint();
+            }
+            return Flow::Stay;
+        }
+        let target = self.focus.and_then(|f| self.laid.hits.get(f)).map(|hit| &hit.target);
+        if let Some(flow) = self.app.key(vk, modifiers, target) {
             self.refresh();
             return flow;
         }
@@ -481,6 +608,8 @@ impl<A: App> Kit<A> {
         };
         if step != 0 {
             self.focus = controls::step_focus(self.focus, step, self.laid.hits.len());
+            self.scroll.reveal(&mut self.laid, self.focus);
+            self.hover = None;
             let _ = self.paint();
             return Flow::Stay;
         }

@@ -8,6 +8,7 @@ use crate::options::{self, OptionError, Options};
 pub struct Config {
     /// A Windows picture, e.g. `HH:mm  ddd d MMM`.
     pub format: String,
+    pub default_format: bool,
 }
 
 impl Config {
@@ -18,7 +19,7 @@ impl Config {
             Some(format) => format,
             None => format!("{}  ddd d MMM", locale.short_time),
         };
-        Ok(Self { format })
+        Ok(Self { format, default_format: !options.contains_key("format") })
     }
 }
 

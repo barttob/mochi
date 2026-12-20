@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use mochi_bits::resolve::{Overrides, Spec};
 use mochi_bits::{Bit, Click};
 use mochi_core::command::{Action, Outgoing};
-use mochi_core::config::{BLOB, BarConfig, Edge, Rail};
+use mochi_core::config::{BLOB, BarConfig, Rail};
 use mochi_core::events::{Event, Need};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::time::LocaleNames;
@@ -65,8 +65,11 @@ pub(crate) enum Request {
     },
     /// The pointer moved onto another item (pill, key, where on screen), or off items; the tooltip goes.
     Pointer(Option<(usize, String, Rect)>),
-    /// An item is being dragged: stop resting on it now.
+    /// An item is being dragged or keyboard navigation started: stop resting now.
     Quiet,
+    /// The Bar moved or became hidden; move or dismiss its own overlays.
+    Repositioned,
+    Hidden,
 }
 
 /// A spot on the Bar: a pill, and the index of the item hit in it (in its `laid.hits`) when on an item.
@@ -86,6 +89,25 @@ struct Dragging {
     hit: usize,
     from: usize,
     to: usize,
+}
+
+/// Precision wheels may send a notch in several messages. Never carry a fraction to a different pill.
+#[derive(Default)]
+struct Wheel {
+    pill: usize,
+    remainder: i32,
+}
+
+impl Wheel {
+    fn steps(&mut self, pill: usize, delta: i32) -> i32 {
+        if self.pill != pill {
+            self.pill = pill;
+            self.remainder = 0;
+        }
+        let total = self.remainder + delta;
+        self.remainder = total % 120;
+        total / 120
+    }
 }
 
 enum PillKind {
@@ -137,10 +159,15 @@ impl Pill {
         matches!(self.kind, PillKind::Blob { .. })
     }
 
+    /// Neighbours in the same zone share a backdrop, never across the Blob or a warning.
+    fn joins(&self, next: &Self) -> bool {
+        self.zone == next.zone && matches!(self.kind, PillKind::Bit { .. }) && matches!(next.kind, PillKind::Bit { .. })
+    }
+
     /// The indexes of its item hits, in order.
-    fn items(&self) -> Vec<usize> {
+    fn items(&self) -> impl Iterator<Item = usize> + '_ {
         let hits = self.laid.hits.iter().enumerate();
-        hits.filter(|(_, h)| controls::item_key(h).is_some()).map(|(i, _)| i).collect()
+        hits.filter(|(_, h)| controls::item_key(h).is_some()).map(|(i, _)| i)
     }
 
     fn has_items(&self) -> bool {
@@ -178,6 +205,9 @@ pub(crate) struct Bar {
     panel_rects: Vec<RectF>,
     pills: Vec<Pill>,
     hover: Option<Spot>,
+    pointer: Option<(i32, i32)>,
+    wheel: Wheel,
+    ignore_release: bool,
     focus: Option<Spot>,
     /// Where keyboard focus was when a popover took it, to go back there when the popover closes.
     resume: Option<Spot>,
@@ -250,6 +280,9 @@ impl Bar {
             panel_rects: Vec::new(),
             pills,
             hover: None,
+            pointer: None,
+            wheel: Wheel::default(),
+            ignore_release: false,
             focus: None,
             resume: None,
             press: None,
@@ -288,6 +321,10 @@ impl Bar {
         !self.hidden
     }
 
+    pub fn can_focus(&self) -> bool {
+        self.visible() && self.pills.iter().any(|p| !p.is_blob())
+    }
+
     pub fn has_focus(&self) -> bool {
         self.focus.is_some()
     }
@@ -323,18 +360,18 @@ impl Bar {
         Some(Slot { screen: self.monitor.rect, bar: self.window.rect(), gap, edge, scale: self.scale() })
     }
 
-    /// Gives `event` to every Bit; returns the pills whose looks changed.
-    pub fn event(&mut self, env: &Env, theme: &Theme, event: &Event) -> Vec<usize> {
-        let mut changed = Vec::new();
-        for (i, pill) in self.pills.iter_mut().enumerate() {
+    /// Gives `event` to every Bit; returns whether the Bar's looks or layout changed.
+    pub fn event(&mut self, env: &Env, theme: &Theme, event: &Event) -> bool {
+        let mut changed = false;
+        for pill in &mut self.pills {
             if let PillKind::Bit { bit, .. } = &mut pill.kind
                 && bit.update(event)
             {
                 pill.dirty = true;
-                changed.push(i);
+                changed = true;
             }
         }
-        if !changed.is_empty() {
+        if changed {
             self.layout(env, theme);
         }
         changed
@@ -373,9 +410,12 @@ impl Bar {
     }
 
     pub fn set_notice(&mut self, env: &Env, theme: &Theme, notice: Option<&str>) {
-        self.pills.retain(|p| !matches!(p.kind, PillKind::Notice(_)));
+        let old = self.pills.iter().position(|p| matches!(p.kind, PillKind::Notice(_)));
+        if let Some(at) = old {
+            self.pills.remove(at);
+        }
+        let at = self.pills.iter().position(|p| p.zone == 2).unwrap_or(self.pills.len());
         if let Some(message) = notice {
-            let at = self.pills.iter().position(|p| p.zone == 2).unwrap_or(self.pills.len());
             let pill = Pill {
                 kind: PillKind::Notice(message.to_string()),
                 zone: 2,
@@ -385,11 +425,20 @@ impl Bar {
             };
             self.pills.insert(at, pill);
         }
-        self.hover = None;
-        self.press = None;
+        self.wheel = Wheel::default();
+        self.ignore_release |= self.press.take().is_some();
         self.cancel_drag();
-        // Pills after the notice moved one place; keep focus on a pill near where it was.
-        self.focus = self.focus.map(|(f, _)| (f.min(self.pills.len().saturating_sub(1)), None));
+        // Inserting or removing the notice shifts the right zone, not its keyboard selection.
+        for (pill, hit) in [&mut self.focus, &mut self.resume].into_iter().flatten() {
+            if *pill >= at {
+                match (old, notice) {
+                    (None, Some(_)) => *pill += 1,
+                    (Some(_), None) if *pill > at => *pill -= 1,
+                    (Some(_), None) => *hit = None,
+                    _ => {}
+                }
+            }
+        }
         self.layout(env, theme);
     }
 
@@ -401,16 +450,10 @@ impl Bar {
         }
     }
 
-    /// The open look of a pill, with what is needed to place a popover for it.
-    pub fn open_look(&self, pill: usize) -> Option<(Node, Rect, Monitor, Edge)> {
-        let bit = self.bit(pill)?;
-        Some((bit.open()?, self.screen_rect(pill), self.monitor.clone(), self.config.edge))
-    }
-
     /// Where item `key` of a pill is on screen, while its closed look shows it.
     pub fn item_anchor(&self, pill: usize, key: &str) -> Option<Rect> {
         let p = self.pills.get(pill)?;
-        let hit = p.items().into_iter().find(|&i| p.key(i) == Some(key))?;
+        let hit = p.items().find(|&i| p.key(i) == Some(key))?;
         Some(self.to_screen(p.hit_rect(hit, self.horizontal())?))
     }
 
@@ -424,7 +467,7 @@ impl Bar {
         !self.config.edge.is_vertical()
     }
 
-    fn screen_rect(&self, pill: usize) -> Rect {
+    pub fn screen_rect(&self, pill: usize) -> Rect {
         self.to_screen(self.pills[pill].rect)
     }
 
@@ -446,26 +489,33 @@ impl Bar {
             if horizontal { (w as f32 / scale, h as f32 / scale) } else { (h as f32 / scale, w as f32 / scale) };
         let inner = (thickness - 2.0 * PILL_INSET).max(1.0);
         let measure = env.painter.measurer();
-        for pill in self.pills.iter_mut().filter(|p| p.dirty) {
-            pill.laid = if horizontal {
+        let mut cancel = false;
+        for (i, pill) in self.pills.iter_mut().enumerate().filter(|(_, p)| p.dirty) {
+            let laid = if horizontal {
                 layout(&pill.node(), MAX_PILL, theme, measure)
             } else {
                 layout(&upright(pill.node()), inner - 2.0, theme, measure)
             };
+            for (index, hit) in [&mut self.focus, &mut self.resume].into_iter().flatten() {
+                if *index == i {
+                    *hit = controls::remap_focus(&pill.laid, &laid, *hit);
+                }
+            }
+            // Never drop or release onto a replacement item at the same hit index.
+            let replaced = |hit| pill.key(hit) != laid.hits.get(hit).and_then(controls::item_key);
+            cancel |= self.drag.as_ref().is_some_and(|d| d.pill == i && replaced(d.hit))
+                || self.press.as_ref().is_some_and(|p| p.pill == i && replaced(p.hit));
+            pill.laid = laid;
             pill.dirty = false;
         }
         let gap = theme.gap;
         let lengths: Vec<f32> = self.pills.iter().map(|p| p.length(horizontal)).collect();
-        let zone = |z: usize| -> Vec<f32> {
-            self.pills.iter().zip(&lengths).filter(|(p, _)| p.zone == z).map(|(_, l)| *l).collect()
-        };
-        let (left, centre, right) = (zone(0), zone(1), zone(2));
-        let placed = geometry::place_pills([&left, &centre, &right], length, gap);
-        // place_pills returns left, centre, right in order; pills are stored in zone order already.
-        let mut order: Vec<usize> = (0..self.pills.len()).collect();
-        order.sort_by_key(|&i| self.pills[i].zone);
-        for (&i, (start, len)) in order.iter().zip(placed) {
-            self.pills[i].rect = if horizontal {
+        // Pill storage and placement are both in zone order, including the notice.
+        let centre = self.pills.partition_point(|p| p.zone == 0);
+        let right = self.pills.partition_point(|p| p.zone < 2);
+        let zones = [&lengths[..centre], &lengths[centre..right], &lengths[right..]];
+        for (pill, (start, len)) in self.pills.iter_mut().zip(geometry::place_pills(zones, length, gap)) {
+            pill.rect = if horizontal {
                 RectF::new(start, PILL_INSET, len, inner)
             } else {
                 RectF::new(PILL_INSET, start, inner, len)
@@ -473,17 +523,23 @@ impl Bar {
         }
         self.update_panels(theme, scale);
         if !self.config.reserve && self.config.rail == Rail::Transparent {
-            let rects: Vec<Rect> = self.pills.iter().filter(|p| !p.is_blob()).map(|p| px(p.rect, scale)).collect();
+            let rects: Vec<Rect> = if theme.material == Material::Transparent {
+                self.pills.iter().filter(|p| !p.is_blob()).map(|p| px(p.rect, scale)).collect()
+            } else {
+                self.panel_rects.iter().map(|&r| px(r, scale)).collect()
+            };
             self.window.set_region(Some(&rects));
         } else {
             self.window.set_region(None);
         }
         self.fix_focus();
-        if let Some(drag) = &self.drag
-            && self.pills[drag.pill].key(drag.hit).is_none()
-        {
-            // The dragged item went away.
+        if cancel {
+            self.ignore_release = true;
+            self.press = None;
             self.cancel_drag();
+        }
+        if self.drag.is_none() {
+            self.hover = self.pointer.and_then(|(x, y)| self.spot_at(x, y));
         }
         let blob_gap = self.pills.iter().position(Pill::is_blob).map(|i| self.screen_rect(i));
         if blob_gap != self.blob_gap {
@@ -502,7 +558,13 @@ impl Bar {
             rects.push(RectF::new(0.0, 0.0, w as f32 / scale, h as f32 / scale));
         }
         if theme.material != Material::Transparent {
-            rects.extend(self.pills.iter().filter(|p| !p.is_blob()).map(|p| p.rect));
+            for group in self.pills.chunk_by(Pill::joins) {
+                if !group[0].is_blob() {
+                    let first = group[0].rect;
+                    let last = group[group.len() - 1].rect;
+                    rects.push(RectF::new(first.x, first.y, last.right() - first.x, last.bottom() - first.y));
+                }
+            }
         }
         if rects == self.panel_rects {
             return;
@@ -522,7 +584,7 @@ impl Bar {
             } else {
                 let fill = match theme.material {
                     Material::Solid => Fill::Solid(surface.with_alpha(255)),
-                    _ => Fill::Glass(surface.with_alpha(170)),
+                    _ => Fill::Glass(surface.with_alpha(222)),
                 };
                 (fill, theme.radius.min(r.h / 2.0).min(r.w / 2.0))
             };
@@ -546,20 +608,34 @@ impl Bar {
         let item_radius = (theme.radius * 0.6).round();
         let dragged = self.drag.as_ref().map(|d| (d.pill, Some(d.hit)));
         let mut ops = Vec::new();
+        if theme.material != Material::Transparent {
+            let rail = usize::from(self.config.rail != Rail::Transparent);
+            for &r in self.panel_rects.iter().skip(rail) {
+                let radius = theme.radius.min(r.h / 2.0).min(r.w / 2.0);
+                if rail != 0 {
+                    ops.push(DrawOp::Fill { rect: r, radius, colour: p.raised.with_alpha(12) });
+                }
+                ops.push(DrawOp::Stroke { rect: r.inset(0.5), radius, colour: p.border, width: 1.0 });
+            }
+            for pair in self.pills.windows(2).filter(|pair| pair[0].joins(&pair[1])) {
+                let rect = divider(pair[0].rect, pair[1].rect, horizontal, scale);
+                ops.push(DrawOp::Fill { rect, radius: 0.0, colour: p.text.with_alpha(46) });
+            }
+        }
         for (i, pill) in self.pills.iter().enumerate().filter(|(_, p)| !p.is_blob()) {
-            let r = pill.rect;
-            let radius = theme.radius.min(r.h / 2.0).min(r.w / 2.0);
+            let r = pill.rect.inset(2.0);
+            let radius = (theme.radius * 0.8).min(r.h / 2.0).min(r.w / 2.0);
             // An item pill lights up item by item, not as a whole.
             let hovered = self.hover == Some((i, None)) && !pill.has_items();
             if hovered || self.focus == Some((i, None)) {
-                ops.push(DrawOp::Fill { rect: r, radius, colour: p.raised });
+                ops.push(DrawOp::Fill { rect: r, radius, colour: p.accent.with_alpha(32) });
             }
-            for spot in [self.hover, self.focus, dragged] {
-                if let Some((pill_index, Some(hit))) = spot
-                    && pill_index == i
+            for hit in pill.items() {
+                let spot = Some((i, Some(hit)));
+                if (self.hover == spot || self.focus == spot || dragged == spot)
                     && let Some(rect) = pill.hit_rect(hit, horizontal)
                 {
-                    ops.push(DrawOp::Fill { rect, radius: item_radius, colour: p.raised });
+                    ops.push(DrawOp::Fill { rect: rect.inset(1.0), radius: item_radius, colour: p.raised });
                 }
             }
             let (dx, dy) = pill.origin(horizontal);
@@ -570,7 +646,12 @@ impl Bar {
                 }
                 Some((f, Some(hit))) if f == i => {
                     if let Some(rect) = pill.hit_rect(hit, horizontal) {
-                        ops.push(DrawOp::Stroke { rect, radius: item_radius, colour: p.focus, width: 2.0 });
+                        ops.push(DrawOp::Stroke {
+                            rect: rect.inset(1.0),
+                            radius: item_radius,
+                            colour: p.focus,
+                            width: 2.0,
+                        });
                     }
                 }
                 _ => {}
@@ -593,11 +674,16 @@ impl Bar {
     /// Where keyboard focus can rest: every item of a pill with items, and every other pill but the Blob's gap,
     /// which the Blob covers (`blob.open` reaches it).
     fn stops(&self) -> Vec<Spot> {
-        let pills: Vec<Option<usize>> = self.pills.iter().map(|p| (!p.is_blob()).then(|| p.items().len())).collect();
-        let stops = geometry::focus_stops(&pills);
-        // From item numbers to hit indexes.
-        let items: Vec<Vec<usize>> = self.pills.iter().map(Pill::items).collect();
-        stops.into_iter().map(|(pill, item)| (pill, item.map(|n| items[pill][n]))).collect()
+        let pills: Vec<_> = self.pills.iter().map(|p| (!p.is_blob()).then(|| p.items().count())).collect();
+        let mut stops = geometry::focus_stops(&pills);
+        // Hits can include other controls alongside items. Map each item number once.
+        let mut hits = self.pills.iter().flat_map(Pill::items);
+        for (_, item) in &mut stops {
+            if item.is_some() {
+                *item = hits.next();
+            }
+        }
+        stops
     }
 
     /// Keeps keyboard focus on a stop that still exists after a look changed: the same one, else the pill's first
@@ -618,7 +704,7 @@ impl Bar {
         let pill = self.pills.iter().position(|p| p.rect.contains(x, y))?;
         let p = &self.pills[pill];
         let (dx, dy) = p.origin(self.horizontal());
-        let item = p.items().into_iter().find(|&i| p.laid.hits[i].rect.contains(x - dx, y - dy));
+        let item = p.items().find(|&i| p.laid.hits[i].rect.contains(x - dx, y - dy));
         Some((pill, item))
     }
 
@@ -633,7 +719,7 @@ impl Bar {
     fn spans(&self, pill: usize) -> Vec<(f32, f32)> {
         let p = &self.pills[pill];
         let horizontal = self.horizontal();
-        let rects = p.items().into_iter().filter_map(|i| p.hit_rect(i, horizontal));
+        let rects = p.items().filter_map(|i| p.hit_rect(i, horizontal));
         rects.map(|r| if horizontal { (r.x, r.w) } else { (r.y, r.h) }).collect()
     }
 
@@ -650,7 +736,7 @@ impl Bar {
             return false;
         }
         let Some(press) = self.press.take() else { return false };
-        let Some(from) = self.pills[press.pill].items().iter().position(|&i| i == press.hit) else { return false };
+        let Some(from) = self.pills[press.pill].items().position(|i| i == press.hit) else { return false };
         self.drag = Some(Dragging { pill: press.pill, hit: press.hit, from, to: from });
         self.hover = Some((press.pill, Some(press.hit)));
         self.window.capture();
@@ -692,6 +778,7 @@ impl Bar {
 
     fn cancel_drag(&mut self) {
         if self.drag.take().is_some() {
+            self.ignore_release = true;
             self.release_capture();
         }
     }
@@ -742,15 +829,18 @@ impl Bar {
         }
     }
 
-    pub fn take_focus(&mut self, env: &Env, theme: &Theme) {
+    pub fn take_focus(&mut self, env: &Env, theme: &Theme, from_popover: bool) {
         let stops = self.stops();
         let Some(first) = stops.first().copied() else { return };
         let resume = self.resume.take().filter(|s| stops.contains(s));
-        if self.focus.is_none() {
+        if !from_popover && self.focus.is_none() {
             self.previous = toplevel::foreground().filter(|w| *w != self.window.id());
         }
         self.window.set_activatable(true);
-        self.window.activate();
+        if !self.window.activate() && !self.window.is_active() {
+            self.window.set_activatable(false);
+            return;
+        }
         self.focus = Some(self.focus.or(resume).unwrap_or(first));
         if let Err(error) = self.paint(env, theme) {
             eprintln!("mochi: bar paint: {error}");
@@ -770,9 +860,20 @@ impl Bar {
         }
     }
 
+    pub fn hovered_tooltip(&self) -> Option<(String, Rect)> {
+        let (pill, None) = self.hover? else { return None };
+        let text = match &self.pills[pill].kind {
+            PillKind::Bit { bit, .. } => bit.tooltip()?,
+            PillKind::Notice(message) => format!("{message}\nClick to open mochi.toml"),
+            PillKind::Blob { .. } => return None,
+        };
+        Some((text, self.screen_rect(pill)))
+    }
+
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
         match event {
             WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
+                self.ignore_release = false;
                 self.press = match self.spot_at(x, y) {
                     Some((pill, Some(hit))) => Some(Press { pill, hit, at: (x, y) }),
                     _ => None,
@@ -784,10 +885,12 @@ impl Bar {
                 Request::Nothing
             }
             WindowEvent::MouseMove { x, y } if self.maybe_drag(x, y) => {
+                self.drag_to(env, theme, x, y);
                 let _ = self.paint(env, theme);
                 Request::Quiet
             }
             WindowEvent::MouseMove { x, y } => {
+                self.pointer = Some((x, y));
                 let spot = self.spot_at(x, y);
                 if spot == self.hover {
                     return Request::Nothing;
@@ -796,32 +899,32 @@ impl Bar {
                 let _ = self.paint(env, theme);
                 Request::Pointer(spot.and_then(|s| self.item_at(s).map(|(key, anchor)| (s.0, key, anchor))))
             }
-            WindowEvent::Hover { x, y } if self.drag.is_none() => {
-                let Some(spot) = self.spot_at(x, y) else { return Request::Nothing };
+            WindowEvent::Hover { x, y } if self.drag.is_none() && self.press.is_none() => {
+                let Some(spot) = self.spot_at(x, y).filter(|s| Some(*s) == self.hover) else { return Request::Nothing };
                 if let Some((key, anchor)) = self.item_at(spot) {
                     return Request::Rest { pill: spot.0, key, anchor };
                 }
-                let pill = spot.0;
-                let text = match &self.pills[pill].kind {
-                    PillKind::Bit { bit, .. } => bit.tooltip(),
-                    PillKind::Notice(message) => Some(format!("{message}\nClick to open mochi.toml")),
-                    PillKind::Blob { .. } => None,
-                };
-                Request::Tooltip(text.map(|t| (t, self.screen_rect(pill))))
+                Request::Tooltip(self.hovered_tooltip())
             }
             // With the capture held, the drag goes on outside the window; moves outside the Bar cancel it.
             WindowEvent::MouseLeave if self.drag.is_some() => Request::Nothing,
             WindowEvent::MouseLeave => {
+                self.pointer = None;
+                self.wheel = Wheel::default();
                 self.hover = None;
                 self.press = None;
                 let _ = self.paint(env, theme);
                 Request::Pointer(None)
             }
-            WindowEvent::Click { button: MouseButton::Left, .. } if self.drag.is_some() => {
+            WindowEvent::Click { button: MouseButton::Left, x, y } if self.drag.is_some() => {
+                self.drag_to(env, theme, x, y);
                 self.finish_drag(env);
+                self.pointer = Some((x, y));
+                self.hover = self.spot_at(x, y);
                 let _ = self.paint(env, theme);
                 Request::Nothing
             }
+            WindowEvent::Click { button: MouseButton::Left, .. } if self.ignore_release => Request::Nothing,
             WindowEvent::Click { button, x, y } => {
                 self.press = None;
                 match self.spot_at(x, y) {
@@ -851,11 +954,12 @@ impl Bar {
             WindowEvent::Wheel { delta, x, y } => {
                 let Some((pill, _)) = self.spot_at(x, y) else { return Request::Nothing };
                 if let PillKind::Bit { bit, overrides, .. } = &self.pills[pill].kind {
-                    let steps = delta / 120;
+                    let steps = self.wheel.steps(pill, delta);
+                    if steps == 0 {
+                        return Request::Nothing;
+                    }
                     let overridden = if steps > 0 { &overrides.wheel_up } else { &overrides.wheel_down };
-                    if let Some(action) =
-                        overridden.clone().or_else(|| (steps != 0).then(|| bit.wheel(steps)).flatten())
-                    {
+                    if let Some(action) = overridden.clone().or_else(|| bit.wheel(steps)) {
                         env.emit(Outgoing::Action(action));
                     }
                 }
@@ -877,7 +981,7 @@ impl Bar {
                     let at = self.focus.and_then(|f| stops.iter().position(|&s| s == f));
                     self.focus = controls::step_focus(at, step, stops.len()).map(|k| stops[k]);
                     let _ = self.paint(env, theme);
-                    return Request::Nothing;
+                    return Request::Quiet;
                 }
                 let focus = self.focus.unwrap_or((0, None));
                 match vk {
@@ -886,7 +990,7 @@ impl Bar {
                     VK_F10 if modifiers.shift => self.click(env, focus, MouseButton::Right, true),
                     VK_ESCAPE => {
                         self.release_focus(env, theme, true);
-                        Request::Nothing
+                        Request::Quiet
                     }
                     _ => Request::Nothing,
                 }
@@ -898,6 +1002,7 @@ impl Bar {
             WindowEvent::AppBar { notification: appbar::POSITION_CHANGED, .. } => {
                 if self.place().is_ok() {
                     self.layout(env, theme);
+                    return Request::Repositioned;
                 }
                 Request::Nothing
             }
@@ -906,14 +1011,19 @@ impl Bar {
                 if hide != self.hidden {
                     self.hidden = hide;
                     if hide {
+                        self.pointer = None;
+                        self.hover = None;
+                        self.press = None;
+                        self.cancel_drag();
                         self.window.hide();
                     } else {
                         self.window.show();
                         self.window.raise();
                     }
                     env.emit(Outgoing::Rearranged);
+                    return if hide { Request::Hidden } else { Request::Repositioned };
                 }
-                Request::Tooltip(None)
+                Request::Nothing
             }
             _ => Request::Nothing,
         }
@@ -936,6 +1046,16 @@ fn upright(node: Node) -> Node {
     }
 }
 
+/// A single physical pixel centred in the configured gap, aligned to the monitor's pixel grid.
+fn divider(a: RectF, b: RectF, horizontal: bool, scale: f32) -> RectF {
+    let snap = |value: f32| (value * scale).round() / scale;
+    if horizontal {
+        RectF::new(snap((a.right() + b.x) / 2.0), snap(a.y + a.h * 0.23), 1.0 / scale, snap(a.h * 0.54))
+    } else {
+        RectF::new(snap(a.x + a.w * 0.23), snap((a.bottom() + b.y) / 2.0), snap(a.w * 0.54), 1.0 / scale)
+    }
+}
+
 fn px(r: RectF, scale: f32) -> Rect {
     Rect::new(
         (r.x * scale).floor() as i32,
@@ -943,4 +1063,36 @@ fn px(r: RectF, scale: f32) -> Rect {
         (r.w * scale).ceil() as i32 + 1,
         (r.h * scale).ceil() as i32 + 1,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separators_stay_between_controls_at_each_scale() {
+        let first = RectF::new(4.0, 4.0, 27.0, 27.0);
+        for scale in [1.0, 1.5, 2.0] {
+            let right = first.offset(33.0, 0.0);
+            let down = first.offset(0.0, 33.0);
+            let v = divider(first, right, true, scale);
+            let h = divider(first, down, false, scale);
+            assert!(v.x >= first.right() && v.right() <= right.x);
+            assert!(h.y >= first.bottom() && h.bottom() <= down.y);
+            assert_eq!(v.w * scale, 1.0);
+            assert_eq!(h.h * scale, 1.0);
+            assert_eq!((v.x * scale).fract(), 0.0);
+            assert_eq!((h.y * scale).fract(), 0.0);
+        }
+    }
+
+    #[test]
+    fn precision_wheel_accumulates_only_on_the_same_pill() {
+        let mut wheel = Wheel::default();
+        assert_eq!(wheel.steps(0, 60), 0);
+        assert_eq!(wheel.steps(0, 60), 1);
+        assert_eq!(wheel.steps(0, -90), 0);
+        assert_eq!(wheel.steps(1, -30), 0);
+        assert_eq!(wheel.steps(1, -210), -2);
+    }
 }

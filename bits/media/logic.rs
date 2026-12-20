@@ -7,7 +7,8 @@ use mochi_ui::glyph;
 /// `Title — Artist`, or whichever of the two is known, or the app.
 pub fn label(state: &MediaState) -> String {
     match (state.title.trim(), state.artist.trim()) {
-        ("", "") => state.app.clone(),
+        ("", "") if state.app.trim().is_empty() => if state.playing { "Playing" } else { "Paused" }.into(),
+        ("", "") => state.app.trim().into(),
         (title, "") => title.to_string(),
         ("", artist) => artist.to_string(),
         (title, artist) => format!("{title} — {artist}"),
@@ -66,7 +67,7 @@ pub fn lyrics_url(state: &MediaState) -> Option<String> {
         url.push_str(&percent_encode(album));
     }
     if let Some(duration) = state.duration_ms.filter(|&d| d >= 500) {
-        url.push_str(&format!("&duration={}", (duration + 500) / 1000));
+        url.push_str(&format!("&duration={}", duration / 1000 + u64::from(duration % 1000 >= 500)));
     }
     Some(url)
 }
@@ -85,10 +86,14 @@ pub fn percent_encode(text: &str) -> String {
     out
 }
 
-/// `m:ss` for a track position.
+/// `m:ss` for songs, or `h:mm:ss` for longer recordings.
 pub fn clock(ms: u64) -> String {
     let seconds = ms / 1000;
-    format!("{}:{:02}", seconds / 60, seconds % 60)
+    if seconds < 3600 {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    } else {
+        format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
 }
 
 #[cfg(test)]
@@ -128,6 +133,7 @@ mod tests {
         s.duration_ms = Some(0);
         assert_eq!(seek_fraction(&s, s.position_ms), None);
         assert_eq!(clock(125_400), "2:05");
+        assert_eq!(clock(3_725_400), "1:02:05");
     }
 
     #[test]

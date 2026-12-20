@@ -7,7 +7,6 @@
 mod history;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use mochi_core::events::{Event, Secrets, ServiceCommand};
@@ -36,38 +35,22 @@ struct Keeper {
     sink: Sink,
     secrets: Secrets,
     save: bool,
-    file: Option<PathBuf>,
-    /// What the file holds now (before encryption), to write only when that changes.
-    written: Option<Vec<u8>>,
+    file: Option<store::Encrypted>,
 }
 
 impl Keeper {
     fn load(keep: u16, secrets: Secrets, save: bool, sink: Sink) -> Self {
         let file = store::state_dir().ok().map(|dir| dir.join(FILE));
-        // A damaged or foreign file (another user's, another machine's) starts an empty history and is replaced;
-        // a missing one counts as empty, so nothing is written until there is something to keep.
-        let written = match file.as_ref().map(std::fs::read) {
-            Some(Ok(sealed)) => clipboard::unprotect(&sealed).ok(),
-            _ => Some(history::encode(std::iter::empty())),
-        };
-        let saved = written.as_deref().and_then(history::decode).unwrap_or_default();
+        let (file, saved) = store::Encrypted::open(file, history::decode, || history::encode(std::iter::empty()));
         let history = History::restore(usize::from(keep), saved, save, secrets == Secrets::Encrypt);
-        Self { history, sink, secrets, save, file, written }
+        Self { history, sink, secrets, save, file }
     }
 
     /// Tells the Bits and writes the file if what it should hold changed.
     fn changed(&mut self) {
         self.sink.send(Event::Clipboard(self.history.entries()));
-        let bytes = self.history.saved(self.save);
-        if self.written.as_ref() == Some(&bytes) {
-            return;
-        }
-        let Some(path) = &self.file else { return };
-        // A failed write is tried again with the next change; the history in memory is still right.
-        if let Ok(sealed) = clipboard::protect(&bytes)
-            && store::write_atomically(path, &sealed).is_ok()
-        {
-            self.written = Some(bytes);
+        if let Some(file) = &mut self.file {
+            file.save(self.history.saved(self.save));
         }
     }
 

@@ -240,7 +240,10 @@ mod tests {
         }
         walk(&closed, &mut bars);
         // Code is active, Explorer copies, Discord and Notepad run; Terminal is only pinned.
-        assert_eq!(bars, [(1.0, Tone::Accent), (0.6, Tone::Normal), (1.0, Tone::Muted), (1.0, Tone::Muted)]);
+        assert_eq!(
+            bars,
+            [(1.0, Tone::Accent), (1.0, Tone::Accent), (0.6, Tone::Normal), (1.0, Tone::Muted), (1.0, Tone::Muted)]
+        );
     }
 
     #[test]
@@ -313,7 +316,8 @@ mod tests {
     fn peeks_preview_running_apps_and_name_pinned_ones() {
         let bit = sampled();
         let peek = bit.item_peek(CODE).unwrap();
-        assert!(matches!(&peek, Node::Grid { columns: 2, cells } if cells.len() == 2));
+        assert_eq!(&peek.texts()[..2], ["Visual Studio Code", "2"]);
+        assert_eq!(peek.actions().len(), 2);
         assert_eq!(peek.actions()[0], command("tasks.activate", &0x1_0042.to_string()));
         assert_eq!(bit.item_peek("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App").unwrap().texts(), ["Terminal"]);
         assert!(bit.item_peek("gone").is_none());

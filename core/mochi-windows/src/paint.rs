@@ -313,7 +313,7 @@ fn paint(
     unsafe { target.PushAxisAlignedClip(&bounds, D2D1_ANTIALIAS_MODE_ALIASED) };
     let clear = background.map_or(D2D1_COLOR_F::default(), colour);
     unsafe { target.Clear(Some(&clear)) };
-    let drawn = draw_ops(target, ops, measurer, icons);
+    let drawn = draw_ops(target, ops, measurer, icons, size.Y);
     unsafe { target.PopAxisAlignedClip() };
     drawn
 }
@@ -323,6 +323,7 @@ fn draw_ops(
     ops: &[DrawOp],
     measurer: &TextMeasurer,
     icons: &mut Icons,
+    height: f32,
 ) -> crate::Result<()> {
     let brush = unsafe { target.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)? };
     for op in ops {
@@ -336,7 +337,8 @@ fn draw_ops(
                 unsafe { target.DrawRoundedRectangle(&rounded(*rect, *radius), &brush, *width, None) };
             }
             DrawOp::Text { rect, text, font, colour: ink, centre } => {
-                if text.is_empty() {
+                // Scrolling can leave entire lists outside the clip. Don't shape those lines on every frame.
+                if text.is_empty() || rect.w <= 0.0 || rect.bottom() <= 0.0 || rect.y >= height {
                     continue;
                 }
                 let layout = measurer.layout(text, font, rect.w.max(0.0), rect.h.max(0.0))?;
@@ -353,7 +355,10 @@ fn draw_ops(
                 };
             }
             DrawOp::AppIcon { rect, icon } => {
-                if let Some(bitmap) = icons.bitmap(target, *icon)? {
+                if rect.bottom() > 0.0
+                    && rect.y < height
+                    && let Some(bitmap) = icons.bitmap(target, *icon)?
+                {
                     let dest = D2D_RECT_F { left: rect.x, top: rect.y, right: rect.right(), bottom: rect.bottom() };
                     unsafe {
                         target.DrawBitmap(&bitmap, Some(&dest), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None)

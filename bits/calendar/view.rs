@@ -2,27 +2,33 @@
 //! reminder field when open.
 
 use mochi_core::command::{Action, Invocation};
-use mochi_core::time::{self, LocaleNames};
+use mochi_core::time::LocaleNames;
 use mochi_glaze::TextSize;
-use mochi_ui::{Node, Tone, glyph};
+use mochi_ui::node::GroupStyle;
+use mochi_ui::{Align, Node, Tone, glyph};
 
 use super::logic::{self, Date};
+use crate::lane;
+
+const WIDTH: f32 = 376.0;
+const INNER: f32 = WIDTH - 20.0;
 
 /// What the pill shows: the calendar icon and, when there is one, what comes next today.
 pub fn closed(next: Option<&str>) -> Node {
     let icon = Node::icon_sized(glyph::CALENDAR, TextSize::Body, Tone::Normal);
     match next {
-        Some(next) => Node::row([icon, Node::text(next).max_width(220.0).into()]),
+        Some(next) => Node::row([
+            Node::icon_sized(glyph::CALENDAR, TextSize::Body, Tone::Accent),
+            Node::text(next).max_width(220.0).into(),
+        ]),
         None => icon,
     }
 }
 
 /// One row for the Blob: a due reminder or an event about to start.
-pub fn compact(text: &str) -> Node {
-    Node::row([
-        Node::icon_sized(glyph::CALENDAR, TextSize::Body, Tone::Accent),
-        Node::text(text).max_width(170.0).into(),
-    ])
+pub fn compact(text: &str, reminder: bool) -> Node {
+    let icon = if reminder { glyph::BELL } else { glyph::CALENDAR };
+    Node::row([Node::icon_sized(icon, TextSize::Body, Tone::Accent), Node::text(text).bold().max_width(170.0).into()])
 }
 
 /// The month grid's state.
@@ -61,11 +67,17 @@ pub fn open(
 ) -> Node {
     let mut children = vec![grid(month)];
     if let Some((heading, entries)) = day {
-        children.push(Node::text(heading).bold().into());
+        let title = Node::row([
+            Node::icon_sized(glyph::CALENDAR, TextSize::Body, Tone::Accent),
+            Node::text(heading).size(TextSize::Subtitle).bold().max_width(INNER - 30.0).into(),
+        ]);
+        let mut agenda = Vec::with_capacity(entries.len() + 2);
+        agenda.push(lane(INNER, title, Align::Start));
         if entries.is_empty() {
-            children.push(Node::text("Nothing planned").tone(Tone::Muted).into());
+            agenda.push(Node::text("Nothing planned").tone(Tone::Muted).into());
         }
-        children.extend(entries.into_iter().map(entry));
+        agenda.extend(entries.into_iter().map(entry));
+        children.push(Node::card(Node::Column { children: agenda, gap: Some(6.0), align: Align::Start }));
     }
     children.extend(problems.iter().map(|p| {
         Node::row([
@@ -74,64 +86,69 @@ pub fn open(
         ])
     }));
     let id = month.id;
-    children.push(
-        Node::input(draft, "Remind me… e.g. call Ana tomorrow 5pm", format!("bit.{id}.draft"), 300.0)
-            .on_submit("reminders.add"),
-    );
+    let input = Node::input(draft, "Remind me… e.g. call Ana tomorrow 5pm", format!("bit.{id}.draft"), WIDTH - 40.0);
+    // Submitting clears the field. Keep an unparsed reminder editable instead of silently discarding it.
+    let input = if matches!(preview, Some((_, true))) { input.on_submit("reminders.add") } else { input };
+    let bell = Node::icon_sized(glyph::BELL, TextSize::Body, Tone::Accent);
+    children.push(Node::Row {
+        children: vec![Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(bell) }, input],
+        gap: Some(9.0),
+    });
     if let Some((line, understood)) = preview {
-        let tone = if understood { Tone::Normal } else { Tone::Muted };
-        children.push(Node::text(line).tone(tone).max_width(320.0).into());
+        let tone = if understood { Tone::Normal } else { Tone::Warning };
+        children.push(Node::text(line).size(TextSize::Caption).tone(tone).max_width(WIDTH).into());
     }
-    Node::column(children)
+    Node::Column { children, gap: Some(10.0), align: Align::Centre }
 }
 
 fn grid(month: &Month) -> Node {
     let (id, (year, number), locale) = (month.id, month.shown, month.locale);
-    let title = format!("{} {year}", locale.months[usize::from(number.clamp(1, 12) - 1)]);
-    let command = |name: &str| Action::command(format!("bit.{id}.{name}"));
-    let header = Node::row([
-        Node::icon_button(glyph::CHEVRON_LEFT, "Previous month", command("previous_month")),
-        Node::text(title).size(TextSize::Subtitle).bold().into(),
-        Node::icon_button(glyph::CHEVRON_RIGHT, "Next month", command("next_month")),
-        Node::button(Node::text("Today").into(), "Today", command("today")),
-    ]);
-    let first = usize::from(locale.first_weekday % 7);
-    let mut cells: Vec<Node> = (0..7)
-        .map(|i| {
-            let name = &locale.days_short[(first + i) % 7];
-            Node::text(name.chars().next().map(String::from).unwrap_or_default()).tone(Tone::Muted).into()
-        })
-        .collect();
-    cells.extend(time::month_cells(year, number, locale.first_weekday).into_iter().map(|cell| {
-        let Some(day) = cell else { return Node::Spacer(0.0) };
+    crate::month::grid(id, year, number, locale, |day| {
         let date = (year, number, day);
-        let mut text = Node::text(day.to_string());
-        if month.marked[usize::from(day)] {
-            text = text.tone(Tone::Accent);
-        }
-        if month.today == Some(date) {
-            text = text.bold();
-        }
+        let marked = month.marked[usize::from(day)];
+        let today = month.today == Some(date);
+        let selected = month.selected == Some(date);
+        let text = Node::text(day.to_string());
+        let text = if today || selected { text.bold() } else { text };
+        let text = if today { text.tone(Tone::Accent) } else { text };
+        let dot =
+            if marked { Node::Progress { value: 1.0, width: 4.0, tone: Tone::Accent } } else { Node::Spacer(4.0) };
+        let face = Node::Column {
+            children: vec![lane(24.0, text.into(), Align::Centre), dot],
+            gap: Some(1.0),
+            align: Align::Centre,
+        };
         let label = format!("{day} {}", locale.months[usize::from(number - 1)]);
         Node::Button {
-            content: Box::new(text.into()),
+            content: Box::new(face),
             action: Action::Command(Invocation::with_arg(format!("bit.{id}.day"), logic::format_day(date))),
             label,
-            filled: month.selected == Some(date),
+            filled: selected,
         }
-    }));
-    Node::column([header, Node::Grid { columns: 7, cells }])
+    })
 }
 
 fn entry(entry: Entry) -> Node {
-    let mut row = vec![Node::text(entry.time).tone(Tone::Muted).into(), Node::text(entry.text).max_width(240.0).into()];
+    let icon = if matches!(entry.button, Some(EntryButton::Remove(_))) { glyph::BELL } else { glyph::CLOCK };
+    let place = if entry.button.is_some() { 202.0 } else { 260.0 };
+    let time = Node::text(entry.time).size(TextSize::Caption).tone(Tone::Muted).bold().into();
+    let mut row = vec![
+        Node::icon_sized(icon, TextSize::Body, Tone::Accent),
+        lane(50.0, time, Align::Start),
+        lane(place, Node::text(entry.text).max_width(place).into(), Align::Start),
+    ];
     row.extend(entry.button.map(|button| match button {
-        EntryButton::Link(label, url) => Node::button(Node::text(label).into(), label, Action::Open(url)),
+        EntryButton::Link(label, url) => Node::Button {
+            content: Box::new(Node::text(label).bold().into()),
+            label: label.into(),
+            action: Action::Open(url),
+            filled: true,
+        },
         EntryButton::Remove(id) => Node::icon_button(
             glyph::CLOSE,
             "Remove reminder",
             Action::Command(Invocation::with_arg("reminders.remove", id.to_string())),
         ),
     }));
-    Node::row(row)
+    Node::Wrap { children: row, gap: Some(8.0) }
 }

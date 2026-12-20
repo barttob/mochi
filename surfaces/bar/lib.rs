@@ -58,7 +58,6 @@ struct Rest {
     bar: u32,
     pill: usize,
     key: String,
-    place: Place,
 }
 
 /// Shared between the Host handle and its windows' handlers.
@@ -182,10 +181,14 @@ impl Host {
     pub fn set_notice(&self, notice: Option<String>) {
         self.with(|inner| {
             if inner.notice != notice {
+                // The notice shifts pill indices. Release overlays while their original Bits still own them.
+                inner.close_popover();
+                inner.end_rest();
+                inner.tooltip = None;
+                inner.just_closed = None;
                 inner.notice = notice;
-                let (theme, notice) = (inner.theme.clone(), inner.notice.clone());
                 for bar in &mut inner.bars {
-                    bar.set_notice(&inner.env, &theme, notice.as_deref());
+                    bar.set_notice(&inner.env, &inner.theme, inner.notice.as_deref());
                 }
             }
         });
@@ -197,15 +200,10 @@ impl Host {
             if let Some(key) = event.state_key() {
                 inner.latest.insert(key, event.clone());
             }
-            let theme = inner.theme.clone();
-            let mut changed = Vec::new();
-            for bar in &mut inner.bars {
-                let pills = bar.event(&inner.env, &theme, event);
-                changed.extend(pills.into_iter().map(|pill| (bar.id, pill)));
-            }
-            inner.refresh_popover();
-            if inner.rest.as_ref().is_some_and(|r| changed.contains(&(r.bar, r.pill))) {
-                inner.refresh_peek();
+            for index in 0..inner.bars.len() {
+                if inner.bars[index].event(&inner.env, &inner.theme, event) {
+                    inner.refresh_overlays(index);
+                }
             }
         });
     }
@@ -329,10 +327,25 @@ impl Inner {
         self.bars.iter().position(|b| b.id == id)
     }
 
+    /// Prefer the focused Bar, including one whose popover borrowed focus, then the main screen.
+    fn target_bar(&self, eligible: impl Fn(&Bar) -> bool) -> Option<usize> {
+        let open = self.popover.as_ref().map(|p| p.bar);
+        self.bars
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.visible() && eligible(b))
+            .min_by_key(|(_, b)| (!b.has_focus(), Some(b.id) != open, !b.monitor.primary))
+            .map(|(i, _)| i)
+    }
+
     fn command(&mut self, invocation: &Invocation) -> bool {
         if invocation.name == "bar.focus" {
-            if let Some(bar) = self.bars.first_mut() {
-                bar.take_focus(&self.env, &self.theme);
+            if let Some(index) = self.target_bar(Bar::can_focus) {
+                let resume = self.popover.as_ref().is_some_and(|p| p.return_to_bar && p.bar == self.bars[index].id);
+                self.close_popover();
+                self.end_rest();
+                self.tooltip = None;
+                self.bars[index].take_focus(&self.env, &self.theme, resume);
             }
             return true;
         }
@@ -341,28 +354,20 @@ impl Inner {
         };
         match name {
             "open" => {
-                // Prefer the Bar with keyboard focus, then the main screen's.
-                let found = self
-                    .bars
-                    .iter()
-                    .enumerate()
-                    .find(|(_, b)| b.has_focus())
-                    .map(|(i, _)| i)
-                    .into_iter()
-                    .chain(0..self.bars.len())
-                    .find_map(|i| self.bars[i].pill_of(id).map(|p| (i, p)));
-                let Some((bar, pill)) = found else { return false };
-                self.toggle_popover(bar, pill, None, None, false);
+                let Some(bar) = self.target_bar(|b| b.pill_of(id).is_some()) else { return false };
+                let Some(pill) = self.bars[bar].pill_of(id) else { return false };
+                self.toggle_popover(bar, pill, None, None, self.bars[bar].has_focus());
                 true
             }
             "refresh" => false,
             _ => {
-                let theme = self.theme.clone();
                 let mut found = false;
-                for bar in &mut self.bars {
-                    found |= bar.bit_command(&self.env, &theme, id, name, invocation.arg.as_deref());
+                for index in 0..self.bars.len() {
+                    if self.bars[index].bit_command(&self.env, &self.theme, id, name, invocation.arg.as_deref()) {
+                        found = true;
+                        self.refresh_overlays(index);
+                    }
                 }
-                self.refresh_popover();
                 found
             }
         }
@@ -374,24 +379,24 @@ impl Inner {
         &mut self,
         bar: usize,
         pill: usize,
-        item: Option<(String, Rect)>,
+        item: Option<(String, Rect, Option<&str>)>,
         fetch: Option<Action>,
         from_keyboard: bool,
     ) {
         let bar_id = self.bars[bar].id;
-        let key = item.as_ref().map(|(key, _)| key.clone());
+        let key = item.as_ref().map(|(key, ..)| key);
         if let Some(open) = &self.popover
             && open.bar == bar_id
             && open.pill == pill
-            && open.item == key
+            && open.item.as_ref() == key
         {
-            self.close_popover();
+            self.popover_closed(false);
             return;
         }
         if let Some((b, p, k, at)) = &self.just_closed
             && *b == bar_id
             && *p == pill
-            && *k == key
+            && k.as_ref() == key
             && at.elapsed().as_millis() < 300
         {
             // The click that took focus from the popover was on its own pill or item: that click meant "close".
@@ -401,25 +406,27 @@ impl Inner {
         self.close_popover();
         self.end_rest();
         self.tooltip = None;
-        let (content, anchor, monitor, edge) = match item {
+        let (content, anchor, key, anchor_item) = match item {
             None => {
                 self.bars[bar].opening(&self.env, pill);
-                let Some(look) = self.bars[bar].open_look(pill) else { return };
-                look
+                let b = &self.bars[bar];
+                let Some(content) = b.bit(pill).and_then(|bit| bit.open()) else { return };
+                (content, b.screen_rect(pill), None, None)
             }
-            Some((key, anchor)) => {
+            Some((key, anchor, anchor_item)) => {
                 if let Some(fetch) = fetch {
                     self.env.emit(Outgoing::Action(fetch));
                 }
-                let b = &self.bars[bar];
-                let Some(content) = b.bit(pill).and_then(|bit| bit.item_look(&key)) else { return };
-                (content, anchor, b.monitor.clone(), b.config.edge)
+                let Some(content) = self.bars[bar].bit(pill).and_then(|bit| bit.item_look(&key)) else { return };
+                (content, anchor, Some(key), anchor_item)
             }
         };
         let id = self.fresh_id();
-        match Popover::open(&self.env, id, bar_id, pill, key, &content, anchor, &monitor, edge, &self.theme) {
-            Ok(popover) => {
-                let mut popover = popover;
+        let b = &self.bars[bar];
+        match Popover::open(&self.env, id, bar_id, pill, key, &content, anchor, &b.monitor, b.config.edge, &self.theme)
+        {
+            Ok(mut popover) => {
+                popover.anchor_item = anchor_item.map(str::to_owned);
                 popover.return_to_bar = from_keyboard;
                 self.popover = Some(popover);
             }
@@ -443,8 +450,27 @@ impl Inner {
         if lost_focus {
             self.just_closed = Some((bar, pill, item, std::time::Instant::now()));
         }
-        if return_to_bar && let Some(bar) = self.bars.iter_mut().find(|b| b.id == bar) {
-            bar.take_focus(&self.env, &self.theme);
+        // Never steal focus back after the user switched to another window.
+        if !lost_focus
+            && return_to_bar
+            && let Some(bar) = self.bars.iter_mut().find(|b| b.id == bar && b.can_focus())
+        {
+            bar.take_focus(&self.env, &self.theme, true);
+        }
+    }
+
+    /// A neighbouring pill can move an overlay's anchor even when its own Bit did not change.
+    fn refresh_overlays(&mut self, index: usize) {
+        let bar = self.bars[index].id;
+        if self.popover.as_ref().is_some_and(|p| p.bar == bar) {
+            self.refresh_popover();
+        }
+        if self.rest.as_ref().is_some_and(|r| r.bar == bar) {
+            self.refresh_peek();
+        }
+        if self.tooltip.as_ref().is_some_and(|t| t.owner == Some(bar)) {
+            let tooltip = self.bars[index].hovered_tooltip();
+            self.bar_request(index, bar::Request::Tooltip(tooltip));
         }
     }
 
@@ -454,17 +480,23 @@ impl Inner {
             self.popover = None;
             return;
         };
-        let content = match &popover.item {
-            Some(key) => bar.bit(popover.pill).and_then(|bit| bit.item_look(key)),
-            None => bar.open_look(popover.pill).map(|(content, ..)| content),
-        };
+        if let Some(key) = &popover.anchor_item {
+            let Some(anchor) = bar.item_anchor(popover.pill, key) else { return self.popover_closed(false) };
+            popover.anchor = anchor;
+        } else if popover.item.is_none() {
+            popover.anchor = bar.screen_rect(popover.pill);
+        }
+        let content = bar.bit(popover.pill).and_then(|bit| match &popover.item {
+            Some(key) => bit.item_look(key),
+            None => bit.open(),
+        });
         match content {
             Some(content) => {
                 if let Err(error) = popover.set_content(&self.env, &content, &self.theme) {
                     eprintln!("mochi: popover: {error}");
                 }
             }
-            None => self.close_popover(),
+            None => self.popover_closed(false),
         }
     }
 
@@ -474,7 +506,7 @@ impl Inner {
         let Some(bit) = self.bars[index].bit(pill) else { return };
         let response = bit.item_click(key, click);
         self.end_rest();
-        if let Some(tooltip) = &self.tooltip {
+        if let Some(tooltip) = &mut self.tooltip {
             tooltip.hide();
         }
         let from_keyboard = matches!(source, Source::Bar { from_keyboard: true });
@@ -503,8 +535,9 @@ impl Inner {
                 self.refresh_popover();
             }
             Response::ToggleOpen => self.toggle_popover(index, pill, None, None, from_keyboard),
-            Response::OpenItem { key, fetch } => {
-                self.toggle_popover(index, pill, Some((key, anchor)), fetch, from_keyboard)
+            Response::OpenItem { key: look, fetch } => {
+                let anchor_item = matches!(source, Source::Bar { .. }).then_some(key);
+                self.toggle_popover(index, pill, Some((look, anchor, anchor_item)), fetch, from_keyboard)
             }
         }
     }
@@ -523,7 +556,7 @@ impl Inner {
             return;
         }
         self.leave_rest();
-        if let Some(tooltip) = &self.tooltip {
+        if let Some(tooltip) = &mut self.tooltip {
             tooltip.hide();
         }
         let Some(index) = self.bar_index(bar) else { return };
@@ -545,7 +578,7 @@ impl Inner {
         if let Some(peek) = &self.peek {
             peek.leaving(false);
         }
-        self.rest = Some(Rest { owner, bar, pill, key, place });
+        self.rest = Some(Rest { owner, bar, pill, key });
     }
 
     fn show_peek(&mut self, content: &Node, place: &Place, monitor: &mochi_windows::monitors::Monitor) {
@@ -570,25 +603,30 @@ impl Inner {
     /// its peek went away.
     fn refresh_peek(&mut self) {
         let Some(rest) = &self.rest else { return };
-        if self.peek.is_none() {
-            return;
+        if !self.still_resting() {
+            // Honour the grace period while the pointer crosses the gap.
+            return self.pointer(rest.owner, rest.bar, None);
         }
         let Some(bar) = self.bars.iter().find(|b| b.id == rest.bar) else { return self.end_rest() };
-        let place = match (&rest.place, rest.owner) {
-            (Place::Bar { edge, .. }, Target::Bar(_)) => match bar.item_anchor(rest.pill, &rest.key) {
-                Some(anchor) => Place::Bar { anchor, edge: *edge },
-                None => return self.end_rest(),
-            },
-            (place, _) => place.clone(),
+        let place = match rest.owner {
+            Target::Bar(_) => {
+                let Some(anchor) = bar.item_anchor(rest.pill, &rest.key) else { return self.end_rest() };
+                Place::Bar { anchor, edge: bar.config.edge }
+            }
+            Target::Popover(_) => {
+                let Some(p) = &self.popover else { return self.end_rest() };
+                let Some(anchor) = p.item_anchor(&rest.key) else { return self.end_rest() };
+                Place::Beside { anchor, owner: p.rect() }
+            }
+            Target::Peek(_) => return,
         };
         let Some(content) = bar.bit(rest.pill).and_then(|bit| bit.item_peek(&rest.key)) else {
-            return self.end_rest();
+            // A tray icon may supply its own popup. Keep forwarding hover until the pointer leaves.
+            self.peek = None;
+            return;
         };
         let monitor = bar.monitor.clone();
         self.show_peek(&content, &place, &monitor);
-        if let Some(rest) = &mut self.rest {
-            rest.place = place;
-        }
     }
 
     /// The pointer moved in `owner` onto item (pill, key, where on screen) or off items: another item takes the
@@ -615,7 +653,7 @@ impl Inner {
     /// Whether the pointer is still on the resting item or its peek.
     fn still_resting(&self) -> bool {
         let Some(rest) = &self.rest else { return false };
-        if self.peek.as_ref().is_some_and(|p| p.inside) {
+        if self.peek.as_ref().is_some_and(Peek::inside) {
             return true;
         }
         match rest.owner {
@@ -654,11 +692,15 @@ impl Inner {
         match target {
             Target::Bar(id) => {
                 let Some(index) = self.bar_index(id) else { return };
-                let theme = self.theme.clone();
-                let request = self.bars[index].window_event(&self.env, &theme, event);
+                let request = self.bars[index].window_event(&self.env, &self.theme, event);
                 self.bar_request(index, request);
             }
             Target::Popover(id) => {
+                if matches!(event, WindowEvent::Key { .. } | WindowEvent::Wheel { .. })
+                    && self.rest.as_ref().is_some_and(|r| r.owner == target)
+                {
+                    self.end_rest();
+                }
                 let Some(popover) = self.popover.as_mut().filter(|p| p.id == id) else { return };
                 let (bar, pill) = (popover.bar, popover.pill);
                 match popover.window_event(&self.env, &self.theme, event) {
@@ -709,40 +751,54 @@ impl Inner {
             bar::Request::Rest { .. } if self.popover.is_some() => {}
             bar::Request::Rest { pill, key, anchor } => self.rest_on(Target::Bar(bar), bar, pill, key, anchor),
             bar::Request::Pointer(item) => {
-                if let Some(tooltip) = &self.tooltip {
-                    tooltip.hide();
-                }
+                self.hide_tooltip(bar);
                 self.pointer(Target::Bar(bar), bar, item);
             }
             bar::Request::Quiet => {
-                if let Some(tooltip) = &self.tooltip {
-                    tooltip.hide();
-                }
+                self.hide_tooltip(bar);
                 self.end_rest();
+            }
+            bar::Request::Repositioned => self.refresh_overlays(index),
+            bar::Request::Hidden => {
+                self.hide_tooltip(bar);
+                if self.rest.as_ref().is_some_and(|r| r.bar == bar) {
+                    self.end_rest();
+                }
+                if self.popover.as_ref().is_some_and(|p| p.bar == bar) {
+                    self.close_popover();
+                }
             }
             bar::Request::Tooltip(Some((text, anchor))) => {
                 if self.popover.is_some() {
                     return;
                 }
+                self.end_rest();
                 let bar = &self.bars[index];
-                let (monitor, edge) = (bar.monitor.clone(), bar.config.edge);
                 if self.tooltip.is_none() {
                     match Tooltip::new(&self.env) {
                         Ok(t) => self.tooltip = Some(t),
                         Err(error) => eprintln!("mochi: tooltip: {error}"),
                     }
                 }
-                if let Some(tooltip) = &mut self.tooltip
-                    && let Err(error) = tooltip.show(&self.env, &text, anchor, &monitor, edge, &self.theme)
-                {
-                    eprintln!("mochi: tooltip: {error}");
-                }
-            }
-            bar::Request::Tooltip(None) => {
                 if let Some(tooltip) = &mut self.tooltip {
-                    tooltip.hide();
+                    tooltip.owner = Some(bar.id);
+                    if let Err(error) =
+                        tooltip.show(&self.env, &text, anchor, &bar.monitor, bar.config.edge, &self.theme)
+                    {
+                        tooltip.hide();
+                        eprintln!("mochi: tooltip: {error}");
+                    }
                 }
             }
+            bar::Request::Tooltip(None) => self.hide_tooltip(bar),
+        }
+    }
+
+    fn hide_tooltip(&mut self, bar: u32) {
+        if let Some(tooltip) = &mut self.tooltip
+            && tooltip.owner == Some(bar)
+        {
+            tooltip.hide();
         }
     }
 }

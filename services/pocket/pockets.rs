@@ -60,6 +60,8 @@ pub(super) struct Pockets {
     next_id: u64,
     /// Pocket's own folder for saved copies; None when there is no state folder.
     folder: Option<PathBuf>,
+    /// Unreferenced saved copies. Only delete them once the new list is on disk.
+    retired: Vec<String>,
 }
 
 impl Pockets {
@@ -71,12 +73,13 @@ impl Pockets {
             moves: false,
             next_id: 0,
             folder,
+            retired: Vec::new(),
         }
     }
 
     /// Reads the file's text; lines it cannot read are skipped.
     pub(super) fn parse(text: &str, folder: Option<PathBuf>) -> Self {
-        let mut pockets = Self { list: Vec::new(), current: 0, moves: false, next_id: 0, folder };
+        let mut pockets = Self { list: Vec::new(), current: 0, moves: false, next_id: 0, folder, retired: Vec::new() };
         let mut current = None;
         let mut target = None;
         for line in text.lines() {
@@ -194,8 +197,12 @@ impl Pockets {
             let items = &self.list[self.current].items;
             if let Some(index) = items.iter().position(|item| same(item, &new)) {
                 let mut item = self.list[self.current].items.remove(index);
-                if item.is_path() {
-                    probe(&mut item);
+                if let New::Path { owned, .. } = new {
+                    changed |= probe(&mut item);
+                    if owned && !item.owned {
+                        item.owned = true;
+                        changed = true;
+                    }
                 }
                 self.list[self.current].items.insert(0, item);
                 changed |= index != 0;
@@ -320,8 +327,10 @@ impl Pockets {
         for pocket in &mut self.list {
             let before = pocket.items.len();
             pocket.items.retain(|item| {
-                let gone = if item.is_path() { !Path::new(&item.value).exists() } else { moved_text };
-                !(ids.contains(&item.id) && gone)
+                if !ids.contains(&item.id) {
+                    return true;
+                }
+                if item.is_path() { Path::new(&item.value).try_exists().unwrap_or(true) } else { !moved_text }
             });
             changed |= pocket.items.len() != before;
         }
@@ -332,35 +341,44 @@ impl Pockets {
     pub(super) fn refresh(&mut self) -> bool {
         let mut changed = false;
         for item in self.list.iter_mut().flat_map(|p| &mut p.items).filter(|i| i.is_path()) {
-            let before = (item.kind, item.missing);
-            probe(item);
-            changed |= (item.kind, item.missing) != before;
+            changed |= probe(item);
         }
         changed
     }
 
-    /// Deletes the copies among `gone` that Pocket saved in its own folder and no pocket still holds.
-    fn forget(&self, gone: Vec<Item>) {
+    /// Pass responsibility for a shared copy to another pocket, or retire it if this was the last reference.
+    fn forget(&mut self, gone: Vec<Item>) {
         let Some(folder) = &self.folder else { return };
         for item in gone {
             let path = Path::new(&item.value);
             if !item.owned || !item.is_path() || !copies::is_own(folder, path) {
                 continue;
             }
-            let held = self
+            if let Some(other) = self
                 .list
-                .iter()
-                .flat_map(|p| &p.items)
-                .any(|i| i.is_path() && i.value.eq_ignore_ascii_case(&item.value));
-            if held {
-                continue;
-            }
-            match fs::remove_file(path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => eprintln!("mochi: cannot delete the pocket's copy \"{}\": {error}", item.value),
+                .iter_mut()
+                .flat_map(|p| &mut p.items)
+                .find(|i| i.is_path() && i.value.eq_ignore_ascii_case(&item.value))
+            {
+                other.owned = true;
+            } else {
+                self.retired.push(item.value);
             }
         }
+    }
+
+    pub(super) fn save(&mut self, path: &Path) -> io::Result<()> {
+        // On failure the previous list still refers to these files. Never retry a deletion by a stale path.
+        let retired = std::mem::take(&mut self.retired);
+        crate::store::write_atomically(path, self.to_text().as_bytes())?;
+        for copy in retired {
+            match fs::remove_file(&copy) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => eprintln!("mochi: cannot delete the pocket's copy \"{copy}\": {error}"),
+            }
+        }
+        Ok(())
     }
 
     /// The pocket with this name, ignoring case.
@@ -384,14 +402,22 @@ impl Pockets {
 }
 
 /// Reads whether a path item is a file or a folder and whether it is there; a missing one keeps its kind.
-fn probe(item: &mut Item) {
+fn probe(item: &mut Item) -> bool {
+    let before = (item.kind, item.missing, item.owned);
     match fs::metadata(&item.value) {
         Ok(meta) => {
             item.kind = if meta.is_dir() { PocketKind::Folder } else { PocketKind::File };
             item.missing = false;
         }
-        Err(_) => item.missing = true,
+        Err(error) => {
+            item.missing = true;
+            // A replacement appearing later at the same path would not be our copy.
+            if error.kind() == io::ErrorKind::NotFound {
+                item.owned = false;
+            }
+        }
     }
+    (item.kind, item.missing, item.owned) != before
 }
 
 /// Text that is one http(s) address is a link, one line that is the full path of something on disk is that file or
@@ -614,6 +640,8 @@ mod tests {
         assert!(pockets.remove(user));
         assert!(fs::exists(&mine).unwrap(), "a user's file stays");
         assert!(pockets.remove(first));
+        let path = temp.0.join("pocket.txt");
+        pockets.save(&path).unwrap();
         assert!(!folder.join("a.txt").exists());
         assert!(folder.join("a (2).txt").exists(), "only that copy goes");
         assert!(!pockets.remove(first), "gone already");
@@ -624,13 +652,47 @@ mod tests {
         pockets.add(vec![Carried::File(copy.clone())]);
         pockets.switch("Pocket");
         assert!(pockets.clear());
+        pockets.save(&path).unwrap();
         assert!(fs::exists(&copy).unwrap());
+        let mut reloaded = load(&path, Some(folder.clone())).unwrap();
+        reloaded.switch("Other");
+        assert!(reloaded.state().items[0].saved);
+        assert!(reloaded.clear());
+        reloaded.save(&path).unwrap();
+        assert!(!fs::exists(&copy).unwrap());
 
         // An `own` line pointing outside Pocket's folder deletes nothing.
         let text = format!("pocket\tP\nown\t{}\nown\t{}\n", escape(&mine), escape(&temp.path("pocket\\..\\mine.txt")));
         let mut forged = Pockets::parse(&text, Some(folder));
         assert!(forged.clear());
+        forged.save(&path).unwrap();
         assert!(fs::exists(&mine).unwrap());
+    }
+
+    #[test]
+    fn a_failed_save_does_not_break_the_previous_list() {
+        let temp = Temp::new("save-failure");
+        let folder = temp.0.join("pocket");
+        let path = temp.0.join("pocket.txt");
+        let mut pockets = Pockets::new(Some(folder.clone()));
+        pockets.add(vec![Carried::Data { name: "photo.png".into(), bytes: b"original".to_vec() }]);
+        pockets.save(&path).unwrap();
+        pockets.clear();
+        assert!(pockets.save(&temp.0.join("absent").join("pocket.txt")).is_err());
+        let previous = load(&path, Some(folder)).unwrap();
+        assert_eq!(fs::read(&previous.state().items[0].value).unwrap(), b"original");
+    }
+
+    #[test]
+    fn readding_the_first_file_reports_changed_availability() {
+        let temp = Temp::new("readd");
+        let file = temp.path("a.txt");
+        let mut pockets = Pockets::new(None);
+        pockets.add(vec![Carried::File(file.clone())]);
+        assert!(pockets.state().items[0].missing);
+        fs::write(&file, "here").unwrap();
+        assert!(pockets.add(vec![Carried::File(file)]));
+        assert!(!pockets.state().items[0].missing);
     }
 
     #[test]

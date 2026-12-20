@@ -89,7 +89,7 @@ pub trait Measure {
 #[derive(Clone, Debug, PartialEq)]
 pub enum HitTarget {
     Action(Action),
-    /// Clicking or dragging at x within `track` sets the value; arrows step it by a tenth.
+    /// Clicking or dragging at x within `track` sets the value; arrows move it by `controls::SLIDER_STEP`.
     Slider {
         track: RectF,
         command: String,

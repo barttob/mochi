@@ -17,7 +17,7 @@ use mochi_core::config::{Config, PuffConfig, PuffPosition};
 use mochi_core::events::{Need, PuffKind, PuffNews};
 use mochi_core::geometry::Rect;
 use mochi_glaze::{Material, Theme};
-use mochi_ui::{DrawOp, Laid, RectF, layout};
+use mochi_ui::{DrawOp, RectF, layout};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors;
 use mochi_windows::paint::{Painter, Surface};
@@ -31,7 +31,7 @@ const STAY_TIMER: usize = 1;
 const GONE_TIMER: usize = 2;
 const FADE_MS: u32 = 160;
 /// Space between the bubble's edge and its content, DIPs.
-const PAD: f32 = 12.0;
+pub const PAD: f32 = 12.0;
 /// How far the bubble slides in and out, DIPs.
 const SLIDE: f32 = 8.0;
 
@@ -63,7 +63,6 @@ struct Bubble {
     panel: Option<Panel>,
     /// The news on show; None while hidden or fading out.
     news: Option<PuffNews>,
-    laid: Laid,
     /// Size of the window, pixels, and the scale it was made for.
     size: (i32, i32),
     scale: f32,
@@ -181,6 +180,8 @@ impl Inner {
         let motion_changed = theme.motion != self.theme.motion;
         self.theme = theme;
         let Some(bubble) = &mut self.bubble else { return };
+        // The next pop-up can have exactly the previous one's dimensions, even after a theme change.
+        bubble.panel = None;
         if bubble.news.is_none() {
             if motion_changed {
                 // A bubble that faded out stays faded; without motion nothing would fade it back in.
@@ -188,7 +189,6 @@ impl Inner {
             }
             return;
         }
-        bubble.panel = None;
         self.refresh(false);
     }
 
@@ -236,7 +236,6 @@ impl Inner {
             surface,
             panel: None,
             news: None,
-            laid: Laid::default(),
             size: (0, 0),
             scale: 1.0,
             at_top: true,
@@ -259,11 +258,10 @@ impl Inner {
         let Some(monitor) = monitors::all().into_iter().next() else { return Ok(()) };
         let theme = &self.theme;
         let s = monitor.scale();
-        bubble.laid = layout(&view::look(news), view::WIDTH, theme, self.painter.measurer());
-        let mut size =
-            (((bubble.laid.width + 2.0 * PAD) * s).ceil() as i32, ((bubble.laid.height + 2.0 * PAD) * s).ceil() as i32);
+        let laid = layout(&view::look(news), view::WIDTH, theme, self.painter.measurer());
+        let mut size = (((laid.width + 2.0 * PAD) * s).ceil() as i32, ((laid.height + 2.0 * PAD) * s).ceil() as i32);
         let on_show = bubble.window.is_visible() && !bubble.leaving;
-        if on_show && bubble.scale == s {
+        if on_show && bubble.scale == s && news.level.is_some() {
             // Grow, never shrink, while on show, so the level does not jump about as its percent changes width.
             size.0 = size.0.max(bubble.size.0);
         }
@@ -289,8 +287,9 @@ impl Inner {
         let p = &theme.palette;
         let bounds = RectF::new(0.0, 0.0, size.0 as f32 / s, size.1 as f32 / s);
         // Centred in the bubble, which may be wider than its content.
-        let dy = ((bounds.h - bubble.laid.height) / 2.0).round();
-        let mut ops: Vec<DrawOp> = bubble.laid.ops.iter().cloned().map(|op| op.offset(PAD, dy)).collect();
+        let dy = ((bounds.h - laid.height) / 2.0).round();
+        let dx = ((bounds.w - laid.width) / 2.0).round();
+        let mut ops: Vec<DrawOp> = laid.ops.into_iter().map(|op| op.offset(dx, dy)).collect();
         ops.push(DrawOp::Stroke { rect: bounds.inset(0.5), radius: theme.radius, colour: p.border, width: 1.0 });
         self.painter.draw(&bubble.surface, &ops, s)?;
         if !arrived {
@@ -341,7 +340,7 @@ impl Inner {
         let Some(bubble) = &mut self.bubble else { return };
         match event {
             WindowEvent::Timer(STAY_TIMER) => self.hide(),
-            WindowEvent::Timer(GONE_TIMER) => {
+            WindowEvent::Timer(GONE_TIMER) if bubble.leaving => {
                 bubble.window.kill_timer(GONE_TIMER);
                 bubble.leaving = false;
                 bubble.window.hide();

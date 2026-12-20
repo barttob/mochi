@@ -34,12 +34,18 @@ pub const KIND: Kind = Kind {
 
 fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionError> {
     config::Config::read(options)?;
-    Ok(Box::new(Pocket { id: ctx.id.to_string(), state: PocketState::default(), name: String::new() }))
+    Ok(Box::new(Pocket {
+        id: ctx.id.to_string(),
+        state: PocketState::default(),
+        name: String::new(),
+        page: Default::default(),
+    }))
 }
 
 struct Pocket {
     id: String,
     state: PocketState,
+    page: crate::pages::Page,
     /// The new-pocket field's text.
     name: String,
 }
@@ -56,12 +62,15 @@ impl Bit for Pocket {
     fn update(&mut self, event: &Event) -> bool {
         match event {
             Event::Pocket(state) if *state != self.state => {
+                if state.current != self.state.current || state.pockets.len() != self.state.pockets.len() {
+                    self.page.set(0);
+                }
                 self.state = state.clone();
                 true
             }
             // Opening starts with an empty new-pocket field.
             Event::Command(invocation) if invocation.name == format!("bit.{}.open", self.id) => {
-                !std::mem::take(&mut self.name).is_empty()
+                self.page.set(0) | !std::mem::take(&mut self.name).is_empty()
             }
             _ => false,
         }
@@ -72,11 +81,12 @@ impl Bit for Pocket {
     }
 
     fn open(&self) -> Option<Node> {
-        Some(view::open(&self.id, &self.name, &self.state))
+        Some(view::open(&self.id, &self.name, &self.state, &self.page))
     }
 
     fn command(&mut self, name: &str, arg: Option<&str>) -> bool {
         match name {
+            "page" => self.page.select(arg),
             "name" => {
                 let text = arg.unwrap_or_default();
                 let changed = self.name != text;
@@ -133,37 +143,23 @@ mod tests {
     /// Every draggable button's action and drag, depth first.
     fn drags(node: &Node) -> Vec<(Action, Drag)> {
         let mut out = Vec::new();
-        collect(node, &mut out);
+        node.visit(&mut |node| {
+            if let Node::Drag { content, drag } = node {
+                let Node::Button { action, .. } = content.as_ref() else { panic!("a drag that is not a button") };
+                out.push((action.clone(), drag.clone()));
+            }
+        });
         out
-    }
-
-    fn collect(node: &Node, out: &mut Vec<(Action, Drag)>) {
-        match node {
-            Node::Drag { content, drag } => match content.as_ref() {
-                Node::Button { action, .. } => out.push((action.clone(), drag.clone())),
-                _ => panic!("a drag that is not a button"),
-            },
-            Node::Row { children, .. } | Node::Column { children, .. } => children.iter().for_each(|c| collect(c, out)),
-            _ => {}
-        }
     }
 
     /// Every button's filled flag, by its first text.
     fn filled(node: &Node) -> Vec<(String, bool)> {
         let mut out = Vec::new();
-        fn walk(node: &Node, out: &mut Vec<(String, bool)>) {
-            match node {
-                Node::Button { content, filled, .. } => {
-                    out.push((content.texts().first().map(|t| t.to_string()).unwrap_or_default(), *filled))
-                }
-                Node::Row { children, .. } | Node::Column { children, .. } => {
-                    children.iter().for_each(|c| walk(c, out))
-                }
-                Node::Drag { content, .. } => walk(content, out),
-                _ => {}
+        node.visit(&mut |node| {
+            if let Node::Button { content, filled, .. } = node {
+                out.push((content.texts().first().map(|t| t.to_string()).unwrap_or_default(), *filled));
             }
-        }
-        walk(node, &mut out);
+        });
         out
     }
 
@@ -196,8 +192,8 @@ mod tests {
     fn open_has_pockets_mode_and_actions_in_order() {
         let open = with(sample()).open().unwrap();
         let texts = open.texts();
-        assert_eq!(texts[..7], ["Desk", "6", "Trip", "2", "Copy", "Move", "Paste"]);
-        assert_eq!(texts[7..10], ["All files", "Clear", "Forget"]);
+        assert_eq!(texts[..8], ["Desk", "6", "Trip", "2", "Drag files out", "Copy", "Move", "Paste"]);
+        assert_eq!(texts[8..11], ["All files", "Clear", "Forget"]);
         let actions = open.actions();
         assert_eq!(
             actions[..10],
@@ -268,12 +264,12 @@ mod tests {
         assert_eq!(
             rows,
             [
-                vec![command("pocket.remove", "6"), open_it("C:\\Users\\bt\\Pictures\\Screenshots\\blob.png")],
-                vec![command("pocket.remove", "5"), open_it("https://www.rust-lang.org/learn")],
-                vec![command("pocket.remove", "4"), command("pocket.copy", "4")],
-                vec![command("pocket.remove", "3"), Action::command("bit.pocket.refresh")],
-                vec![command("pocket.remove", "2"), open_it("D:\\DEV\\mochi")],
-                vec![command("pocket.remove", "1"), open_it("C:\\Users\\bt\\Documents\\Invoice 2026-12.pdf")],
+                vec![open_it("C:\\Users\\bt\\Pictures\\Screenshots\\blob.png"), command("pocket.remove", "6")],
+                vec![open_it("https://www.rust-lang.org/learn"), command("pocket.remove", "5")],
+                vec![command("pocket.copy", "4"), command("pocket.remove", "4")],
+                vec![Action::command("bit.pocket.refresh"), command("pocket.remove", "3")],
+                vec![open_it("D:\\DEV\\mochi"), command("pocket.remove", "2")],
+                vec![open_it("C:\\Users\\bt\\Documents\\Invoice 2026-12.pdf"), command("pocket.remove", "1")],
             ]
         );
         let texts = open.texts();
@@ -304,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_ten_items_then_how_many_more() {
+    fn older_items_can_be_copied_and_dragged_without_removing_newer_ones() {
         let items = (1..=13)
             .rev()
             .map(|id| PocketItem {
@@ -315,16 +311,23 @@ mod tests {
                 saved: false,
             })
             .collect();
-        let open = with(PocketState { pockets: vec![("Pocket".into(), 13)], items, ..PocketState::default() }).open();
-        let texts = open.unwrap().texts().into_iter().map(String::from).collect::<Vec<_>>();
-        assert!(texts.contains(&"note 4".to_string()) && !texts.contains(&"note 3".to_string()));
-        assert_eq!(texts.last().map(String::as_str), Some("3 more"));
+        let mut bit = with(PocketState { pockets: vec![("Pocket".into(), 13)], items, ..PocketState::default() });
+        let first = bit.open().unwrap();
+        assert!(first.texts().contains(&"note 4") && !first.texts().contains(&"note 3"));
+        assert!(first.actions().contains(&command("bit.pocket.page", "1")));
+        assert!(bit.command("page", Some("1")));
+        let last = bit.open().unwrap();
+        assert!(last.actions().contains(&command("bit.pocket.page", "0")));
+        assert!(last.actions().contains(&command("pocket.copy", "1")));
+        assert_eq!(drags(&last).last().unwrap().1.items, [Carried::Text("note 1".into())]);
     }
 
     #[test]
     fn empty_pocket_says_how_to_fill_it() {
         let open = with(PocketState { pockets: vec![("Pocket".into(), 0)], ..PocketState::default() }).open().unwrap();
-        assert_eq!(open.texts(), ["Pocket", "0", "Copy", "Move", "Paste", view::EMPTY]);
+        assert!(open.texts().contains(&view::EMPTY));
+        assert!(open.actions().contains(&Action::command("pocket.paste")));
+        assert!(!open.actions().contains(&Action::command("pocket.clear")));
         assert!(drags(&open).is_empty());
     }
 
@@ -334,7 +337,7 @@ mod tests {
         assert!(bit.command("name", Some("Work")));
         assert!(!bit.command("name", Some("Work")));
         assert!(matches!(bit.open().unwrap(), Node::Column { children, .. }
-            if matches!(&children[0], Node::Row { children, .. }
+            if matches!(&children[0], Node::Wrap { children, .. }
                 if matches!(children.last(), Some(Node::Input { value, .. }) if value == "Work"))));
         assert!(bit.update(&Event::Command(Invocation::new("bit.pocket.open"))));
         assert!(!bit.update(&Event::Command(Invocation::new("bit.pocket.open"))));

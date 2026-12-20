@@ -35,8 +35,13 @@ impl Previews {
     /// window's shape and centred, keeping the previews already registered and removing the rest.
     pub fn sync(&mut self, host: &Window, ops: &[DrawOp], scale: f32) {
         let mut old = std::mem::take(&mut self.0);
+        let mut height = None;
         for op in ops {
             let DrawOp::Thumbnail { rect, window } = op else { continue };
+            let cell = px(*rect, scale);
+            if cell.bottom() <= 0 || cell.y >= *height.get_or_insert_with(|| host.client_size().1) {
+                continue;
+            }
             let thumbnail = match old.iter().position(|(w, _)| w == window) {
                 Some(i) => old.swap_remove(i).1,
                 None => match Thumbnail::register(host, WindowId::from_raw(*window)) {
@@ -45,7 +50,6 @@ impl Previews {
                     Err(_) => continue,
                 },
             };
-            let cell = px(*rect, scale);
             let (w, h) = thumbnail.source_size().unwrap_or((cell.width, cell.height));
             if thumbnail.show(grid::fit(w, h, cell)).is_ok() {
                 self.0.push((*window, thumbnail));
@@ -97,8 +101,8 @@ pub(crate) struct Peek {
     hover: Option<usize>,
     previews: Previews,
     scale: f32,
-    /// Whether the pointer is over the peek.
-    pub inside: bool,
+    /// Last pointer position in screen pixels while over the peek.
+    pointer: Option<(i32, i32)>,
 }
 
 impl Peek {
@@ -118,7 +122,7 @@ impl Peek {
             hover: None,
             previews: Previews::default(),
             scale: 1.0,
-            inside: false,
+            pointer: None,
         })
     }
 
@@ -133,18 +137,26 @@ impl Peek {
         reveal: bool,
     ) -> mochi_windows::Result<()> {
         let s = monitor.scale();
-        self.scale = s;
-        self.laid = layout(content, MAX_WIDTH, theme, env.painter.measurer());
-        self.hover = self.hover.filter(|&h| h < self.laid.hits.len());
-        let size =
-            (((self.laid.width + 2.0 * PAD) * s).ceil() as i32, ((self.laid.height + 2.0 * PAD) * s).ceil() as i32);
         let gap = (GAP * s).round() as i32;
-        let rect = match place {
-            Place::Bar { anchor, edge } => geometry::popover_rect(*anchor, size, *edge, monitor.rect, gap),
-            Place::Beside { anchor, owner } => geometry::beside(*anchor, *owner, size, monitor.rect, gap),
+        let place_rect = |size| match place {
+            Place::Bar { anchor, edge } => geometry::popover_rect(*anchor, size, *edge, monitor.work, gap),
+            Place::Beside { anchor, owner } => geometry::beside(*anchor, *owner, size, monitor.work, gap),
         };
-        let resized = self.window.rect().width != rect.width || self.window.rect().height != rect.height;
-        self.window.set_rect(rect)?;
+        let room = place_rect((monitor.work.width, monitor.work.height));
+        let width = MAX_WIDTH.min(room.width as f32 / s - 2.0 * PAD);
+        self.laid = layout(content, width, theme, env.painter.measurer());
+        let s = s.min(room.height as f32 / (self.laid.height + 2.0 * PAD));
+        let rect = place_rect((
+            ((self.laid.width + 2.0 * PAD) * s).ceil() as i32,
+            ((self.laid.height + 2.0 * PAD) * s).ceil() as i32,
+        ));
+        let old = self.window.rect();
+        let resized = old.width != rect.width || old.height != rect.height || self.scale != s;
+        self.scale = s;
+        if old != rect {
+            self.window.set_rect(rect)?;
+        }
+        self.hover = self.pointer.and_then(|(x, y)| self.hit_at(x - rect.x, y - rect.y));
         if resized || self.panel.is_none() {
             let _ = self.layer.clear_panels();
             let surface = theme.palette.surface;
@@ -153,11 +165,9 @@ impl Peek {
                 _ => Fill::Glass(surface.with_alpha(215)),
             };
             let radius = (theme.radius * 0.8).round() * s;
-            self.panel = Some(self.layer.add_panel(0.0, 0.0, size.0 as f32, size.1 as f32, radius, fill)?);
+            self.panel = Some(self.layer.add_panel(0.0, 0.0, rect.width as f32, rect.height as f32, radius, fill)?);
         }
-        self.paint(env, theme)?;
-        let ops: Vec<DrawOp> = self.laid.ops.iter().cloned().map(|op| op.offset(PAD, PAD)).collect();
-        self.previews.sync(&self.window, &ops, s);
+        self.paint(env, theme, true)?;
         if reveal && theme.motion {
             let from = match place {
                 Place::Bar { edge: Edge::Top, .. } => -6.0 * s,
@@ -171,7 +181,7 @@ impl Peek {
         Ok(())
     }
 
-    fn paint(&mut self, env: &Env, theme: &Theme) -> mochi_windows::Result<()> {
+    fn paint(&mut self, env: &Env, theme: &Theme, sync_previews: bool) -> mochi_windows::Result<()> {
         let s = self.scale;
         let (w, h) = self.window.client_size();
         let size = (w.max(1) as u32, h.max(1) as u32);
@@ -188,7 +198,15 @@ impl Peek {
             colour: p.border,
             width: 1.0,
         });
-        env.painter.draw(&self.surface, &ops, s)
+        env.painter.draw(&self.surface, &ops, s)?;
+        if sync_previews {
+            self.previews.sync(&self.window, &ops, s);
+        }
+        Ok(())
+    }
+
+    pub fn inside(&self) -> bool {
+        self.pointer.is_some()
     }
 
     /// Starts the countdown that closes the peek, or stops it.
@@ -208,18 +226,19 @@ impl Peek {
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
         match event {
             WindowEvent::MouseMove { x, y } => {
-                self.inside = true;
+                let origin = self.window.rect();
+                let entered = self.pointer.replace((origin.x + x, origin.y + y)).is_none();
                 let hover = self.hit_at(x, y);
                 if hover != self.hover {
                     self.hover = hover;
-                    let _ = self.paint(env, theme);
+                    let _ = self.paint(env, theme, false);
                 }
-                Request::Inside
+                if entered { Request::Inside } else { Request::Nothing }
             }
             WindowEvent::MouseLeave => {
-                self.inside = false;
+                self.pointer = None;
                 if self.hover.take().is_some() {
-                    let _ = self.paint(env, theme);
+                    let _ = self.paint(env, theme, false);
                 }
                 Request::Left
             }

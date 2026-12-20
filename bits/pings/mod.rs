@@ -82,6 +82,7 @@ fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionErr
         manual: false,
         search: String::new(),
         page: Page::Main,
+        history_limit: logic::HISTORY_BATCH,
         expanded: HashSet::new(),
         peek: None,
     }))
@@ -103,8 +104,9 @@ struct Pings {
     manual: bool,
     search: String,
     page: Page,
+    history_limit: usize,
     expanded: HashSet<String>,
-    peek: Option<Ping>,
+    peek: Option<u64>,
 }
 
 impl Pings {
@@ -120,13 +122,17 @@ impl Pings {
     }
 
     fn received(&mut self, state: &PingsState) {
-        let arrival = logic::arrival(&mut self.seen, &state.pings, &state.rules).cloned();
-        let first = !std::mem::replace(&mut self.received, true);
+        let arrival = logic::arrival(&mut self.seen, &state.pings, &state.rules);
+        // Granting access can reveal an entire backlog, not a batch of new notifications.
+        let first = !self.received || self.state.access != PingsAccess::Allowed;
+        self.received = true;
         let busy = self.config.quiet_in_fullscreen && state.busy;
-        if !first && !busy && self.quiet().is_none() {
-            self.peek = arrival.or(self.peek.take());
-        }
-        self.state = state.clone();
+        self.peek = if first || busy || self.quiet().is_some() || state.access != PingsAccess::Allowed {
+            None
+        } else {
+            arrival.map(|p| p.id).or(self.peek)
+        };
+        self.state.clone_from(state);
     }
 }
 
@@ -183,6 +189,7 @@ impl Bit for Pings {
             now: self.now.as_ref(),
             months: &self.months,
             expanded: &self.expanded,
+            history_limit: self.history_limit,
         };
         Some(view::open(&look, self.page))
     }
@@ -209,7 +216,8 @@ impl Bit for Pings {
             "search" => {
                 let changed = self.search != arg;
                 if changed {
-                    self.search = arg.to_string();
+                    arg.clone_into(&mut self.search);
+                    self.history_limit = logic::HISTORY_BATCH;
                 }
                 changed
             }
@@ -221,25 +229,35 @@ impl Bit for Pings {
                 Some(page) if page != self.page => {
                     self.page = page;
                     self.search.clear();
+                    self.history_limit = logic::HISTORY_BATCH;
                     true
                 }
                 _ => false,
             },
             "back" => {
-                let changed = self.page != Page::Main;
+                let changed = self.page != Page::Main || !self.search.is_empty();
                 self.page = Page::Main;
                 self.search.clear();
                 changed
             }
-            "expand" if !arg.trim().is_empty() => self.expanded.insert(arg.trim().to_string()),
+            // An empty app id identifies the "Other" group.
+            "expand" => self.expanded.insert(arg.to_string()),
+            "older" if self.page == Page::History && self.history_limit < self.state.pings.len() => {
+                self.history_limit += logic::HISTORY_BATCH;
+                true
+            }
             _ => false,
         }
     }
 
     fn take_peek(&mut self) -> Option<Activity> {
-        let ping = self.peek.take()?;
+        let id = self.peek.take()?;
+        let ping = self.state.pings.iter().find(|p| p.id == id && p.current)?;
+        if self.quiet().is_some() || logic::rule(&self.state.rules, &ping.app) != PingRule::Show {
+            return None;
+        }
         let level = if ping.code.is_some() { Level::Alert } else { Level::Running };
-        Some(Activity { look: view::peek(&ping), level })
+        Some(Activity { look: view::peek(ping), level })
     }
 
     fn refresh_on_open(&self) -> bool {
@@ -403,6 +421,38 @@ mod tests {
         bit.command("page", Some("history"));
         assert!(bit.update(&Event::Command(Invocation::new("bit.pings.open"))));
         assert!(bit.open().unwrap().texts().contains(&"Weekly report"));
+    }
+
+    #[test]
+    fn granting_access_and_dismissing_before_delivery_do_not_peek() {
+        let mut bit = bit("");
+        bit.update(&Event::Pings(PingsState { access: PingsAccess::Denied, ..PingsState::default() }));
+        bit.update(&state(vec![ping(1, None)]));
+        assert!(bit.take_peek().is_none());
+        bit.update(&state(vec![ping(2, Some("482913"))]));
+        bit.update(&state(vec![Ping { current: false, ..ping(2, Some("482913")) }]));
+        assert!(bit.take_peek().is_none());
+    }
+
+    #[test]
+    fn unknown_senders_can_expand_and_older_search_results_are_reachable() {
+        let mut bit = bit("");
+        let pings = (1..=20)
+            .rev()
+            .map(|id| Ping { app: String::new(), app_name: String::new(), current: id > 16, ..ping(id, None) })
+            .collect();
+        bit.update(&state(pings));
+        assert!(bit.command("expand", Some("")));
+        assert!(bit.open().unwrap().texts().contains(&"Message 17"));
+        bit.command("search", Some("17"));
+        assert!(!bit.open().unwrap().actions().contains(&Action::command("pings.clear")));
+        bit.command("page", Some("history"));
+        bit.command("search", Some("Message"));
+        let history = bit.open().unwrap();
+        assert!(!history.actions().contains(&Action::command("pings.forget_history")));
+        assert!(history.actions().contains(&Action::command("bit.pings.older")));
+        assert!(bit.command("older", None));
+        assert!(bit.open().unwrap().texts().contains(&"Message 1"));
     }
 
     #[test]

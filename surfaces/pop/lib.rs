@@ -51,6 +51,10 @@ struct Inner {
     settings: Option<PopSettings>,
     /// DIPs, from `[pop] width`.
     width: f32,
+    /// Configured limit, before fitting the current work area.
+    rows: usize,
+    /// Partial wheel notches from high-resolution mice and touchpads.
+    wheel: i32,
     theme: Theme,
     state: State,
     /// The row under the pointer, in the list on show.
@@ -92,6 +96,8 @@ impl Pop {
                 shared: weak.clone(),
                 settings: None,
                 width: WIDTH,
+                rows: ROWS,
+                wheel: 0,
                 theme: Theme::default(),
                 state: State::new(ROWS),
                 hover: None,
@@ -183,14 +189,17 @@ impl Inner {
     }
 
     fn apply(&mut self, config: &Config, theme: Theme) {
-        if config.pop.enabled {
-            self.settings = Some(config.pop_settings());
-        } else {
-            self.settings = None;
+        let settings = config.pop.enabled.then(|| config.pop_settings());
+        if self.open && settings != self.settings {
+            // The controller will replace the service and release its icons. Don't leave old actions selectable.
+            self.hide(true);
+        }
+        self.settings = settings;
+        if !config.pop.enabled {
             self.drop_window();
         }
         self.width = (*config.pop.width.get_ref()).clamp(480.0, 960.0);
-        self.state.set_rows(config.pop.rows());
+        self.rows = config.pop.rows();
         self.set_theme(theme);
     }
 
@@ -241,6 +250,7 @@ impl Inner {
         }
         self.previous = previous;
         self.state.reset(text);
+        self.wheel = 0;
         self.hover = None;
         self.open = true;
         self.emit(Outgoing::Request(ServiceCommand::PopOpened));
@@ -279,7 +289,7 @@ impl Inner {
         }
         self.open = false;
         self.hover = None;
-        self.state.menu = None;
+        self.state.reset("");
         if let Some(previous) = self.previous.take()
             && give_back
         {
@@ -297,8 +307,8 @@ impl Inner {
     }
 
     fn results(&mut self, results: PopResults) {
-        if self.state.results(results) {
-            self.refresh();
+        if self.open {
+            self.act(|state| state.results(results));
         }
     }
 
@@ -307,8 +317,9 @@ impl Inner {
     fn act(&mut self, change: impl FnOnce(&mut State) -> Effect) {
         let menu = self.state.menu.is_some();
         let effect = change(&mut self.state);
-        if self.state.menu.is_some() != menu {
+        if self.state.menu.is_some() != menu || matches!(effect, Effect::Query | Effect::Refresh(_)) {
             self.hover = None;
+            self.wheel = 0;
         }
         self.effect(effect);
     }
@@ -335,7 +346,7 @@ impl Inner {
     /// back first; anything else brings its own window to the front.
     fn run(&mut self, action: Action, key: String) {
         let paste = matches!(&action, Action::Command(invocation) if invocation.name == "text.paste");
-        let query = self.state.text.clone();
+        let query = std::mem::take(&mut self.state.text);
         self.hide(paste);
         self.emit(Outgoing::Action(action));
         if !key.is_empty() {
@@ -359,6 +370,10 @@ impl Inner {
         let s = popup.monitor.scale();
         let work = popup.monitor.work;
         let width = geometry::width(work, s, self.width);
+        let rows = view::rows_that_fit(geometry::available_height(work, s), theme).min(self.rows);
+        if self.state.rows != rows {
+            self.state.set_rows(rows);
+        }
         let look = view::look(&self.state, self.hover, width, theme, self.painter.measurer());
         let rect = geometry::place(work, s, width, look.height);
         if popup.window.rect() != rect {
@@ -440,6 +455,7 @@ impl Inner {
             WindowEvent::Char(ch) => self.act(|state| state.type_char(ch)),
             WindowEvent::Key { vk, modifiers } => {
                 if let Some(key) = logic::key(vk, modifiers) {
+                    self.hover = None;
                     self.act(|state| state.key(key));
                 }
             }
@@ -457,8 +473,10 @@ impl Inner {
                 });
             }
             WindowEvent::Wheel { delta, .. } => {
-                let notches = -(delta as f32 / 120.0).round() as i64;
-                if notches != 0 && self.state.scroll_by(notches) {
+                self.wheel -= delta;
+                let notches = self.wheel / 120;
+                self.wheel %= 120;
+                if notches != 0 && self.state.scroll_by(i64::from(notches)) {
                     // Other rows are under the pointer now; the next move finds which.
                     self.hover = None;
                     self.refresh();

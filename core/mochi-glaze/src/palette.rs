@@ -28,44 +28,68 @@ pub struct Palette {
 
 const WHITE: Rgba = Rgba::rgb(255, 255, 255);
 const INK: Rgba = Rgba::rgb(20, 20, 24);
+const BLACK: Rgba = Rgba::rgb(0, 0, 0);
+
+/// Keep the hue where possible, moving only low-contrast colours toward the more legible endpoint.
+pub(crate) fn readable(colour: Rgba, background: Rgba) -> Rgba {
+    if colour.contrast(background) >= 4.5 {
+        return colour;
+    }
+    let target = if background.contrast(WHITE) >= background.contrast(BLACK) { WHITE } else { BLACK };
+    (1..20).map(|step| colour.mix(target, step as f32 / 20.0)).find(|c| c.contrast(background) >= 4.5).unwrap_or(target)
+}
+
+fn foreground(base: Rgba) -> Rgba {
+    if INK.contrast(base) >= 4.5 {
+        INK
+    } else if WHITE.contrast(base) >= 4.5 {
+        WHITE
+    } else {
+        BLACK
+    }
+}
 
 impl Palette {
-    /// Windows-like dark or light colours with the given accent.
-    pub fn new(scheme: Scheme, accent: Rgba) -> Self {
-        let base = match scheme {
+    fn neutral(scheme: Scheme) -> Rgba {
+        match scheme {
             Scheme::Dark => Rgba::rgb(32, 32, 36),
             Scheme::Light => Rgba::rgb(243, 243, 246),
-        };
-        Self::tinted(base, accent)
+        }
+    }
+
+    /// Windows-like dark or light colours with the given accent.
+    pub fn new(scheme: Scheme, accent: Rgba) -> Self {
+        Self::tinted(Self::neutral(scheme), accent)
+    }
+
+    /// A hint of the desktop colour on large surfaces, with the full hue reserved for controls.
+    pub fn toned(scheme: Scheme, accent: Rgba) -> Self {
+        Self::tinted(Self::neutral(scheme).mix(accent, 0.06), accent)
     }
 
     /// Colours over a base colour (an accent, a wallpaper's, or the user's own): the scheme and text colour are
     /// whichever reads best on it.
     pub fn tinted(base: Rgba, accent: Rgba) -> Self {
         let base = base.with_alpha(255);
-        let scheme = if base.contrast(WHITE) >= base.contrast(INK) { Scheme::Dark } else { Scheme::Light };
-        let (text, overlay) = match scheme {
-            Scheme::Dark => (WHITE, WHITE),
-            Scheme::Light => (INK, Rgba::rgb(0, 0, 0)),
+        let text = foreground(base);
+        let (scheme, overlay, warning) = if text == WHITE {
+            (Scheme::Dark, WHITE, Rgba::rgb(252, 185, 0))
+        } else {
+            (Scheme::Light, BLACK, Rgba::rgb(157, 93, 0))
         };
-        let accent = accent.with_alpha(255);
-        let on_accent = if accent.contrast(WHITE) >= accent.contrast(INK) { WHITE } else { INK };
-        // The focus ring must show on the surface; fall back to the text colour when the accent does not.
-        let focus = if accent.contrast(base) >= 3.0 { accent } else { text };
+        // Wallpaper and flavour colours are both the surface and the starting hue for controls.
+        let accent = readable(accent.with_alpha(255), base);
         Self {
             scheme,
             surface: base.with_alpha(205),
             raised: overlay.with_alpha(28),
-            text: text.with_alpha(240),
-            text_muted: text.mix(base, 0.4).with_alpha(255),
+            text,
+            text_muted: readable(text.mix(base, 0.36), base),
             accent,
-            on_accent,
+            on_accent: foreground(accent),
             border: overlay.with_alpha(36),
-            focus,
-            warning: match scheme {
-                Scheme::Dark => Rgba::rgb(252, 185, 0),
-                Scheme::Light => Rgba::rgb(157, 93, 0),
-            },
+            focus: accent,
+            warning: readable(warning, base),
         }
     }
 }
@@ -154,10 +178,15 @@ mod tests {
     }
 
     #[test]
-    fn focus_ring_stays_visible_when_accent_matches_surface() {
-        let base = Rgba::rgb(0, 120, 212);
-        let p = Palette::tinted(base, base);
-        assert_eq!(p.focus, p.text.with_alpha(255));
+    fn controls_and_captions_stay_visible_when_accent_matches_surface() {
+        for grey in 0..=255 {
+            let base = Rgba::rgb(grey, grey, grey);
+            let p = Palette::tinted(base, base);
+            for colour in [p.text, p.text_muted, p.accent, p.focus, p.warning] {
+                assert!(colour.contrast(base) >= 4.5, "{colour:?} on {base:?}");
+            }
+            assert!(p.on_accent.contrast(p.accent) >= 4.5);
+        }
     }
 
     #[test]

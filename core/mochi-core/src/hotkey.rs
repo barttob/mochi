@@ -88,7 +88,7 @@ fn key_code(name: &str) -> Option<u16> {
         return Some(c.to_ascii_uppercase() as u16);
     }
     let number: u16 = name.strip_prefix(['F', 'f'])?.parse().ok()?;
-    (1..=24).contains(&number).then_some(0x6F + number)
+    (1..=24).contains(&number).then(|| 0x6F + number)
 }
 
 #[cfg(test)]
@@ -111,5 +111,6 @@ mod tests {
         assert!(Hotkey::parse("Win+Banana").unwrap_err().contains("not a key"));
         assert!(Hotkey::parse("K").unwrap_err().contains("needs Win"));
         assert!(Hotkey::parse("F25").is_err());
+        assert!(Hotkey::parse("F65535").is_err());
     }
 }

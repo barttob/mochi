@@ -13,7 +13,7 @@ use mochi_windows::toplevel;
 use crate::kit::Spec;
 
 // Every section and step fits the smallest size too (see the layout tests), so nothing is ever cut.
-const TUNE: Spec = Spec { title: "Mochi Tune", width: 760.0, height: 560.0, min_width: 680.0, min_height: 560.0 };
+const TUNE: Spec = Spec { title: "Mochi Tune", width: 860.0, height: 610.0, min_width: 720.0, min_height: 600.0 };
 const SETUP: Spec =
     Spec { title: "Install Mochi Shell", width: 520.0, height: 300.0, min_width: 520.0, min_height: 260.0 };
 const UNINSTALL: Spec =

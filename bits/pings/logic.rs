@@ -8,8 +8,8 @@ use mochi_core::time::LocalTime;
 
 /// Most notifications an app's group shows before `N more`, unless expanded.
 pub const GROUP_ROWS: usize = 3;
-/// Most rows the history shows: as many as fit the open Blob without scrolling.
-pub const MAX_ROWS: usize = 10;
+/// How many history entries to lay out at a time.
+pub const HISTORY_BATCH: usize = 10;
 
 /// Why Pings keeps quiet: no peeks, and a crossed-out bell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,15 +84,17 @@ pub fn groups<'a>(pings: &'a [Ping], rules: &[(String, String, PingRule)], searc
     groups
 }
 
-/// The past notifications matching `search` (hidden apps left out), newest first, at most `MAX_ROWS`; and how many
-/// more match.
-pub fn history<'a>(pings: &'a [Ping], rules: &[(String, String, PingRule)], search: &str) -> (Vec<&'a Ping>, usize) {
+/// Past notifications matching `search`, newest first, and how many more match.
+pub fn history<'a>(
+    pings: &'a [Ping],
+    rules: &[(String, String, PingRule)],
+    search: &str,
+    limit: usize,
+) -> (Vec<&'a Ping>, usize) {
     let search = search.trim().to_lowercase();
-    let mut shown: Vec<&Ping> =
-        pings.iter().filter(|p| !p.current && matches(p, &search) && rule(rules, &p.app) != PingRule::Hide).collect();
-    let more = shown.len().saturating_sub(MAX_ROWS);
-    shown.truncate(MAX_ROWS);
-    (shown, more)
+    let mut found = pings.iter().filter(|p| !p.current && rule(rules, &p.app) != PingRule::Hide && matches(p, &search));
+    let shown = found.by_ref().take(limit).collect();
+    (shown, found.count())
 }
 
 /// How many notifications in Windows' notification centre the Bar's bell counts: those of apps not hidden.
@@ -184,11 +186,13 @@ mod tests {
         pings.insert(0, ping(20, "mail", "now", true));
         pings.push(ping(0, "news", "hidden", false));
         let rules = rules(&[("news", PingRule::Hide)]);
-        let (rows, more) = history(&pings, &rules, "");
+        let (rows, more) = history(&pings, &rules, "", 10);
         assert_eq!(rows.iter().map(|p| p.id).collect::<Vec<_>>(), (5..=14).rev().collect::<Vec<_>>());
         assert_eq!(more, 4);
-        assert_eq!(history(&pings, &rules, "m1").0.iter().map(|p| p.id).collect::<Vec<_>>(), [14, 13, 12, 11, 10, 1]);
-        assert!(history(&pings, &rules, "hidden").0.is_empty());
+        let (rows, more) = history(&pings, &rules, "m1", 10);
+        assert_eq!(rows.iter().map(|p| p.id).collect::<Vec<_>>(), [14, 13, 12, 11, 10, 1]);
+        assert_eq!(more, 0);
+        assert!(history(&pings, &rules, "hidden", 10).0.is_empty());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use std::fmt::Write;
 
+use crate::palette::readable;
 use crate::{Palette, Rgba, Scheme};
 
 const WHITE: Rgba = Rgba::rgb(255, 255, 255);
@@ -118,17 +119,6 @@ pub fn ansi(palette: &Palette) -> [Rgba; 16] {
         colour(12),
         colour(13),
     ]
-}
-
-/// `colour` moved toward white or black (whichever stands out more on `background`) just far enough to read on
-/// it with a contrast of 4.5.
-fn readable(colour: Rgba, background: Rgba) -> Rgba {
-    let target = if background.contrast(WHITE) >= background.contrast(BLACK) { WHITE } else { BLACK };
-    (0..=20u8)
-        .map(|step| colour.mix(target, f32::from(step) / 20.0))
-        .find(|c| c.contrast(background) >= 4.5)
-        // Pure white or black reads on anything at >= 4.58.
-        .unwrap_or(target)
 }
 
 /// A Windows Terminal JSON fragment file adding one colour scheme named `name`.

@@ -2,10 +2,10 @@
 
 A small, fast desktop shell for Windows 11, written in native Rust. Mochi adds a Bar along a screen edge and the
 Blob, an island at the top of the screen that grows into media controls, a calendar, timers, clipboard history and
-Pocket, a shelf for files, and Pop, a launcher. Later versions replace the taskbar, Start, Alt+Tab, the tray and
-quick settings.
+Pocket, a shelf for files, and Pop, a launcher. Optional Bits add running apps, tray icons, quick settings
+and notifications. Start and Alt+Tab still belong to Windows.
 
-> **Alpha.** Mochi runs beside the Windows taskbar and changes nothing in Windows itself. Expect rough edges, and
+> **Alpha.** Mochi runs beside the Windows taskbar by default. Expect rough edges, and
 > please [report them](https://github.com/barttob/mochi/issues/new/choose).
 
 ![The Bar: the window in front, the Blob at rest, media, processor and memory, clock and power](docs/screenshots/bar.png)
@@ -27,13 +27,16 @@ quick settings.
   and output devices, a calendar with ICS feeds and plain-words reminders ("call Ana tomorrow 5pm"), timers and
   focus sessions, clipboard history with search and pins, and Pocket.
 - **Pocket**: drag files, text, links and pictures onto the Blob, and drag them out again, in named pockets.
+- **Tasks and Tray**: pin apps, preview windows, use jump lists and choose which tray icons to show.
+- **Panel and Pings**: adjust sound, connectivity and power from the Status Bit. Pings groups notifications
+  by app and supports quiet hours. Reading notifications needs permission and, on some Windows builds,
+  a signed identity package.
 - **Puff**: quiet pop-ups for volume, brightness, the microphone, Caps Lock, battery and devices.
 - **Pop**: a launcher on Alt+Space for apps, files (through Everything or Windows' index), bookmarks and history,
   settings pages, windows and Mochi commands, with a calculator, units, dates, time zones, colours, web shortcuts
   (`gh mochi`), snippets and scripts. It learns what you pick.
 - **Tune**: a settings window; everything is also in one text file, `mochi.toml`, reloaded as you save it.
-- Light: about 20 MB of memory and near-zero processor use when idle, in one program under 3 MB with no runtime to
-  install.
+- One native executable, no extra runtime. See [footprint measurements](docs/footprint.md) for tested builds.
 
 ## Install
 

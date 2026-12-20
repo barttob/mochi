@@ -2,7 +2,7 @@
 
 use super::Answer;
 use super::fuzzy::fold;
-use crate::time::LocalTime;
+use crate::time::{LocalTime, utc_offset};
 
 /// Cities, countries and zone abbreviations (lower case, without accents) and their Windows time zone keys.
 pub const ZONES: &[(&str, &str)] = &[
@@ -342,16 +342,6 @@ fn clock(words: &[&str]) -> Option<(i64, usize)> {
 
 fn hh_mm(minutes: i64) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
-}
-
-/// `UTC+9`, `UTC+5:30`, `UTC-3`, `UTC`.
-fn utc_offset(minutes: i32) -> String {
-    let (sign, size) = (if minutes < 0 { '-' } else { '+' }, minutes.abs());
-    match (size / 60, size % 60) {
-        (0, 0) => "UTC".to_string(),
-        (hours, 0) => format!("UTC{sign}{hours}"),
-        (hours, rest) => format!("UTC{sign}{hours}:{rest:02}"),
-    }
 }
 
 #[cfg(test)]

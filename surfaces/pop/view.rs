@@ -3,6 +3,7 @@
 
 use mochi_core::command::{Action, Invocation};
 use mochi_core::events::{PopAction, PopIcon, PopItem, PopKind, PopResults};
+use mochi_core::pop::{self, Scope};
 use mochi_glaze::{Rgba, TextSize, Theme};
 use mochi_ui::{DrawOp, Font, Measure, RectF, glyph};
 
@@ -10,17 +11,17 @@ use crate::logic::{Menu, State};
 
 /// Space between the window's edge and the rows, DIPs.
 pub const PAD: f32 = 8.0;
-pub const INPUT_HEIGHT: f32 = 52.0;
-pub const ROW_HEIGHT: f32 = 40.0;
-const ICON: f32 = 24.0;
-/// Space under the line that parts the input row from the rows, DIPs.
-const RULE_GAP: f32 = 4.0;
+pub const INPUT_HEIGHT: f32 = 56.0;
+pub const ROW_HEIGHT: f32 = 48.0;
+const ICON: f32 = 28.0;
+const ROW_TOP: f32 = INPUT_HEIGHT + PAD;
+const FOOTER: f32 = 42.0;
 /// Space inside a row before its icon and after its last word, DIPs.
 const ROW_INSET: f32 = 10.0;
 const GAP: f32 = 12.0;
 const KEYCAP_PAD: f32 = 6.0;
-const KEYCAP_HEIGHT: f32 = 20.0;
-const PLACEHOLDER: &str = "Search apps, files, the web… ? for help";
+const TEXT_X: f32 = PAD + ROW_INSET + ICON + GAP;
+const PLACEHOLDER: &str = "Search apps, files and the web…";
 const SEARCHING: &str = "Searching files…";
 const NO_RESULTS: &str = "No results";
 
@@ -56,9 +57,22 @@ impl Snapshot {
     }
 }
 
-/// How tall Pop is with `rows` rows under the input row.
+/// How tall Pop is with `rows` standard rows under the input row.
 pub fn height(rows: usize) -> f32 {
-    if rows == 0 { INPUT_HEIGHT } else { INPUT_HEIGHT + 1.0 + RULE_GAP + rows as f32 * ROW_HEIGHT + PAD }
+    content_height(rows, ROW_HEIGHT)
+}
+
+fn content_height(rows: usize, row_height: f32) -> f32 {
+    if rows == 0 { INPUT_HEIGHT } else { ROW_TOP + rows as f32 * row_height + PAD + FOOTER }
+}
+
+fn row_height(theme: &Theme) -> f32 {
+    let lines = theme.text_size(TextSize::Body) + theme.text_size(TextSize::Caption);
+    ROW_HEIGHT.max((lines * 1.4).ceil() + 10.0)
+}
+
+pub(crate) fn rows_that_fit(available: f32, theme: &Theme) -> usize {
+    (((available - ROW_TOP - PAD - FOOTER) / row_height(theme)) as usize).max(2)
 }
 
 /// The glyph for a kind of result.
@@ -88,8 +102,8 @@ pub fn look(state: &State, hover: Option<usize>, width: f32, theme: &Theme, meas
     let mut draw = Draw { theme, measure, ops: Vec::new() };
     let mut rows = Vec::new();
     draw.input(state, width);
-    let top = INPUT_HEIGHT + 1.0 + RULE_GAP;
-    let row = |i: usize| RectF::new(PAD, top + i as f32 * ROW_HEIGHT, (width - 2.0 * PAD).max(0.0), ROW_HEIGHT);
+    let h = row_height(theme);
+    let row = |i: usize| RectF::new(PAD, ROW_TOP + i as f32 * h, (width - 2.0 * PAD).max(0.0), h);
     let (selected, scroll) = state.cursor();
     let mut count = 0;
     match &state.menu {
@@ -107,26 +121,37 @@ pub fn look(state: &State, hover: Option<usize>, width: f32, theme: &Theme, meas
         _ => {
             for (index, result) in state.items.iter().enumerate().skip(scroll).take(state.visible()) {
                 let rect = row(count);
-                draw.back(rect, index == selected, hover == Some(index));
-                draw.result(rect, result, index == selected);
+                let active = state.answered() && index == selected;
+                draw.back(rect, active, state.answered() && hover == Some(index));
+                draw.result(rect, result, active);
                 rows.push(RowHit { rect, index });
                 count += 1;
             }
             if state.items.is_empty() && !state.text.is_empty() && state.answered() && !state.searching {
-                draw.no_results(row(0));
+                draw.no_results(row(0), &state.text);
                 count = 1;
             }
         }
     }
-    if count > 0 {
-        let p = &theme.palette;
+    if state.len() > state.visible() {
+        let unit = h * state.visible() as f32 / state.len() as f32;
+        let y = row(usize::from(state.menu.is_some())).y + scroll as f32 * unit;
         draw.ops.push(DrawOp::Fill {
-            rect: RectF::new(PAD, INPUT_HEIGHT, width - 2.0 * PAD, 1.0),
-            radius: 0.0,
-            colour: p.border,
+            rect: RectF::new(width - 5.0, y, 3.0, unit * state.visible() as f32),
+            radius: 1.5,
+            colour: theme.palette.text_muted.with_alpha(110),
         });
     }
-    Look { ops: draw.ops, rows, height: height(count) }
+    let mut height = content_height(count, h);
+    if count > 0 {
+        draw.divider(width, INPUT_HEIGHT);
+        if rows.is_empty() {
+            height -= FOOTER;
+        } else {
+            draw.footer(state, width, height - FOOTER);
+        }
+    }
+    Look { ops: draw.ops, rows, height }
 }
 
 struct Draw<'a> {
@@ -153,6 +178,9 @@ impl Draw<'_> {
     /// Draws `text` ending at `*right`, centred on `centre_y`, and moves `*right` to its left with a gap.
     fn text_left_of(&mut self, right: &mut f32, centre_y: f32, text: &str, font: Font, colour: Rgba) {
         let (w, h) = self.measure.text(text, &font);
+        if *right - w - GAP < TEXT_X + 100.0 {
+            return;
+        }
         let rect = RectF::new(*right - w, centre_y - h / 2.0, w, h);
         self.ops.push(DrawOp::Text { rect, text: text.to_string(), font, colour, centre: false });
         *right -= w + GAP;
@@ -162,63 +190,151 @@ impl Draw<'_> {
     fn keycap_left_of(&mut self, right: &mut f32, centre_y: f32, key: &str) {
         let p = &self.theme.palette;
         let font = self.font(TextSize::Caption, false);
-        let (w, _) = self.measure.text(key, &font);
-        let rect = RectF::new(
-            *right - w - 2.0 * KEYCAP_PAD,
-            centre_y - KEYCAP_HEIGHT / 2.0,
-            w + 2.0 * KEYCAP_PAD,
-            KEYCAP_HEIGHT,
-        );
-        let colour = p.text_muted;
-        self.ops.push(DrawOp::Stroke {
-            rect: rect.inset(0.5),
-            radius: 4.0,
-            colour: colour.with_alpha(110),
-            width: 1.0,
-        });
+        let (w, h) = self.measure.text(key, &font);
+        let w = w + 2.0 * KEYCAP_PAD;
+        let h = (h + 4.0).max(21.0);
+        if *right - w - GAP < TEXT_X + 80.0 {
+            return;
+        }
+        let rect = RectF::new(*right - w, centre_y - h / 2.0, w, h);
+        let (fill, colour) = if key == "Enter" { (p.accent, p.on_accent) } else { (p.raised, p.text_muted) };
+        self.ops.push(DrawOp::Fill { rect, radius: 5.0, colour: fill });
+        self.ops.push(DrawOp::Stroke { rect: rect.inset(0.5), radius: 5.0, colour: p.border, width: 1.0 });
         self.ops.push(DrawOp::Text { rect, text: key.to_string(), font, colour, centre: true });
         *right = rect.x - KEYCAP_PAD;
+    }
+
+    fn divider(&mut self, width: f32, y: f32) {
+        self.ops.push(DrawOp::Fill {
+            rect: RectF::new(PAD, y, (width - 2.0 * PAD).max(0.0), 1.0),
+            radius: 0.0,
+            colour: self.theme.palette.border,
+        });
+    }
+
+    /// Keep shortcuts out of the list so selecting a row never shortens its path or title.
+    fn footer(&mut self, state: &State, width: f32, y: f32) {
+        self.divider(width, y);
+        if !state.answered() {
+            return;
+        }
+        let p = &self.theme.palette;
+        let centre = y + FOOTER / 2.0;
+        let mut right = width - PAD - ROW_INSET;
+        let (index, _) = state.cursor();
+        let kind = if state.menu.is_some() {
+            "Actions"
+        } else if state.text.is_empty() {
+            "Suggestions"
+        } else {
+            "Results"
+        };
+        if state.menu.is_some() {
+            self.keycap_left_of(&mut right, centre, "Enter");
+            self.text_left_of(&mut right, centre, "Run action", self.font(TextSize::Caption, false), p.text);
+        } else if let Some(item) = state.items.get(index) {
+            if let Some(first) = item.actions.first() {
+                self.keycap_left_of(&mut right, centre, "Enter");
+                self.text_left_of(&mut right, centre, &first.label, self.font(TextSize::Caption, false), p.text);
+            }
+            if item.actions.len() > 1 {
+                right -= GAP;
+                self.keycap_left_of(&mut right, centre, "Ctrl+K");
+                self.text_left_of(&mut right, centre, "Actions", self.font(TextSize::Caption, false), p.text_muted);
+            }
+        }
+        let x = PAD + ROW_INSET;
+        self.text(
+            RectF::new(x, y, right - x, FOOTER),
+            &format!("{kind}   {} / {}", index + 1, state.len()),
+            self.font(TextSize::Caption, false),
+            p.text_muted,
+        );
     }
 
     fn input(&mut self, state: &State, width: f32) {
         let p = &self.theme.palette;
         let centre = INPUT_HEIGHT / 2.0;
-        let icon = RectF::new(PAD + 6.0, 0.0, 28.0, INPUT_HEIGHT);
+        let icon = RectF::new(PAD + ROW_INSET, 0.0, ICON, INPUT_HEIGHT);
         self.ops.push(DrawOp::Text {
             rect: icon,
             text: glyph::SEARCH.to_string(),
-            font: self.icon_font(TextSize::Subtitle),
-            colour: p.text_muted,
+            font: self.icon_font(TextSize::Title),
+            colour: p.focus,
             centre: true,
         });
-        let x = icon.right() + 8.0;
+        let mut x = TEXT_X;
         let mut right = width - PAD - ROW_INSET;
-        if state.searching {
+        if state.menu.is_some() {
+            self.text_left_of(&mut right, centre, "Actions", self.font(TextSize::Caption, true), p.text_muted);
+        } else if state.searching {
             self.text_left_of(&mut right, centre, SEARCHING, self.font(TextSize::Caption, false), p.text_muted);
+        } else if state.text.is_empty() {
+            self.keycap_left_of(&mut right, centre, "?");
+            self.text_left_of(&mut right, centre, "Help", self.font(TextSize::Caption, false), p.text_muted);
         }
-        let room = (right - x).max(0.0);
-        let font = self.font(TextSize::Subtitle, false);
-        let (shown, colour) =
-            if state.text.is_empty() { (PLACEHOLDER, p.text_muted) } else { (state.text.as_str(), p.text) };
-        self.text(RectF::new(x, 0.0, room, INPUT_HEIGHT), shown, font.clone(), colour);
-        // Before the placeholder, or just after the text.
-        let caret_x =
-            if state.text.is_empty() { x - 3.0 } else { x + self.measure.text(&state.text, &font).0.min(room) + 1.0 };
-        let caret = RectF::new(caret_x, centre - 10.0, 1.5, 20.0);
-        self.ops.push(DrawOp::Fill { rect: caret, radius: 0.0, colour: p.accent });
+        let font = self.font(TextSize::Title, false);
+        let caret_height = font.size.max(20.0);
+        let caret_x = if state.text.is_empty() {
+            self.text(RectF::new(x, 0.0, right - x, INPUT_HEIGHT), PLACEHOLDER, font, p.text_muted);
+            x - 3.0
+        } else {
+            // DirectWrite trims on the right, but Pop edits at the end. Show the suffix next to the caret.
+            let mut shown = state.text.as_str();
+            let mut w = self.measure.text(shown, &font).0;
+            if w > right - x {
+                let dots = self.measure.text("…", &font).0;
+                self.text(RectF::new(x, 0.0, dots, INPUT_HEIGHT), "…", font.clone(), p.text_muted);
+                x += dots;
+                (shown, w) = self.tail(shown, &font, right - x);
+            }
+            self.text(RectF::new(x, 0.0, right - x, INPUT_HEIGHT), shown, font, p.text);
+            x + w + 1.0
+        };
+        if state.menu.is_none() {
+            let caret = RectF::new(caret_x, centre - caret_height / 2.0, 1.5, caret_height);
+            self.ops.push(DrawOp::Fill { rect: caret, radius: 0.75, colour: p.focus });
+        }
+    }
+
+    /// The longest suffix fitting in `room`, measuring only at UTF-8 boundaries.
+    fn tail<'a>(&self, text: &'a str, font: &Font, room: f32) -> (&'a str, f32) {
+        let (mut lo, mut hi, mut width) = (0, text.len(), 0.0);
+        while lo < hi {
+            let mut mid = (lo + hi) / 2;
+            while !text.is_char_boundary(mid) {
+                mid -= 1;
+            }
+            let w = self.measure.text(&text[mid..], font).0;
+            if w <= room {
+                hi = mid;
+                width = w;
+            } else {
+                lo = mid + text[mid..].chars().next().unwrap().len_utf8();
+            }
+        }
+        (&text[hi..], width)
     }
 
     /// The row's background: filled when selected, lightly when under the pointer.
     fn back(&mut self, rect: RectF, selected: bool, hovered: bool) {
-        let raised = self.theme.palette.raised;
+        let p = &self.theme.palette;
         let colour = if selected {
-            raised
+            p.accent.with_alpha(34)
         } else if hovered {
-            raised.with_alpha(raised.a / 2)
+            p.raised.with_alpha(16)
         } else {
             return;
         };
-        self.ops.push(DrawOp::Fill { rect, radius: (self.theme.radius * 0.6).round(), colour });
+        let radius = (self.theme.radius * 0.8).round();
+        self.ops.push(DrawOp::Fill { rect: rect.inset(1.0), radius, colour });
+        if selected {
+            self.ops.push(DrawOp::Fill {
+                rect: RectF::new(rect.x + 1.0, rect.y + rect.h / 4.0, 3.0, rect.h / 2.0),
+                radius: 1.5,
+                colour: self.theme.palette.focus,
+            });
+        }
     }
 
     fn icon(&mut self, rect: RectF, result: &PopItem) {
@@ -232,17 +348,36 @@ impl Draw<'_> {
                 self.ops.push(DrawOp::Stroke { rect: swatch, radius: 5.0, colour: p.border, width: 1.0 });
             }
             PopIcon::Kind => {
-                let colour = if result.kind == PopKind::Hint { p.text_muted } else { p.text };
-                let font = self.icon_font(TextSize::Subtitle);
-                self.ops.push(DrawOp::Text {
-                    rect: at,
-                    text: glyph(result.kind).to_string(),
-                    font,
-                    colour,
-                    centre: true,
-                });
+                if result.kind == PopKind::Hint
+                    && let Some(PopAction { action: Action::Command(invocation), .. }) = result.actions.first()
+                    && let Some(prefix) = &invocation.arg
+                {
+                    self.ops.push(DrawOp::Fill { rect: at, radius: 6.0, colour: p.raised });
+                    self.ops.push(DrawOp::Text {
+                        rect: at,
+                        text: prefix.clone(),
+                        font: self.font(TextSize::Body, true),
+                        colour: p.text,
+                        centre: true,
+                    });
+                    return;
+                }
+                self.tile(rect, glyph(result.kind));
             }
         }
+    }
+
+    fn tile(&mut self, rect: RectF, icon: char) {
+        let p = &self.theme.palette;
+        let at = RectF::new(rect.x + ROW_INSET, rect.y + (rect.h - ICON) / 2.0, ICON, ICON);
+        self.ops.push(DrawOp::Fill { rect: at, radius: 8.0, colour: p.accent.with_alpha(24) });
+        self.ops.push(DrawOp::Text {
+            rect: at,
+            text: icon.to_string(),
+            font: self.icon_font(TextSize::Subtitle),
+            colour: p.accent,
+            centre: true,
+        });
     }
 
     /// Title and subtitle in `rect`'s height, from its text column (after the icon) to `right`.
@@ -253,9 +388,11 @@ impl Draw<'_> {
         if subtitle.is_empty() {
             self.text(RectF::new(x, rect.y, w, rect.h), title, self.font(TextSize::Body, bold), tone);
         } else {
-            self.text(RectF::new(x, rect.y + 3.0, w, 19.0), title, self.font(TextSize::Body, bold), tone);
+            let lines = rect.h - 10.0;
+            let first = (lines * 0.54).round();
+            self.text(RectF::new(x, rect.y + 5.0, w, first), title, self.font(TextSize::Body, bold), tone);
             self.text(
-                RectF::new(x, rect.y + 21.0, w, 16.0),
+                RectF::new(x, rect.y + 5.0 + first, w, lines - first),
                 subtitle,
                 self.font(TextSize::Caption, false),
                 p.text_muted,
@@ -268,26 +405,16 @@ impl Draw<'_> {
         self.icon(rect, result);
         let centre = rect.y + rect.h / 2.0;
         let mut right = rect.right() - ROW_INSET;
-        if selected {
-            if result.actions.len() > 1 {
-                self.keycap_left_of(&mut right, centre, "Ctrl+K");
-                right -= GAP - KEYCAP_PAD;
-            }
-            self.keycap_left_of(&mut right, centre, "Enter");
-            if let Some(first) = result.actions.first() {
-                self.text_left_of(&mut right, centre, &first.label, self.font(TextSize::Caption, false), p.text_muted);
-            }
-        } else if result.kind != PopKind::Hint {
+        if result.kind != PopKind::Hint {
             self.text_left_of(
                 &mut right,
                 centre,
                 result.kind.label(),
                 self.font(TextSize::Caption, false),
-                p.text_muted,
+                if selected { p.focus } else { p.text_muted },
             );
         }
-        let tone = if result.kind == PopKind::Hint { p.text_muted } else { p.text };
-        self.words(rect, right, &result.title, &result.subtitle, tone, false);
+        self.words(rect, right, &result.title, &result.subtitle, p.text, selected);
     }
 
     /// The action list's first row: the result it is for.
@@ -296,28 +423,48 @@ impl Draw<'_> {
         self.icon(rect, result);
         let mut right = rect.right() - ROW_INSET;
         self.keycap_left_of(&mut right, rect.y + rect.h / 2.0, "Esc");
-        self.words(rect, right - GAP + KEYCAP_PAD, &result.title, "", p.text, true);
+        self.words(rect, right - GAP + KEYCAP_PAD, &result.title, &result.subtitle, p.text, true);
     }
 
     fn action(&mut self, rect: RectF, action: &PopAction, selected: bool) {
         let p = &self.theme.palette;
-        let mut right = rect.right() - ROW_INSET;
-        if selected {
-            self.keycap_left_of(&mut right, rect.y + rect.h / 2.0, "Enter");
-            right -= GAP - KEYCAP_PAD;
-        }
-        self.words(rect, right, &action.label, "", p.text, false);
+        let icon = match &action.action {
+            Action::Command(cmd) => match cmd.name.as_str() {
+                "text.copy" => glyph::COPY,
+                "text.paste" => glyph::PASTE,
+                "shell.reveal" => glyph::FOLDER,
+                "shell.admin" => glyph::LOCK,
+                "shell.launch" => glyph::APP,
+                "pop.forget" => glyph::HIDE,
+                "window.focus" => glyph::RESTORE,
+                "window.minimise" => glyph::MINIMISE,
+                "window.close" | "process.end" => glyph::CLOSE,
+                _ => glyph::LIGHTNING,
+            },
+            Action::Open(_) => glyph::LINK,
+            Action::Run(_) => glyph::TERMINAL,
+        };
+        self.tile(rect, icon);
+        self.words(rect, rect.right() - ROW_INSET, &action.label, "", p.text, selected);
     }
 
-    fn no_results(&mut self, rect: RectF) {
+    fn no_results(&mut self, rect: RectF, text: &str) {
         let p = &self.theme.palette;
-        let x = rect.x + ROW_INSET + ICON + GAP;
-        self.text(
-            RectF::new(x, rect.y, rect.right() - ROW_INSET - x, rect.h),
-            NO_RESULTS,
-            self.font(TextSize::Body, false),
-            p.text_muted,
+        let query = pop::parse(text);
+        let (title, subtitle) = match (query.scope, query.text) {
+            (Scope::Calculator, "") => ("Calculate or convert", "Try 12 * 7 or 5 km in mi"),
+            (Scope::Files, "") => ("Files and folders", "Type a name to search"),
+            _ => (NO_RESULTS, "Try another search or press Esc to clear"),
+        };
+        self.tile(
+            rect,
+            match query.scope {
+                Scope::Calculator => glyph::CALCULATOR,
+                Scope::Files => glyph::FOLDER,
+                _ => glyph::SEARCH,
+            },
         );
+        self.words(rect, rect.right() - ROW_INSET, title, subtitle, p.text, true);
     }
 }
 
@@ -369,17 +516,6 @@ fn file(kind: PopKind, path: &str) -> PopItem {
     )
 }
 
-fn hint(prefix: &str, what: &str) -> PopItem {
-    item(
-        "",
-        PopKind::Hint,
-        &format!("{prefix}  {what}"),
-        "",
-        PopIcon::Kind,
-        &[("Use", command(&format!("pop.open {prefix}")))],
-    )
-}
-
 /// `state` showing `items` as the answer to its query, with `text` typed.
 fn answered(text: &str, items: Vec<PopItem>, searching: bool) -> State {
     let mut state = State::new(8);
@@ -427,17 +563,7 @@ pub fn samples() -> Vec<(&'static str, Snapshot)> {
     );
     let answer = answered(
         "= 12*7+3",
-        vec![
-            item("", PopKind::Answer, "87", "12*7+3", PopIcon::Kind, &[("Copy", command("text.copy 87"))]),
-            item(
-                "web:g",
-                PopKind::Web,
-                "Search Google for “12*7+3”",
-                "www.google.com",
-                PopIcon::Kind,
-                &[("Open", Action::Open("https://www.google.com/search?q=12*7%2B3".into()))],
-            ),
-        ],
+        vec![item("", PopKind::Answer, "= 87", "12*7+3", PopIcon::Kind, &[("Copy", command("text.copy 87"))])],
         false,
     );
     let mut mixed = answered(
@@ -491,14 +617,13 @@ pub fn samples() -> Vec<(&'static str, Snapshot)> {
     actions.menu.as_mut().expect("the sample has actions").selected = 1;
     let help = answered(
         "?",
-        vec![
-            hint("=", "Calculate, convert units, dates and times"),
-            hint(">", "Run a command line"),
-            hint("/", "Files and folders"),
-            hint("@", "Open windows"),
-            hint("!", "Processes"),
-            hint(":", "Mochi commands and settings"),
-        ],
+        pop::PREFIXES
+            .iter()
+            .filter(|(_, scope, _)| *scope != Scope::Help)
+            .map(|(prefix, _, about)| {
+                item("", PopKind::Hint, about, "", PopIcon::Kind, &[("Use it", command(&format!("pop.open {prefix}")))])
+            })
+            .collect(),
         false,
     );
     let empty = answered("qwzxv", Vec::new(), false);
@@ -576,12 +701,29 @@ mod tests {
         };
         assert!(texts("suggestions").contains(&PLACEHOLDER.to_string()));
         assert!(texts("mixed").contains(&SEARCHING.to_string()));
-        assert!(texts("mixed").contains(&"Ctrl+K".to_string()), "the selected row shows its keys");
+        assert!(texts("mixed").contains(&"Ctrl+K".to_string()), "the footer shows the selected result's keys");
         assert!(texts("mixed").contains(&"Folder".to_string()), "other rows say what they are");
         assert!(texts("actions").contains(&"Run as administrator".to_string()));
         assert!(texts("actions").contains(&"Esc".to_string()));
         assert_eq!(texts("empty").iter().filter(|t| *t == NO_RESULTS).count(), 1);
-        assert!(!texts("help").contains(&String::new()));
+        let help = texts("help");
+        assert!(help.contains(&">".to_string()) && help.contains(&"Mochi commands".to_string()));
+        assert!(help.contains(&":".to_string()) && help.contains(&"Windows settings pages".to_string()));
+    }
+
+    #[test]
+    fn long_queries_keep_the_end_and_caret_visible_while_searching() {
+        let theme = Theme::default();
+        let state = answered(&"café 東京 ".repeat(20), Vec::new(), true);
+        let look = look(&state, None, 480.0, &theme, &Fixed);
+        let input = look.ops.iter().find_map(|op| match op {
+            DrawOp::Text { text, rect, .. } if text.ends_with("東京 ") => Some((text, rect)),
+            _ => None,
+        });
+        let (text, rect) = input.unwrap();
+        assert!(state.text.ends_with(text));
+        assert!(text.chars().count() as f32 * 7.0 <= rect.w);
+        assert!(rect.right() < 480.0 - SEARCHING.chars().count() as f32 * 7.0);
     }
 
     #[test]
@@ -594,6 +736,6 @@ mod tests {
         state.open_menu(3);
         let look = super::look(&state, Some(1), 640.0, &theme, &Fixed);
         assert_eq!(look.rows.iter().map(|r| r.index).collect::<Vec<_>>(), [0, 1, 2]);
-        assert_eq!(look.rows[0].rect.y, INPUT_HEIGHT + 1.0 + RULE_GAP + ROW_HEIGHT, "under the title row");
+        assert_eq!(look.rows[0].rect.y, ROW_TOP + ROW_HEIGHT, "under the title row");
     }
 }

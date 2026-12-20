@@ -90,12 +90,40 @@ mod tests {
     }
 
     #[test]
+    fn high_usage_warns_on_the_same_meter_in_both_looks() {
+        use mochi_ui::Tone;
+        let mut bit = bit("");
+        for (cpu, memory, expected) in
+            [(89.0, 90, [Tone::Accent, Tone::Warning]), (90.0, 89, [Tone::Warning, Tone::Accent])]
+        {
+            bit.update(&Event::System(SystemStats {
+                cpu_percent: cpu,
+                memory_used: memory,
+                memory_total: 100,
+                ..Default::default()
+            }));
+            for look in [bit.closed(), bit.open().unwrap()] {
+                let mut tones = Vec::new();
+                look.visit(&mut |node| {
+                    if let Node::Progress { tone, .. } = node {
+                        tones.push(*tone);
+                    }
+                });
+                assert_eq!(tones, expected);
+            }
+        }
+    }
+
+    #[test]
     fn shows_chosen_items_and_redraws_on_shown_changes_only() {
         let mut bit = bit("show = [\"cpu\", \"memory\", \"network\"]");
         assert_eq!(bit.needs(), [Need::System { every_ms: 2000 }]);
         let sample = (KIND.sample)();
         assert!(bit.update(&sample[0]));
-        assert_eq!(bit.closed().texts(), ["12%", "47%", "↓1.2 MB/s"]);
+        assert_eq!(bit.closed().texts(), ["12%", "47%", "1.2 MB/s"]);
+        let open = bit.open().unwrap();
+        assert!(open.texts().contains(&"7.5 / 16.0 GB"));
+        assert!(open.texts().ends_with(&["Download", "1.2 MB/s", "Upload", "46.9 KB/s"]));
         let Event::System(stats) = sample[0] else { unreachable!() };
         assert!(!bit.update(&Event::System(SystemStats { cpu_percent: 12.3, ..stats })));
         assert!(bit.update(&Event::System(SystemStats { cpu_percent: 13.0, ..stats })));

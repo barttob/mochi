@@ -71,7 +71,7 @@ struct Media {
     /// The Output key lyrics arrive under; None with lyrics off.
     lyrics_key: Option<String>,
     state: Option<MediaState>,
-    /// The local time (epoch seconds) of the first tick after the session last reported; None until it comes.
+    /// The UTC time (epoch seconds) of the first tick after the session last reported; None until it comes.
     since: Option<i64>,
     /// Seconds since `since`, by which a playing track has moved on from its reported position.
     elapsed: u64,
@@ -101,11 +101,12 @@ impl Media {
         shown && self.position().is_some_and(|p| state.duration_ms.is_none_or(|d| p < d))
     }
 
-    /// What a tick can change on screen: the shown second and the current lyrics line.
+    /// What a tick can change on screen: the seek position and the current lyrics line.
     fn shown(&self) -> (Option<u64>, Option<usize>) {
         let position = self.position();
         let line = self.synced().zip(position).and_then(|(lines, p)| lyrics::current_index(lines, p));
-        (position.map(|p| p / 1000), line)
+        let slider = self.state.as_ref().is_some_and(|s| logic::seek_fraction(s, None).is_some());
+        (position.filter(|_| slider), line)
     }
 
     fn tick(&mut self, now: i64) -> bool {
@@ -155,10 +156,18 @@ impl Bit for Media {
                 }
                 true
             }
-            Event::Time(now) => self.tick(now.epoch_seconds()),
-            Event::Audio(audio) if *audio != self.audio => {
-                self.audio = audio.clone();
-                true
+            Event::Time(now) => self.tick(now.epoch_seconds() - i64::from(now.utc_offset_minutes) * 60),
+            Event::Audio(audio) => {
+                // Mixer levels, sessions and microphone changes don't affect the output picker.
+                let devices = audio.devices != self.audio.devices;
+                let default = audio.default != self.audio.default;
+                if devices {
+                    self.audio.devices.clone_from(&audio.devices);
+                }
+                if default {
+                    self.audio.default.clone_from(&audio.default);
+                }
+                devices || default
             }
             Event::Output { key, result } if self.lyrics_url.is_some() && self.lyrics_key.as_ref() == Some(key) => {
                 let lyrics = Lyrics::from_answer(result);
@@ -185,8 +194,15 @@ impl Bit for Media {
     fn tooltip(&self) -> Option<String> {
         Some(match &self.state {
             None => "Nothing playing".into(),
-            Some(state) if state.app.is_empty() => logic::label(state),
-            Some(state) => format!("{}\n{}", logic::label(state), state.app),
+            Some(state) => {
+                let mut label = logic::label(state);
+                let app = state.app.trim();
+                if !app.is_empty() && label != app {
+                    label.push('\n');
+                    label.push_str(app);
+                }
+                label
+            }
         })
     }
 
@@ -284,20 +300,27 @@ mod tests {
         bit.update(&Event::Media(Some(state.clone())));
         assert!(ticks(&*bit));
         assert!(!bit.update(&at(0)), "the first tick only marks when the report holds");
-        assert!(bit.open().unwrap().texts().contains(&"1:35 / 5:30"));
+        let times = |bit: &dyn Bit| {
+            let open = bit.open().unwrap();
+            open.texts().into_iter().filter(|t| t.contains(':')).map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(times(&*bit), ["1:35", "5:30"]);
         assert!(bit.update(&at(2)));
         assert!(!bit.update(&at(2)), "the same second again changes nothing");
-        assert!(bit.open().unwrap().texts().contains(&"1:37 / 5:30"));
-        let Some(Node::Column { children, .. }) = bit.open() else { panic!("a column") };
-        let slider = children.iter().find_map(|c| match c {
-            Node::Slider { value, .. } => Some(*value),
-            _ => None,
+        assert_eq!(times(&*bit), ["1:37", "5:30"]);
+        let mut slider = None;
+        bit.open().unwrap().visit(&mut |node| {
+            if let Node::Slider { command, value, .. } = node
+                && command == "media.seek"
+            {
+                slider = Some(*value);
+            }
         });
         assert_eq!(slider, Some(97.0 / 330.0));
 
         // Never past the end, and no more ticks once there.
         assert!(bit.update(&at(10_000)));
-        assert!(bit.open().unwrap().texts().contains(&"5:30 / 5:30"));
+        assert_eq!(times(&*bit), ["5:30", "5:30"]);
         assert!(!ticks(&*bit));
 
         // A new report starts over from its own position.
@@ -305,7 +328,7 @@ mod tests {
         assert!(bit.update(&Event::Media(Some(state.clone()))));
         assert!(!bit.update(&at(10_001)));
         assert!(bit.update(&at(10_003)));
-        assert!(bit.open().unwrap().texts().contains(&"1:02 / 5:30"));
+        assert_eq!(times(&*bit), ["1:02", "5:30"]);
 
         // Pausing freezes the position and stops the ticks.
         state.playing = false;
@@ -313,7 +336,26 @@ mod tests {
         assert!(bit.update(&Event::Media(Some(state))));
         assert!(!ticks(&*bit));
         assert!(!bit.update(&at(10_010)));
-        assert!(bit.open().unwrap().texts().contains(&"1:02 / 5:30"));
+        assert_eq!(times(&*bit), ["1:02", "5:30"]);
+    }
+
+    #[test]
+    fn playback_uses_elapsed_time_across_a_clock_change() {
+        let mut bit = bit();
+        bit.update(&Event::Media(Some(sample_state())));
+        bit.update(&at(0));
+        let Event::Time(mut next) = at(3603) else { unreachable!() };
+        next.utc_offset_minutes = 60;
+        bit.update(&Event::Time(next));
+        assert!(bit.open().unwrap().texts().contains(&"1:38"));
+    }
+
+    #[test]
+    fn a_session_without_track_details_shows_its_app_once() {
+        let mut bit = bit();
+        bit.update(&Event::Media(Some(MediaState { app: "Radio".into(), ..Default::default() })));
+        assert_eq!(bit.tooltip().as_deref(), Some("Radio"));
+        assert_eq!(bit.open().unwrap().texts(), ["Radio"]);
     }
 
     #[test]
@@ -322,6 +364,9 @@ mod tests {
         let audio = (KIND.sample)().remove(1);
         assert!(bit.update(&audio));
         assert!(!bit.update(&audio));
+        let Event::Audio(mut other) = audio else { unreachable!() };
+        other.default_input = Some("microphone".into());
+        assert!(!bit.update(&Event::Audio(other)));
         // Nothing playing, yet the outputs can be switched.
         assert_eq!(bit.click(Click::Left), Response::ToggleOpen);
         let open = bit.open().unwrap();
@@ -332,15 +377,12 @@ mod tests {
                 Action::Command(Invocation::with_arg("media.output", "{headphones}")),
             ]
         );
-        let Node::Column { children, .. } = &open else { panic!("a column") };
-        let Some(Node::Column { children: buttons, .. }) = children.last() else { panic!("a list of buttons") };
-        let filled: Vec<bool> = buttons
-            .iter()
-            .map(|b| match b {
-                Node::Button { filled, .. } => *filled,
-                _ => panic!("a button"),
-            })
-            .collect();
+        let mut filled = Vec::new();
+        open.visit(&mut |node| {
+            if let Node::Button { filled: selected, .. } = node {
+                filled.push(*selected);
+            }
+        });
         assert_eq!(filled, [true, false], "the default is filled");
 
         let one = AudioState {
@@ -350,7 +392,8 @@ mod tests {
         };
         assert!(bit.update(&Event::Audio(one)));
         let open = bit.open().unwrap();
-        assert_eq!((open.texts(), open.actions()), (vec!["Nothing playing", "Speakers"], vec![]));
+        assert!(open.texts().contains(&"Nothing playing") && open.texts().contains(&"Speakers"));
+        assert!(open.actions().is_empty());
     }
 
     #[test]
@@ -373,14 +416,15 @@ mod tests {
         assert!(bit.update(&events[2]));
         assert!(!bit.update(&events[2]));
         // At 1:35 the second line is sung.
-        let Some(Node::Column { children, .. }) = bit.open() else { panic!("a column") };
-        let lines: Vec<_> = children
-            .iter()
-            .filter_map(|c| match c {
-                Node::Text(t) if t.text.ends_with(" line") => Some((t.text.as_str(), t.bold)),
-                _ => None,
-            })
-            .collect();
+        let open = bit.open().unwrap();
+        let mut lines = Vec::new();
+        open.visit(&mut |node| {
+            if let Node::Text(t) = node
+                && t.text.ends_with(" line")
+            {
+                lines.push((t.text.as_str(), t.bold));
+            }
+        });
         assert_eq!(lines, [("First line", false), ("Second line", true), ("Third line", false)]);
 
         // The lines move on with the position.

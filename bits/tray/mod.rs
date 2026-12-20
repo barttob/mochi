@@ -143,7 +143,7 @@ impl Bit for Tray {
 
     fn item_peek(&self, key: &str) -> Option<Node> {
         match key {
-            logic::CRUMBS => Some(Node::text("Crumbs: every tray icon").into()),
+            logic::CRUMBS => Some(view::crumbs_peek(&self.state)),
             logic::WINDOWS_TRAY => Some(view::windows_tray_peek()),
             _ => self.icon(key).filter(|(i, _)| !i.own_popup).map(|(i, _)| view::peek(i)),
         }
@@ -155,7 +155,11 @@ impl Bit for Tray {
 
     fn item_moved(&self, key: &str, to: usize) -> Option<Action> {
         let (icon, in_crumbs) = self.icon(key)?;
-        let shown = if in_crumbs { logic::found(&self.state, &self.search) } else { logic::bar_icons(&self.state) };
+        let shown = if in_crumbs {
+            logic::found(&self.state, &self.search).map(|(_, icon)| icon).collect()
+        } else {
+            logic::bar_icons(&self.state)
+        };
         logic::moved(&self.state, &shown, &icon.key, to)
     }
 }
@@ -195,16 +199,11 @@ mod tests {
 
     fn item_keys(node: &Node) -> Vec<String> {
         let mut out = Vec::new();
-        fn walk(node: &Node, out: &mut Vec<String>) {
-            match node {
-                Node::Item { key, .. } => out.push(key.clone()),
-                Node::Row { children, .. } | Node::Column { children, .. } => {
-                    children.iter().for_each(|c| walk(c, out))
-                }
-                _ => {}
+        node.visit(&mut |node| {
+            if let Node::Item { key, .. } = node {
+                out.push(key.clone());
             }
-        }
-        walk(node, &mut out);
+        });
         out
     }
 
@@ -268,18 +267,17 @@ mod tests {
         let actions = open.actions();
         assert_eq!(actions[0], Action::command("bit.tray.search"));
         assert_eq!(actions.last(), Some(&Action::command("tray.windows")));
-        // Steam's row: its rules, then up and down.
-        let steam = &actions[1 + 3 * 5..1 + 4 * 5];
-        assert_eq!(
-            steam,
-            [
-                command("tray.rule", &format!("always {STEAM}")),
-                command("tray.rule", &format!("active {STEAM}")),
-                command("tray.rule", &format!("never {STEAM}")),
-                command("tray.move", &format!("3 {STEAM}")),
-                command("tray.move", &format!("5 {STEAM}")),
-            ]
-        );
+        for rule in ["always", "active", "never"] {
+            assert!(actions.contains(&command("tray.rule", &format!("{rule} {STEAM}"))));
+        }
+        for position in [3, 5] {
+            assert!(actions.contains(&command("tray.move", &format!("{position} {STEAM}"))));
+        }
+        let state = sample();
+        let first = &state.icons.first().unwrap().key;
+        let last = &state.icons.last().unwrap().key;
+        assert!(!actions.contains(&command("tray.move", &format!("1 {first}"))));
+        assert!(!actions.contains(&command("tray.move", &format!("5 {last}"))));
         // Icons in Crumbs click and peek like on the Bar.
         let in_crumbs = format!("crumbs|{STEAM}");
         assert_eq!(

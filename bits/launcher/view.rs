@@ -1,13 +1,11 @@
 //! The launcher Bit's look: a search icon, and its words when it has some.
 
-use mochi_ui::{Node, glyph};
+use mochi_glaze::TextSize;
+use mochi_ui::{Node, Tone, glyph};
 
 use super::config::LauncherConfig;
 
 pub fn closed(config: &LauncherConfig) -> Node {
-    if config.text.is_empty() {
-        Node::icon(glyph::SEARCH)
-    } else {
-        Node::row([Node::icon(glyph::SEARCH), Node::text(config.text.clone()).into()])
-    }
+    let icon = Node::icon_sized(glyph::SEARCH, TextSize::Body, Tone::Accent);
+    if config.text.is_empty() { icon } else { Node::row([icon, Node::text(&config.text).bold().into()]) }
 }

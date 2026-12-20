@@ -37,15 +37,18 @@ impl History {
             item.ping.id = id;
             item.ping.current = false;
         }
-        let mut history = Self { next_id: items.len() as u64 + 1, items, keep };
-        history.tidy();
-        history
+        // Saved current pings don't count towards `keep`. Only the first merge (or refusal) can tell which
+        // those are, so trimming here would evict real history on every restart.
+        Self { next_id: items.len() as u64 + 1, items, keep }
     }
 
     /// Takes in Windows' current list: new toasts become pings with new ids, ones already known keep theirs (and
     /// take any new text), and current pings missing from the list are no longer current. `now` gives arrival
     /// times their UTC offset. Returns whether anything changed.
     pub fn merge(&mut self, mut toasts: Vec<Toast>, now: LocalTime) -> bool {
+        if toasts.is_empty() {
+            return self.clear();
+        }
         // Oldest first, so ids grow with arrival.
         toasts.sort_by_key(|toast| (toast.created, toast.id));
         let mut seen = vec![false; self.items.len()];
@@ -86,6 +89,9 @@ impl History {
             changed = true;
         }
         if changed {
+            // Different apps can reuse a Windows id in the same second. Put new arrivals first so
+            // the stable sort keeps that order, including after saving and restoring the list.
+            self.items.rotate_left(seen.len());
             self.tidy();
         }
         changed
@@ -102,7 +108,8 @@ impl History {
 
     /// Marks every ping gone.
     pub fn clear(&mut self) -> bool {
-        let mut changed = false;
+        // This can be the first report after restore, when every entry is already marked gone.
+        let mut changed = self.items.len() > self.keep;
         for item in self.items.iter_mut().filter(|item| item.ping.current) {
             item.ping.current = false;
             changed = true;
@@ -141,9 +148,9 @@ impl History {
         encode(&self.items)
     }
 
-    /// Newest first (ties: newest id first), then at most `keep` pings that are not current.
+    /// Newest first (break ties by Windows' id, which survives a restart), then at most `keep` gone pings.
     fn tidy(&mut self) {
-        self.items.sort_by_key(|item| std::cmp::Reverse((item.utc, item.ping.id)));
+        self.items.sort_by_key(|item| std::cmp::Reverse((item.utc, item.windows_id)));
         let mut gone = 0;
         let keep = self.keep;
         self.items.retain(|item| {
@@ -196,13 +203,15 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Vec<Item>> {
             String::from_utf8(take(length)?.to_vec()).ok()
         };
         let (app, app_name, title, body) = (text()?, text()?, text()?, text()?);
-        let arrived = LocalTime { utc_offset_minutes: offset, ..LocalTime::from_epoch_seconds(0) }.local_of_utc(utc);
+        let local = utc.checked_add(i64::from(offset) * 60)?;
+        let arrived = LocalTime { utc_offset_minutes: offset, ..LocalTime::from_epoch_seconds(local) };
         let code = code(&title, &body);
         let id = items.len() as u64 + 1;
         let ping = Ping { id, app, app_name, title, body, arrived, current: false, code };
         items.push(Item { ping, windows_id, utc });
     }
-    Some(items)
+    // A partial Windows id (one to three trailing bytes) is not a clean end of file.
+    rest.is_empty().then_some(items)
 }
 
 /// The rules the user gave apps other than `Show`, in the order they were first given.
@@ -322,6 +331,10 @@ mod tests {
             seen(&h),
             [row(5, "y", true), row(3, "c", false), row(2, "b", false), row(4, "x", true), row(1, "a2", false)]
         );
+        let saved = h.saved();
+        let mut restored = History::restore(10, decode(&saved).unwrap());
+        restored.merge(vec![toast(3, "mail", 1, "x", ""), toast(9, "chat", 6, "y", "")], NOW);
+        assert_eq!(restored.saved(), saved);
     }
 
     #[test]
@@ -396,7 +409,23 @@ mod tests {
         let mut next = restored;
         assert!(next.merge(vec![toast(2, "b", 2, "zwei ✓", "x\ny")], NOW));
         assert_eq!(seen(&next), [row(1, "zwei ✓", true), row(2, "one", false)]);
-        assert_eq!(History::restore(1, decode(&h.saved()).unwrap()).pings().len(), 1);
+    }
+
+    #[test]
+    fn only_gone_notifications_use_history_slots_on_restart() {
+        let mut original = History::restore(1, Vec::new());
+        let live = || vec![toast(2, "app", 2, "two", ""), toast(3, "app", 2, "three", "")];
+        original.merge(vec![toast(1, "app", 1, "old", "")], NOW);
+        original.merge(live(), NOW);
+        let saved = original.saved();
+        let mut restored = History::restore(1, decode(&saved).unwrap());
+        assert!(restored.merge(live(), NOW));
+        assert_eq!(seen(&restored), [row(1, "three", true), row(2, "two", true), row(3, "old", false)]);
+        assert_eq!(restored.saved(), saved);
+
+        let mut offline = History::restore(1, decode(&saved).unwrap());
+        assert!(offline.merge(Vec::new(), NOW));
+        assert_eq!(seen(&offline), [row(1, "three", false)]);
     }
 
     #[test]
@@ -405,6 +434,7 @@ mod tests {
         h.merge(vec![toast(1, "a", 1, "one", "")], NOW);
         let bytes = h.saved();
         assert!(decode(&bytes[..bytes.len() - 1]).is_none());
+        assert!(decode(&[bytes.as_slice(), &[1, 2, 3]].concat()).is_none());
         assert!(decode(b"MPNG\x02").is_none());
         assert!(decode(b"MCLP\x01").is_none());
         assert!(decode(MAGIC).unwrap().is_empty());

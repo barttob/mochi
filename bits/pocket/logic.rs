@@ -10,12 +10,6 @@ pub const MAX_ROWS: usize = 10;
 const PICTURES: &[&str] =
     &["png", "jpg", "jpeg", "gif", "bmp", "webp", "heic", "heif", "tif", "tiff", "ico", "svg", "avif"];
 
-/// The first `MAX_ROWS` items, and how many more there are.
-pub fn shown(items: &[PocketItem]) -> (&[PocketItem], usize) {
-    let count = items.len().min(MAX_ROWS);
-    (&items[..count], items.len() - count)
-}
-
 /// Files and folders still where they were.
 pub fn present_files(items: &[PocketItem]) -> Vec<&PocketItem> {
     items.iter().filter(|i| is_file(i) && !i.missing).collect()
@@ -142,13 +136,5 @@ mod tests {
         assert_eq!(carried(&item(PocketKind::Folder, "C:\\a")), Carried::File("C:\\a".into()));
         assert_eq!(carried(&item(PocketKind::Text, "hi")), Carried::Text("hi".into()));
         assert_eq!(carried(&item(PocketKind::Link, "https://a.b")), Carried::Link("https://a.b".into()));
-    }
-
-    #[test]
-    fn shows_at_most_ten() {
-        let many: Vec<_> = (0..13).map(|id| PocketItem { id, ..item(PocketKind::Text, "x") }).collect();
-        let (rows, more) = shown(&many);
-        assert_eq!((rows.len(), rows[0].id, more), (10, 0, 3));
-        assert_eq!(shown(&many[..10]).1, 0);
     }
 }

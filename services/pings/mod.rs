@@ -20,7 +20,7 @@ use mochi_core::events::{Event, PingsAccess, PingsState, ServiceCommand};
 use mochi_core::geometry::Rect;
 use mochi_windows::notifications::{self, Listener};
 use mochi_windows::window::{Window, WindowEvent, WindowKind, WindowSpec};
-use mochi_windows::{clipboard, identity, locale};
+use mochi_windows::{identity, locale};
 
 use self::history::{History, Rules};
 use crate::worker::Looper;
@@ -46,13 +46,13 @@ impl Service for Pings {
 }
 
 pub(crate) fn start(keep: u16, save: bool, sink: Sink) -> Pings {
-    spawn(store::state_dir().ok(), keep, save, sink)
+    spawn(|| store::state_dir().ok(), keep, save, sink)
 }
 
 /// `start` with the files in `folder`.
-fn spawn(folder: Option<PathBuf>, keep: u16, save: bool, sink: Sink) -> Pings {
+fn spawn(folder: impl FnOnce() -> Option<PathBuf> + Send + 'static, keep: u16, save: bool, sink: Sink) -> Pings {
     Pings(Looper::spawn("mochi-pings", move |commands| {
-        let keeper = Keeper::load(folder, keep, save, sink);
+        let keeper = Keeper::load(folder(), keep, save, sink);
         let listener = Listener::new().ok();
         // The window's handler owns the service, so it goes (on this thread) with the window.
         let run = RefCell::new(Run::new(keeper, listener, commands));
@@ -83,9 +83,6 @@ fn spawn(folder: Option<PathBuf>, keep: u16, save: bool, sink: Sink) -> Pings {
             }
         })
         .ok()?;
-        // The service starts on its first wake, once the loop runs and commands can wake it: a command sent in
-        // answer to the first state would otherwise wait for an unrelated wake.
-        window.waker().wake();
         Some((window, ()))
     }))
 }
@@ -306,49 +303,41 @@ struct Keeper {
     /// Waiting for the answer to the access request; nothing is sent meanwhile.
     asking: bool,
     sink: Sink,
-    save: bool,
-    folder: Option<PathBuf>,
-    /// What `pings.bin` holds now (before encryption), to write only when that changes.
-    written: Option<Vec<u8>>,
-    /// What `pings.txt` holds now.
-    rules_written: Option<String>,
+    file: Option<store::Encrypted>,
+    rules_file: Option<PathBuf>,
+    /// The rules as last read or saved.
+    rules_written: String,
     /// The last state sent, without `busy`.
     sent: Option<PingsState>,
 }
 
 impl Keeper {
     fn load(folder: Option<PathBuf>, keep: u16, save: bool, sink: Sink) -> Self {
-        // Missing files count as empty, so nothing is written until there is something to keep.
-        let rules_written = match folder.as_ref().map(|dir| std::fs::read_to_string(dir.join(RULES_FILE))) {
-            Some(Ok(text)) => Some(text),
-            Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => None,
-            _ => Some(String::new()),
-        };
-        let rules = Rules::parse(rules_written.as_deref().unwrap_or_default());
-        let history_file = folder.as_ref().map(|dir| dir.join(HISTORY_FILE));
-        let written = match (&history_file, save) {
-            // A damaged or foreign file (another user's, another machine's) starts an empty history and is replaced.
-            (Some(path), true) => match std::fs::read(path) {
-                Ok(sealed) => clipboard::unprotect(&sealed).ok(),
-                Err(_) => Some(history::encode(&[])),
-            },
+        let mut rules_file = folder.as_ref().map(|dir| dir.join(RULES_FILE));
+        let rules = store::load(&mut rules_file, |path| std::fs::read_to_string(path).map(|s| Rules::parse(&s)))
+            .unwrap_or_default();
+        let rules_written = rules.text();
+        let history_file = folder.map(|dir| dir.join(HISTORY_FILE));
+        let (file, saved) = if save {
+            store::Encrypted::open(history_file, history::decode, || history::encode(&[]))
+        } else {
             // Without `save` nothing outlives the run: an earlier run's history goes.
-            (Some(path), false) => {
-                let _ = std::fs::remove_file(path);
-                None
+            if let Some(path) = history_file
+                && let Err(error) = std::fs::remove_file(path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!("mochi: cannot remove saved pings: {error}");
             }
-            (None, _) => None,
+            (None, Vec::new())
         };
-        let saved = written.as_deref().and_then(history::decode).unwrap_or_default();
         Self {
             history: History::restore(usize::from(keep), saved),
             rules,
             access: PingsAccess::Allowed,
             asking: false,
             sink,
-            save,
-            folder,
-            written,
+            file,
+            rules_file,
             rules_written,
             sent: None,
         }
@@ -369,21 +358,16 @@ impl Keeper {
                 self.sent = Some(state);
             }
         }
-        let Some(folder) = &self.folder else { return };
-        if self.save {
-            let bytes = self.history.saved();
-            if self.written.as_ref() != Some(&bytes)
-                && let Ok(sealed) = clipboard::protect(&bytes)
-                && store::write_atomically(&folder.join(HISTORY_FILE), &sealed).is_ok()
-            {
-                self.written = Some(bytes);
-            }
+        if let Some(file) = &mut self.file {
+            file.save(self.history.saved());
         }
+        let Some(path) = &self.rules_file else { return };
         let text = self.rules.text();
-        if self.rules_written.as_ref() != Some(&text)
-            && store::write_atomically(&folder.join(RULES_FILE), text.as_bytes()).is_ok()
-        {
-            self.rules_written = Some(text);
+        if self.rules_written != text {
+            match store::write_atomically(path, text.as_bytes()) {
+                Ok(()) => self.rules_written = text,
+                Err(error) => eprintln!("mochi: cannot save ping rules: {error}"),
+            }
         }
     }
 }
@@ -474,14 +458,19 @@ mod tests {
     }
 
     #[test]
-    fn damaged_history_starts_empty_and_is_replaced() {
+    fn unreadable_history_and_rules_are_not_overwritten() {
         let dir = folder("damaged");
         std::fs::write(dir.join(HISTORY_FILE), b"not encrypted").unwrap();
+        std::fs::write(dir.join(RULES_FILE), [0xff]).unwrap();
         let (mut keeper, rx) = keeper(&dir, 10, true);
         keeper.changed();
         assert!(pings(&rx).pings.is_empty());
-        let restored = clipboard::unprotect(&std::fs::read(dir.join(HISTORY_FILE)).unwrap()).unwrap();
-        assert_eq!(history::decode(&restored), Some(Vec::new()));
+        keeper.history.merge(vec![toast(1, "New")], LocalTime::from_epoch_seconds(0));
+        keeper.rules.set("mail", "Mail", PingRule::Quiet);
+        keeper.changed();
+        assert_eq!(pings(&rx).pings[0].title, "New");
+        assert_eq!(std::fs::read(dir.join(HISTORY_FILE)).unwrap(), b"not encrypted");
+        assert_eq!(std::fs::read(dir.join(RULES_FILE)).unwrap(), [0xff]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -509,7 +498,8 @@ mod tests {
             seed.changed();
         }
         let started = std::time::Instant::now();
-        let service = spawn(Some(dir.clone()), 10, true, Sink::detached(tx));
+        let folder = dir.clone();
+        let service = spawn(move || Some(folder), 10, true, Sink::detached(tx));
         let state = pings(&rx);
         assert!(started.elapsed() < Duration::from_secs(3), "took {:?}", started.elapsed());
         let access = state.access;

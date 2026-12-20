@@ -78,7 +78,10 @@ impl LocalTime {
         let mut t = time.split(':').map(str::parse::<u32>);
         let (hour, minute) = (t.next()?.ok()?, t.next()?.ok()?);
         let second = t.next().transpose().ok()?.unwrap_or(0);
-        let valid = (1..=12).contains(&month)
+        let valid = d.next().is_none()
+            && t.next().is_none()
+            && (1..=u32::from(u16::MAX)).contains(&year)
+            && (1..=12).contains(&month)
             && (1..=days_in_month(year as u16, month as u8) as u32).contains(&day)
             && hour < 24
             && minute < 60
@@ -145,6 +148,16 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (yoe + era * 400 + i64::from(month <= 2), month, day)
+}
+
+/// `UTC+9`, `UTC+5:30`, `UTC-3`, `UTC`.
+pub fn utc_offset(minutes: i32) -> String {
+    let (sign, size) = (if minutes < 0 { '-' } else { '+' }, minutes.unsigned_abs());
+    match (size / 60, size % 60) {
+        (0, 0) => "UTC".to_string(),
+        (hours, 0) => format!("UTC{sign}{hours}"),
+        (hours, rest) => format!("UTC{sign}{hours}:{rest:02}"),
+    }
 }
 
 /// The user's locale, read once from Windows. Day arrays start with Sunday.
@@ -235,7 +248,17 @@ mod tests {
         let leap = LocalTime::from_iso("2028-02-29T08:05").unwrap();
         assert_eq!((leap.weekday, leap.to_iso()), (2, "2028-02-29T08:05".to_string()));
         assert_eq!(LocalTime::from_iso("2026-12-17T17:05:09").unwrap().second, 9);
-        for bad in ["2027-02-29T00:00", "2026-13-01T00:00", "2026-12-17 17:05", "2026-12-17T24:00", "x"] {
+        for bad in [
+            "2027-02-29T00:00",
+            "2026-13-01T00:00",
+            "2026-12-17 17:05",
+            "2026-12-17T24:00",
+            "65536-01-01T00:00",
+            "0000-01-01T00:00",
+            "2026-12-17-1T00:00",
+            "2026-12-17T00:00:00:00",
+            "x",
+        ] {
             assert_eq!(LocalTime::from_iso(bad), None, "{bad}");
         }
         assert_eq!(t.start_of_day().epoch_seconds() % 86_400, 0);

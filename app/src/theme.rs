@@ -14,17 +14,15 @@ pub struct SystemColours {
 
 pub fn theme(glaze: &GlazeConfig, system: &SystemColours, animations: bool) -> Theme {
     let accent = system.accent;
+    let scheme = if system.dark { Scheme::Dark } else { Scheme::Light };
     let palette = match glaze.colour.get_ref().as_str() {
         "dark" => Palette::new(Scheme::Dark, accent),
         "light" => Palette::new(Scheme::Light, accent),
-        "accent" => Palette::tinted(accent, accent),
-        "wallpaper" => {
-            let base = system.wallpaper.unwrap_or(accent);
-            Palette::tinted(base, base)
-        }
+        "accent" => Palette::toned(scheme, accent),
+        "wallpaper" => Palette::toned(scheme, system.wallpaper.unwrap_or(accent)),
         hex => match parse_hex(hex) {
             Some([r, g, b]) => Palette::tinted(Rgba::rgb(r, g, b), Rgba::rgb(r, g, b)),
-            None => Palette::new(if system.dark { Scheme::Dark } else { Scheme::Light }, accent),
+            None => Palette::new(scheme, accent),
         },
     };
     Theme {
@@ -66,15 +64,28 @@ mod tests {
         assert_eq!(theme(&glaze("[glaze]\ncolour = \"dark\""), &LIGHT_SYSTEM, true).palette.scheme, Scheme::Dark);
         let t = theme(&glaze("[glaze]\ncolour = \"#f5e0dc\""), &LIGHT_SYSTEM, true);
         assert_eq!(t.palette.scheme, Scheme::Light);
-        assert_eq!(t.palette.accent, Rgba::rgb(0xf5, 0xe0, 0xdc));
+        assert_eq!(t.palette.surface.with_alpha(255), Rgba::rgb(0xf5, 0xe0, 0xdc));
+        assert!(t.palette.accent.contrast(t.palette.surface) >= 4.5);
     }
 
     #[test]
     fn wallpaper_falls_back_to_the_accent_until_known() {
         let g = glaze("[glaze]\ncolour = \"wallpaper\"");
-        assert_eq!(theme(&g, &LIGHT_SYSTEM, true).palette.accent, LIGHT_SYSTEM.accent);
-        let known = SystemColours { wallpaper: Some(Rgba::rgb(40, 60, 30)), ..LIGHT_SYSTEM };
-        assert_eq!(theme(&g, &known, true).palette.accent, Rgba::rgb(40, 60, 30));
+        let accent = glaze("[glaze]\ncolour = \"accent\"");
+        for dark in [true, false] {
+            let system = SystemColours { dark, ..LIGHT_SYSTEM };
+            let fallback = theme(&g, &system, true).palette;
+            assert_eq!(fallback, theme(&accent, &system, true).palette);
+            let known = SystemColours { wallpaper: Some(Rgba::rgb(40, 60, 30)), ..system };
+            let wallpaper = theme(&g, &known, true).palette;
+            assert_ne!(wallpaper.accent, fallback.accent);
+            for p in [fallback, wallpaper] {
+                assert_eq!(p.scheme, if dark { Scheme::Dark } else { Scheme::Light });
+                assert!(p.surface.r.abs_diff(p.surface.b) < 25);
+                assert!(p.accent.contrast(p.surface) >= 4.5);
+                assert!(p.on_accent.contrast(p.accent) >= 4.5);
+            }
+        }
     }
 
     #[test]

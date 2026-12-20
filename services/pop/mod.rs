@@ -211,7 +211,7 @@ impl State {
         let query = pop::parse(&text);
         let wants_files = match query.scope {
             Scope::All => {
-                query.text.chars().count() >= 2 && pop::keyword(query.text).is_none_or(|(k, _)| !self.is_keyword(k))
+                query.text.chars().nth(1).is_some() && pop::keyword(&text).is_none_or(|(k, _)| !self.is_keyword(k))
             }
             Scope::Files => !query.text.is_empty(),
             _ => false,

@@ -50,14 +50,14 @@ struct Keep {
 }
 
 fn run(inbox: &Inbox<Note>, sink: &Sink) {
-    let path = match store::state_dir() {
+    let mut path = match store::state_dir() {
         Ok(dir) => Some(dir.join("tray.txt")),
         Err(error) => {
             eprintln!("mochi: no state folder for the tray: {error}");
             None
         }
     };
-    let saved = path.as_ref().and_then(|path| std::fs::read_to_string(path).ok()).map(|text| Saved::parse(&text));
+    let saved = store::load(&mut path, |path| std::fs::read_to_string(path).map(|text| Saved::parse(&text)));
     let mut tray = Keep { icons: Icons::default(), saved: saved.unwrap_or_default(), path };
 
     taskband::set_enabled(!tray.saved.windows_tray);
