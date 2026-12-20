@@ -2,7 +2,7 @@
 //! region follows the shape.
 
 use mochi_core::geometry::Rect;
-use mochi_glaze::{Material, Spring, Theme};
+use mochi_glaze::{Spring, Theme};
 use mochi_ui::DrawOp;
 use mochi_windows::composition::{Compositor, Fill, Morph};
 use mochi_windows::dragdrop::DropTarget;
@@ -54,7 +54,7 @@ impl Island {
     ) -> mochi_windows::Result<Self> {
         let spec = WindowSpec { title: "Mochi Blob", kind: WindowKind::Overlay, rect: placement.window };
         let window = Window::create(&spec, handler)?;
-        let morph = Morph::new(compositor, &window, fill(theme), placement.from_bottom)?;
+        let morph = Morph::new(compositor, &window, Fill::panel(theme, placement.scale), placement.from_bottom)?;
         let surface = painter.surface(1, 1)?;
         morph.attach(&surface)?;
         morph.set_anchor(placement.anchor.1, placement.overlap)?;
@@ -73,7 +73,10 @@ impl Island {
     }
 
     /// Moves to a new place on the same edge; the next look appears there without a spring.
-    pub fn move_to(&mut self, placement: Placement) -> mochi_windows::Result<()> {
+    pub fn move_to(&mut self, placement: Placement, theme: &Theme) -> mochi_windows::Result<()> {
+        if placement.scale != self.placement.scale {
+            self.morph.set_fill(Fill::panel(theme, placement.scale))?;
+        }
         self.window.set_rect(placement.window)?;
         self.morph.set_anchor(placement.anchor.1, placement.overlap)?;
         self.placement = placement;
@@ -82,7 +85,7 @@ impl Island {
     }
 
     pub fn set_theme(&self, theme: &Theme) -> mochi_windows::Result<()> {
-        self.morph.set_fill(fill(theme))
+        self.morph.set_fill(Fill::panel(theme, self.placement.scale))
     }
 
     /// Pointer, focus and scroll changes only need fresh pixels, not another spring or input region.
@@ -146,13 +149,5 @@ impl Drop for Island {
         // A window must stop taking drops before it goes.
         self.drops = None;
         self.window.destroy();
-    }
-}
-
-fn fill(theme: &Theme) -> Fill {
-    let surface = theme.palette.surface;
-    match theme.material {
-        Material::Solid => Fill::Solid(surface.with_alpha(255)),
-        Material::Glass | Material::Transparent => Fill::Glass(surface.with_alpha(225)),
     }
 }

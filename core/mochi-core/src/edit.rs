@@ -117,7 +117,7 @@ pub fn remove(text: &str, table: &str, key: &str) -> String {
 /// right above a header are taken to be about that table: they go with a removed one and stay with one that stays.
 pub fn remove_table(text: &str, table: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let inside = |line: &str| header(line).is_some_and(|name| within(&name, table));
+    let inside = |line: &str| header(line).is_some_and(|name| within(name, table));
     let mut changed = false;
     let mut i = lines.len();
     while i > 0 {
@@ -236,16 +236,15 @@ pub fn strings<S: AsRef<str>>(values: &[S]) -> String {
 
 /// The header line of `[table]` and the line after its last one (the next header, or the end).
 fn table_range(lines: &[String], table: &str) -> Option<(usize, usize)> {
-    let start = lines.iter().position(|line| header(line).is_some_and(|name| same_table(&name, table)))?;
+    let start = lines.iter().position(|line| header(line).is_some_and(|name| same_table(name, table)))?;
     let end = (start + 1..lines.len()).find(|&i| header(&lines[i]).is_some()).unwrap_or(lines.len());
     Some((start, end))
 }
 
 /// Whether table `found` is `table` or one inside it.
 fn within(found: &str, table: &str) -> bool {
-    let wanted: Vec<&str> = table.split('.').map(|part| part.trim().trim_matches('"')).collect();
-    let found: Vec<&str> = found.split('.').collect();
-    found.len() >= wanted.len() && found[..wanted.len()] == wanted[..]
+    let mut parts = table_parts(found);
+    table_parts(table).all(|key| parts.next() == Some(key))
 }
 
 /// The line ending `text` uses: `\r\n` when it has any, `\n` otherwise.
@@ -286,20 +285,29 @@ fn string_literal(literal: &str) -> Option<String> {
     }
 }
 
-/// The table a header line opens (`[bar.main]` gives `bar.main`), without spaces; None for other lines and for
-/// arrays of tables.
-fn header(line: &str) -> Option<String> {
-    let line = strip_comment(line).trim();
-    let inner = line.strip_prefix('[')?.strip_suffix(']')?;
-    if inner.starts_with('[') {
-        return None;
-    }
-    Some(inner.split('.').map(|part| part.trim().trim_matches('"')).collect::<Vec<_>>().join("."))
+/// Keep the original quoting: `[glaze.bit."a.b"]` and `[glaze.bit.a.b]` are different paths.
+fn header(line: &str) -> Option<&str> {
+    let inner = strip_comment(line).trim().strip_prefix('[')?.strip_suffix(']')?;
+    (!inner.starts_with('[')).then_some(inner.trim())
+}
+
+fn table_parts(path: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+    use std::borrow::Cow;
+    path.split(unquoted('.')).map(|part| {
+        let key = part.trim();
+        if key.starts_with('"') && key.contains('\\') {
+            return string_literal(key).map_or(Cow::Borrowed(key), Cow::Owned);
+        }
+        let plain = key
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| key.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')));
+        Cow::Borrowed(plain.unwrap_or(key))
+    })
 }
 
 fn same_table(found: &str, wanted: &str) -> bool {
-    let wanted: Vec<&str> = wanted.split('.').map(|part| part.trim_matches('"')).collect();
-    found.split('.').eq(wanted.iter().copied())
+    found == wanted || table_parts(found).eq(table_parts(wanted))
 }
 
 /// The first and last line of `key`'s assignment inside the table's lines.
@@ -351,27 +359,24 @@ fn brackets(code: &str) -> i32 {
 
 /// The line up to a `#` that is not inside a string.
 fn strip_comment(line: &str) -> &str {
-    let mut quote: Option<char> = None;
+    line.split_once(unquoted('#')).map_or(line, |(code, _)| code)
+}
+
+/// A separator only counts outside literal and basic TOML strings.
+fn unquoted(separator: char) -> impl FnMut(char) -> bool {
+    let mut quote = None;
     let mut escaped = false;
-    for (i, c) in line.char_indices() {
+    move |c| {
         match quote {
-            Some(q) => {
-                if escaped {
-                    escaped = false;
-                } else if c == '\\' && q == '"' {
-                    escaped = true;
-                } else if c == q {
-                    quote = None;
-                }
-            }
-            None => match c {
-                '"' | '\'' => quote = Some(c),
-                '#' => return &line[..i],
-                _ => {}
-            },
+            Some(_) if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            None => return c == separator,
+            _ => {}
         }
+        false
     }
-    line
 }
 
 #[cfg(test)]
@@ -436,6 +441,16 @@ mod tests {
         let out = set(&out, "keys", "\"blob.open\"", &string("Win+Alt+B"));
         assert!(out.contains("\"blob.open\" = \"Win+Alt+B\"") && !out.contains("Win+Alt+O"));
         assert_eq!(remove(&out, "keys", "\"blob.open\""), "[ bar . \"main\" ]\nthickness = 40\n[keys]\n");
+    }
+
+    #[test]
+    fn quoted_effect_ids_keep_their_own_spaces_dots_and_escapes() {
+        let text = "[glaze.bit.\"a . b\"]\nblur = 4\n[glaze.bit.'a.b'] # two\nblur = 8\n[glaze.bit.\"a\\u0023b\"]\nblur = 12\n";
+        let out = set(text, "glaze.bit.\"a.b\"", "blur", "20");
+        assert_eq!(out, text.replace("blur = 8", "blur = 20"));
+        assert_eq!(remove(&out, "glaze.bit.'a#b'", "blur"), out.replace("blur = 12\n", ""));
+        assert_eq!(remove_table(&out, "glaze.bit.a"), out);
+        assert_eq!(remove_table(&out, "glaze.bit.\"a.b\""), out.replace("[glaze.bit.'a.b'] # two\nblur = 20\n", ""));
     }
 
     #[test]

@@ -185,6 +185,8 @@ pub struct BarConfig {
     pub max_width: Spanned<f32>,
     /// Space between the screen edge and the Bar, in DIPs.
     pub margin: Spanned<f32>,
+    /// Optional corner radius for the Bar rail and its pill groups, in DIPs.
+    pub radius: Option<Spanned<f32>>,
 }
 
 impl Default for BarConfig {
@@ -201,6 +203,7 @@ impl Default for BarConfig {
             thickness: spanned(36.0),
             max_width: spanned(0.0),
             margin: spanned(0.0),
+            radius: None,
         }
     }
 }
@@ -387,12 +390,42 @@ pub struct FreshConfig {
     pub check: UpdateCheck,
 }
 
+/// Per-surface glass and border choices. Missing fields follow the current global Glaze settings.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectOverrides {
+    pub blur: Option<Spanned<f32>>,
+    pub tint_opacity: Option<Spanned<f32>>,
+    pub border_width: Option<Spanned<f32>>,
+    pub border_opacity: Option<Spanned<f32>>,
+    pub border_colour: Option<Spanned<String>>,
+}
+
+impl EffectOverrides {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct GlazeConfig {
     /// `system`, `dark`, `light`, `accent`, `wallpaper`, or `#rrggbb`.
     pub colour: Spanned<String>,
     pub surface: Surface,
+    /// Extra blur on the Windows host backdrop, in DIPs.
+    pub blur: Spanned<f32>,
+    /// Strength of the glass colour, in percent.
+    pub tint_opacity: Spanned<f32>,
+    pub border_width: Spanned<f32>,
+    pub border_opacity: Spanned<f32>,
+    pub border_colour: Spanned<String>,
+    /// Rail effects by Bar name and pill effects by Bit id.
+    pub bar: BTreeMap<String, EffectOverrides>,
+    pub bit: BTreeMap<String, EffectOverrides>,
+    pub blob: EffectOverrides,
+    pub pop: EffectOverrides,
+    pub puff: EffectOverrides,
     /// Corner radius of pills and popovers, in DIPs.
     pub radius: Spanned<f32>,
     /// Space between pills, in DIPs.
@@ -409,6 +442,16 @@ impl Default for GlazeConfig {
         Self {
             colour: spanned("system".into()),
             surface: Surface::Glass,
+            blur: spanned(18.0),
+            tint_opacity: spanned(68.0),
+            border_width: spanned(1.0),
+            border_opacity: spanned(18.0),
+            border_colour: spanned("auto".into()),
+            bar: BTreeMap::new(),
+            bit: BTreeMap::new(),
+            blob: EffectOverrides::default(),
+            pop: EffectOverrides::default(),
+            puff: EffectOverrides::default(),
             radius: spanned(10.0),
             gap: spanned(6.0),
             font: "Segoe UI Variable Text".into(),
@@ -490,6 +533,9 @@ impl Config {
                 range(&bar.max_width, "max_width (or 0 for full width)", 320.0, 32768.0)?;
             }
             range(&bar.margin, "margin", 0.0, 48.0)?;
+            if let Some(radius) = &bar.radius {
+                range(radius, "radius", 0.0, 48.0)?;
+            }
         }
         self.check_blob(text)?;
         self.check_puff(text)?;
@@ -498,14 +544,50 @@ impl Config {
         range(&glaze.radius, "radius", 0.0, 48.0)?;
         range(&glaze.gap, "gap", 0.0, 32.0)?;
         range(&glaze.font_size, "font_size", 9.0, 24.0)?;
-        let colour = glaze.colour.get_ref();
-        let named = ["system", "dark", "light", "accent", "wallpaper"];
-        if !named.contains(&colour.as_str()) && parse_hex(colour).is_none() {
-            return Err(ConfigError::at(
-                text,
-                glaze.colour.span().start,
-                format!("colour must be one of {} or #rrggbb, not \"{colour}\"", named.join(", ")),
-            ));
+        let check_colour = |key: &str, value: &Spanned<String>, named: &[&str]| {
+            let colour = value.get_ref();
+            if !named.contains(&colour.as_str()) && parse_hex(colour).is_none() {
+                return Err(ConfigError::at(
+                    text,
+                    value.span().start,
+                    format!("{key} must be one of {} or #rrggbb, not \"{colour}\"", named.join(", ")),
+                ));
+            }
+            Ok(())
+        };
+        check_colour("colour", &glaze.colour, &["system", "dark", "light", "accent", "wallpaper"])?;
+        let targets = glaze.bar.values().chain(glaze.bit.values()).chain([&glaze.blob, &glaze.pop, &glaze.puff]);
+        let check_effects = |blur, tint, width, opacity, colour| {
+            for (value, key, max) in [
+                (blur, "blur", 60.0),
+                (tint, "tint_opacity", 100.0),
+                (width, "border_width", 4.0),
+                (opacity, "border_opacity", 100.0),
+            ] {
+                if let Some(value) = value {
+                    range(value, key, 0.0, max)?;
+                }
+            }
+            if let Some(colour) = colour {
+                check_colour("border_colour", colour, &["auto", "accent", "white", "black"])?;
+            }
+            Ok::<_, ConfigError>(())
+        };
+        check_effects(
+            Some(&glaze.blur),
+            Some(&glaze.tint_opacity),
+            Some(&glaze.border_width),
+            Some(&glaze.border_opacity),
+            Some(&glaze.border_colour),
+        )?;
+        for t in targets {
+            check_effects(
+                t.blur.as_ref(),
+                t.tint_opacity.as_ref(),
+                t.border_width.as_ref(),
+                t.border_opacity.as_ref(),
+                t.border_colour.as_ref(),
+            )?;
         }
         let mut assigned = std::collections::HashMap::with_capacity(self.keys.len());
         for (command, shortcut) in &self.keys {
@@ -752,6 +834,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # thickness = 36                # height on top/bottom, width on left/right (24 to 96 DIPs)
 # max_width = 0                 # top/bottom: 0 for full width, or e.g. 1440 to centre a narrower Bar
 # margin = 0
+# radius = 12                   # optional Bar-only corner radius (0 to 48 DIPs); 0 for square corners
 
 # [blob]
 # style = "pill"                # pill | notch | hidden
@@ -792,11 +875,24 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # [glaze]
 # colour = "system"             # system | dark | light | accent | wallpaper | "#rrggbb"
 # surface = "glass"             # glass | solid | transparent
+# blur = 18                     # 0 to 60 DIPs of extra blur over Windows' backdrop
+# tint_opacity = 68             # 0 to 100 percent; 100 is opaque
+# border_width = 1              # 0 to 4 DIPs; 0 hides borders
+# border_opacity = 18           # 0 to 100 percent
+# border_colour = "auto"        # auto | accent | white | black | "#rrggbb"
 # radius = 10
 # gap = 6
 # font = "Segoe UI Variable Text"
 # font_size = 13
 # motion = true
+
+# Override just the effects you want. Others follow [glaze].
+# [glaze.bar.main]              # the rail on [bar.main]; set rail = "glass" there to see blur
+# blur = 32
+# [glaze.bit.clock]             # any Bar Bit id, including your own
+# border_width = 0
+# [glaze.blob]                  # also [glaze.pop] and [glaze.puff]
+# border_colour = "accent"
 
 # [keys]
 # "bar.focus" = "Win+Alt+Z"
@@ -910,7 +1006,18 @@ radius = 14
             ("[glaze]\nradius = 14\nshadow = true\n", 3, "shadow"),
             ("[bar.main]\nthickness = 400\n", 2, "thickness must be from 24 to 96"),
             ("[bar.main]\nmax_width = 100\n", 2, "max_width"),
+            ("[bar.main]\nradius = 49\n", 2, "radius must be from 0 to 48"),
             ("[glaze]\n\ncolour = \"pink\"\n", 3, "colour must be one of"),
+            ("[glaze]\nblur = 61", 2, "blur must be"),
+            ("[glaze]\ntint_opacity = -1", 2, "tint_opacity must be"),
+            ("[glaze]\nborder_width = 5", 2, "border_width must be"),
+            ("[glaze]\nborder_opacity = 101", 2, "border_opacity must be"),
+            ("[glaze]\nborder_colour = '#123'", 2, "border_colour must be"),
+            ("[glaze.bar.main]\nblur = -1", 2, "blur must be"),
+            ("[glaze.bit.clock]\nborder_colour = 'green'", 2, "border_colour must be"),
+            ("[glaze.pop]\nborder_width = 5", 2, "border_width must be"),
+            ("[glaze.puff]\ntint_opacity = 101", 2, "tint_opacity must be"),
+            ("[glaze.blob]\nborder_opacity = -1", 2, "border_opacity must be"),
             ("[keys]\n\"bar.focus\" = \"Win+Nope\"\n", 2, "not a key name"),
             (
                 "[keys]\n\"pop.open\" = \"Alt+Win+Z\"\n\"bar.focus\" = \"Windows + Alt + z\"\n",

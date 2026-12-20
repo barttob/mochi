@@ -5,7 +5,7 @@ use mochi_bits::Click;
 use mochi_core::command::{Action, Outgoing};
 use mochi_core::config::Edge;
 use mochi_core::geometry::Rect;
-use mochi_glaze::{Material, Theme};
+use mochi_glaze::Theme;
 use mochi_ui::controls::{self, SLIDER_STEP};
 use mochi_ui::{DrawOp, HitTarget, Laid, Node, RectF, layout};
 use mochi_windows::composition::{Fill, Layer, Panel};
@@ -179,11 +179,7 @@ impl Popover {
         }
         if old.width != rect.width || old.height != rect.height || self.panel.is_none() {
             let _ = self.layer.clear_panels();
-            let surface = theme.palette.surface;
-            let fill = match theme.material {
-                Material::Solid => Fill::Solid(surface.with_alpha(255)),
-                _ => Fill::Glass(surface.with_alpha(215)),
-            };
+            let fill = Fill::panel(theme, s);
             self.panel =
                 Some(self.layer.add_panel(0.0, 0.0, rect.width as f32, rect.height as f32, theme.radius * s, fill)?);
         }
@@ -213,14 +209,14 @@ impl Popover {
             let origin = self.rect();
             self.hover = self.pointer.and_then(|(x, y)| self.hit_at(x - origin.x, y - origin.y));
         }
-        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, PAD - scroll), radius, p);
+        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, PAD - scroll), radius, theme);
         if self.laid.height > viewport {
             let thumb = (viewport * viewport / self.laid.height).max(16.0).min(viewport);
             let y = PAD + (viewport - thumb) * scroll / (self.laid.height - viewport);
             let rect = RectF::new(bounds.w - 7.0, y, 3.0, thumb);
             ops.push(DrawOp::Fill { rect, radius: 1.5, colour: p.text_muted.with_alpha(160) });
         }
-        ops.push(DrawOp::Stroke { rect: bounds.inset(0.5), radius: theme.radius, colour: p.border, width: 1.0 });
+        ops.extend(DrawOp::border(bounds, theme.radius, theme));
         env.painter.draw(&self.surface, &ops, s)?;
         if sync {
             self.previews.sync(&self.window, &ops, s);

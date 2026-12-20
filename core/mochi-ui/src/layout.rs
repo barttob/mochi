@@ -141,11 +141,16 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let rect = RectF::new(0.0, 0.0, width, height);
             let caret_x = pad + if value.is_empty() { 0.0 } else { text_width.min(inner) };
             let radius = button_radius(ctx.theme);
-            let ops = vec![
-                DrawOp::Fill { rect, radius, colour: p.raised },
-                DrawOp::Stroke { rect: rect.inset(0.5), radius, colour: p.border, width: 1.0 },
-                DrawOp::Text { rect: RectF::new(pad, 0.0, inner, height), text: shown, font, colour, centre: false },
-            ];
+            let mut ops = Vec::with_capacity(3);
+            ops.push(DrawOp::Fill { rect, radius, colour: p.raised });
+            ops.extend(DrawOp::border(rect, radius, ctx.theme));
+            ops.push(DrawOp::Text {
+                rect: RectF::new(pad, 0.0, inner, height),
+                text: shown,
+                font,
+                colour,
+                centre: false,
+            });
             let target = HitTarget::Input {
                 value: value.clone(),
                 on_change: on_change.clone(),
@@ -354,7 +359,7 @@ fn frame(out: &mut Laid, rect: RectF, style: GroupStyle, ctx: &Ctx) {
     };
     out.ops.push(DrawOp::Fill { rect, radius, colour });
     if matches!(style, GroupStyle::Card | GroupStyle::Segments) {
-        out.ops.push(DrawOp::Stroke { rect: rect.inset(0.5), radius, colour: p.border.with_alpha(23), width: 1.0 });
+        out.ops.extend(DrawOp::border(rect, radius, theme));
     }
 }
 
@@ -452,6 +457,29 @@ pub(crate) mod tests {
         fn text(&self, text: &str, font: &Font) -> (f32, f32) {
             (text.chars().count() as f32 * font.size * 0.5, font.size * 1.3)
         }
+    }
+
+    #[test]
+    fn decorative_borders_stay_inside_and_can_be_removed_without_losing_focus() {
+        let field = Node::input("query", "Search", "search", 100.0);
+        let mut theme = Theme { border_width: 4.0, ..Theme::default() };
+        let draw = |theme: &Theme| layout(&field, 100.0, theme, &FixedMeasure);
+        let bordered = draw(&theme);
+        let edge = bordered.ops.iter().find_map(|op| match op {
+            DrawOp::Stroke { rect, width, colour, .. } => Some((*rect, *width, *colour)),
+            _ => None,
+        });
+        let (rect, width, colour) = edge.unwrap();
+        assert_eq!((rect.x, rect.right(), width, colour), (2.0, 98.0, 4.0, theme.palette.border));
+        theme.border_width = 0.0;
+        let plain = draw(&theme);
+        assert_eq!(plain.hits, bordered.hits);
+        assert!(!plain.ops.iter().any(|op| matches!(op, DrawOp::Stroke { .. })));
+        let focused = crate::controls::draw(&plain, None, Some(0), (0.0, 0.0), 5.0, &theme);
+        assert!(focused.iter().any(|op| matches!(op, DrawOp::Stroke { colour, .. } if *colour == theme.palette.focus)));
+        theme.border_width = 1.0;
+        theme.palette.border.a = 0;
+        assert!(!draw(&theme).ops.iter().any(|op| matches!(op, DrawOp::Stroke { .. })));
     }
 
     fn run(node: &Node, max_width: f32) -> Laid {

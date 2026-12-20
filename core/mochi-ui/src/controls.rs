@@ -1,7 +1,7 @@
 //! Hover, keyboard focus, activation and typing for the controls of an open look, shared by popovers and the Blob.
 
 use mochi_core::command::{Action, Invocation};
-use mochi_glaze::Palette;
+use mochi_glaze::Theme;
 
 use crate::{DrawOp, Hit, HitTarget, Laid, RectF};
 
@@ -44,8 +44,9 @@ pub fn draw(
     focus: Option<usize>,
     (dx, dy): (f32, f32),
     radius: f32,
-    palette: &Palette,
+    theme: &Theme,
 ) -> Vec<DrawOp> {
+    let palette = &theme.palette;
     let mut ops = Vec::with_capacity(laid.ops.len() + 4);
     let hovered = hover.and_then(|i| laid.hits.get(i));
     for hit in [hovered, focus.filter(|&i| Some(i) != hover).and_then(|i| laid.hits.get(i))].into_iter().flatten() {
@@ -59,8 +60,7 @@ pub fn draw(
         && hover != focus
         && !matches!(hit.target, HitTarget::Slider { .. })
     {
-        let rect = hit.rect.offset(dx, dy).inset(0.5);
-        ops.push(DrawOp::Stroke { rect, radius, colour: palette.border, width: 1.0 });
+        ops.extend(DrawOp::border(hit.rect.offset(dx, dy), radius, theme));
     }
     if let Some(hit) = focus.and_then(|f| laid.hits.get(f)) {
         let rect = hit.rect.offset(dx, dy);

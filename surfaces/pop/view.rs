@@ -199,7 +199,7 @@ impl Draw<'_> {
         let rect = RectF::new(*right - w, centre_y - h / 2.0, w, h);
         let (fill, colour) = if key == "Enter" { (p.accent, p.on_accent) } else { (p.raised, p.text_muted) };
         self.ops.push(DrawOp::Fill { rect, radius: 5.0, colour: fill });
-        self.ops.push(DrawOp::Stroke { rect: rect.inset(0.5), radius: 5.0, colour: p.border, width: 1.0 });
+        self.ops.extend(DrawOp::border(rect, 5.0, self.theme));
         self.ops.push(DrawOp::Text { rect, text: key.to_string(), font, colour, centre: true });
         *right = rect.x - KEYCAP_PAD;
     }
@@ -345,7 +345,7 @@ impl Draw<'_> {
             PopIcon::Colour([r, g, b]) => {
                 let swatch = at.inset(2.0);
                 self.ops.push(DrawOp::Fill { rect: swatch, radius: 5.0, colour: Rgba::rgb(r, g, b) });
-                self.ops.push(DrawOp::Stroke { rect: swatch, radius: 5.0, colour: p.border, width: 1.0 });
+                self.ops.extend(DrawOp::border(swatch, 5.0, self.theme));
             }
             PopIcon::Kind => {
                 if result.kind == PopKind::Hint

@@ -4,7 +4,7 @@
 use mochi_core::command::Action;
 use mochi_core::config::Edge;
 use mochi_core::geometry::Rect;
-use mochi_glaze::{Material, Theme};
+use mochi_glaze::Theme;
 use mochi_ui::{DrawOp, HitTarget, Laid, Node, RectF, controls, grid, layout};
 use mochi_windows::composition::{Fill, Layer, Panel};
 use mochi_windows::monitors::Monitor;
@@ -96,7 +96,7 @@ pub(crate) struct Peek {
     window: Window,
     layer: Layer,
     surface: Surface,
-    panel: Option<Panel>,
+    panel: Option<(Panel, Fill)>,
     laid: Laid,
     hover: Option<usize>,
     previews: Previews,
@@ -157,15 +157,14 @@ impl Peek {
             self.window.set_rect(rect)?;
         }
         self.hover = self.pointer.and_then(|(x, y)| self.hit_at(x - rect.x, y - rect.y));
-        if resized || self.panel.is_none() {
-            let _ = self.layer.clear_panels();
-            let surface = theme.palette.surface;
-            let fill = match theme.material {
-                Material::Solid => Fill::Solid(surface.with_alpha(255)),
-                _ => Fill::Glass(surface.with_alpha(215)),
-            };
+        // Moving straight to another Bit can change glass without changing the peek's size.
+        let fill = Fill::panel(theme, monitor.scale());
+        if resized || self.panel.as_ref().is_none_or(|(_, old)| *old != fill) {
+            self.layer.clear_panels()?;
+            self.panel = None;
             let radius = (theme.radius * 0.8).round() * s;
-            self.panel = Some(self.layer.add_panel(0.0, 0.0, rect.width as f32, rect.height as f32, radius, fill)?);
+            let panel = self.layer.add_panel(0.0, 0.0, rect.width as f32, rect.height as f32, radius, fill)?;
+            self.panel = Some((panel, fill));
         }
         self.paint(env, theme, true)?;
         if reveal && theme.motion {
@@ -188,16 +187,10 @@ impl Peek {
         if self.surface.size() != size {
             self.surface.resize(size.0, size.1)?;
         }
-        let p = &theme.palette;
         let bounds = RectF::new(0.0, 0.0, w as f32 / s, h as f32 / s);
         let radius = (theme.radius * 0.6).round();
-        let mut ops = controls::draw(&self.laid, self.hover, None, (PAD, PAD), radius, p);
-        ops.push(DrawOp::Stroke {
-            rect: bounds.inset(0.5),
-            radius: (theme.radius * 0.8).round(),
-            colour: p.border,
-            width: 1.0,
-        });
+        let mut ops = controls::draw(&self.laid, self.hover, None, (PAD, PAD), radius, theme);
+        ops.extend(DrawOp::border(bounds, (theme.radius * 0.8).round(), theme));
         env.painter.draw(&self.surface, &ops, s)?;
         if sync_previews {
             self.previews.sync(&self.window, &ops, s);

@@ -3,7 +3,11 @@
 //!
 //! Springs and the clip that follows the shape run inside the system compositor, so Mochi does no work per frame.
 
-use mochi_glaze::{Rgba, Spring};
+mod blur;
+
+use std::rc::Rc;
+
+use mochi_glaze::{Material, Rgba, Spring, Theme};
 use windows::Foundation::{IReference, PropertyValue, TimeSpan};
 use windows::System::DispatcherQueueController;
 use windows::UI::Color;
@@ -20,8 +24,10 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::window::Window;
 
-/// The compositor of the calling thread. Create one per UI thread, before any `Glass`.
+/// The compositor of the calling thread. Create one per UI thread, before any panels.
+#[derive(Clone)]
 pub struct Compositor {
+    blur: Rc<blur::Blur>,
     inner: windows::UI::Composition::Compositor,
     _queue: DispatcherQueueController,
 }
@@ -34,7 +40,7 @@ impl Compositor {
             apartmentType: DQTAT_COM_STA,
         };
         let queue = unsafe { CreateDispatcherQueueController(options)? };
-        Ok(Self { inner: windows::UI::Composition::Compositor::new()?, _queue: queue })
+        Ok(Self { blur: Rc::default(), inner: windows::UI::Composition::Compositor::new()?, _queue: queue })
     }
 
     pub(crate) fn inner(&self) -> &windows::UI::Composition::Compositor {
@@ -56,7 +62,7 @@ pub struct Shape {
 /// it. The shape grows from its anchored side: down from its top edge, or up from its bottom edge. The surface stays
 /// centred across the shape, `inset` pixels from the anchored side, and is clipped by the shape.
 pub struct Morph {
-    compositor: windows::UI::Composition::Compositor,
+    compositor: Compositor,
     shape: ContainerVisual,
     fill: ContainerVisual,
     props: CompositionPropertySet,
@@ -104,30 +110,15 @@ impl Morph {
         geometry.StartAnimation(h!("CornerRadius"), &corner)?;
         shape.SetClip(&c.CreateGeometricClipWithGeometry(&geometry)?)?;
 
-        let morph = Self { compositor: c.clone(), shape, fill: fill_visual, props, from_bottom, _target: target };
+        let morph =
+            Self { compositor: compositor.clone(), shape, fill: fill_visual, props, from_bottom, _target: target };
         morph.set_fill(fill)?;
         Ok(morph)
     }
 
     pub fn set_fill(&self, fill: Fill) -> crate::Result<()> {
-        let c = &self.compositor;
-        let one = Vector2 { X: 1.0, Y: 1.0 };
-        let children = self.fill.Children()?;
-        children.RemoveAll()?;
-        let colour = match fill {
-            Fill::Glass(tint) => {
-                let backdrop = c.CreateSpriteVisual()?;
-                backdrop.SetBrush(&c.CreateHostBackdropBrush()?)?;
-                backdrop.SetRelativeSizeAdjustment(one)?;
-                children.InsertAtTop(&backdrop)?;
-                tint
-            }
-            Fill::Solid(colour) => colour,
-        };
-        let sprite = c.CreateSpriteVisual()?;
-        sprite.SetBrush(&c.CreateColorBrushWithColor(color(colour))?)?;
-        sprite.SetRelativeSizeAdjustment(one)?;
-        children.InsertAtTop(&sprite)
+        self.fill.Children()?.RemoveAll()?;
+        self.compositor.paint_fill(&self.fill, fill)
     }
 
     /// Puts the shape's anchored side at `y` in the window, and keeps the surface `inset` pixels in from that side.
@@ -146,7 +137,7 @@ impl Morph {
         } else {
             h!("Vector3((shape.Size.X - this.Target.Size.X) / 2, props.inset, 0)")
         };
-        let offset = self.compositor.CreateExpressionAnimationWithExpression(expression)?;
+        let offset = self.compositor.inner.CreateExpressionAnimationWithExpression(expression)?;
         offset.SetReferenceParameter(h!("shape"), &self.shape)?;
         offset.SetReferenceParameter(h!("props"), &self.props)?;
         let visual = surface.visual();
@@ -156,7 +147,7 @@ impl Morph {
 
     /// Fades an attached surface in from transparent.
     pub fn fade_in(&self, surface: &crate::paint::Surface) -> crate::Result<()> {
-        let animation = self.compositor.CreateScalarKeyFrameAnimation()?;
+        let animation = self.compositor.inner.CreateScalarKeyFrameAnimation()?;
         animation.InsertKeyFrame(0.0, 0.0)?;
         animation.InsertKeyFrame(1.0, 1.0)?;
         animation.SetDuration(TimeSpan { Duration: 140 * 10_000 })?;
@@ -189,7 +180,7 @@ impl Morph {
         to: f32,
         spring: Spring,
     ) -> crate::Result<windows::UI::Composition::SpringScalarNaturalMotionAnimation> {
-        let animation = self.compositor.CreateSpringScalarAnimation()?;
+        let animation = self.compositor.inner.CreateSpringScalarAnimation()?;
         animation.SetFinalValue(&PropertyValue::CreateSingle(to)?.cast::<IReference<f32>>()?)?;
         animation.SetDampingRatio(spring.damping_ratio)?;
         animation.SetPeriod(TimeSpan { Duration: (spring.period_ms * 10_000.0) as i64 })?;
@@ -197,12 +188,56 @@ impl Morph {
     }
 }
 
-/// What fills a `Panel`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What fills a `Panel` or `Morph`.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fill {
-    /// The blurred desktop behind the window with this colour over it.
-    Glass(Rgba),
+    /// Windows host backdrop with extra Gaussian blur in physical pixels, then the tint.
+    Glass {
+        tint: Rgba,
+        blur: f32,
+    },
     Solid(Rgba),
+}
+
+impl Fill {
+    pub fn glass(theme: &Theme, scale: f32) -> Self {
+        let tint = theme.glass_tint();
+        if tint.a == 255 { Self::Solid(tint) } else { Self::Glass { tint, blur: theme.blur * scale } }
+    }
+
+    pub fn panel(theme: &Theme, scale: f32) -> Self {
+        if theme.material == Material::Solid {
+            Self::Solid(theme.palette.surface.with_alpha(255))
+        } else {
+            Self::glass(theme, scale)
+        }
+    }
+}
+
+impl Compositor {
+    fn paint_fill(&self, shape: &ContainerVisual, fill: Fill) -> crate::Result<()> {
+        let c = &self.inner;
+        let one = Vector2 { X: 1.0, Y: 1.0 };
+        let children = shape.Children()?;
+        let colour = match fill {
+            Fill::Glass { tint, blur } => {
+                let backdrop = c.CreateSpriteVisual()?;
+                let host = c.CreateHostBackdropBrush()?;
+                // Older drivers may reject the effect. Keep Windows' own backdrop and the same tint.
+                if blur <= 0.0 || self.blur.brush(c, &host, blur).and_then(|b| backdrop.SetBrush(&b)).is_err() {
+                    backdrop.SetBrush(&host)?;
+                }
+                backdrop.SetRelativeSizeAdjustment(one)?;
+                children.InsertAtTop(&backdrop)?;
+                tint
+            }
+            Fill::Solid(colour) => colour,
+        };
+        let sprite = c.CreateSpriteVisual()?;
+        sprite.SetBrush(&c.CreateColorBrushWithColor(color(colour))?)?;
+        sprite.SetRelativeSizeAdjustment(one)?;
+        children.InsertAtTop(&sprite)
+    }
 }
 
 fn color(c: Rgba) -> Color {
@@ -211,7 +246,7 @@ fn color(c: Rgba) -> Color {
 
 /// The visual tree of one window: panels (rounded, glass or solid rectangles) under painted surfaces.
 pub struct Layer {
-    compositor: windows::UI::Composition::Compositor,
+    compositor: Compositor,
     root: ContainerVisual,
     panels: ContainerVisual,
     content: ContainerVisual,
@@ -238,33 +273,19 @@ impl Layer {
         root.Children()?.InsertAtTop(&panels)?;
         root.Children()?.InsertAtTop(&content)?;
         target.SetRoot(&root)?;
-        Ok(Self { compositor: c.clone(), root, panels, content, _target: target })
+        Ok(Self { compositor: compositor.clone(), root, panels, content, _target: target })
     }
 
     /// Adds a rounded rectangle under all painted content. Coordinates in physical pixels.
     pub fn add_panel(&self, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: Fill) -> crate::Result<Panel> {
-        let c = &self.compositor;
+        let c = &self.compositor.inner;
         let shape = c.CreateContainerVisual()?;
         let geometry = c.CreateRoundedRectangleGeometry()?;
         let size = c.CreateExpressionAnimationWithExpression(h!("shape.Size"))?;
         size.SetReferenceParameter(h!("shape"), &shape)?;
         geometry.StartAnimation(h!("Size"), &size)?;
         shape.SetClip(&c.CreateGeometricClipWithGeometry(&geometry)?)?;
-        let one = Vector2 { X: 1.0, Y: 1.0 };
-        let tint = match fill {
-            Fill::Glass(tint) => {
-                let backdrop = c.CreateSpriteVisual()?;
-                backdrop.SetBrush(&c.CreateHostBackdropBrush()?)?;
-                backdrop.SetRelativeSizeAdjustment(one)?;
-                shape.Children()?.InsertAtTop(&backdrop)?;
-                tint
-            }
-            Fill::Solid(colour) => colour,
-        };
-        let sprite = c.CreateSpriteVisual()?;
-        sprite.SetBrush(&c.CreateColorBrushWithColor(color(tint))?)?;
-        sprite.SetRelativeSizeAdjustment(one)?;
-        shape.Children()?.InsertAtTop(&sprite)?;
+        self.compositor.paint_fill(&shape, fill)?;
         self.panels.Children()?.InsertAtTop(&shape)?;
         let panel = Panel { shape, geometry };
         panel.set_rect(x, y, w, h)?;
@@ -286,7 +307,7 @@ impl Layer {
 
     /// Fades the whole layer in and slides it `from_dy` pixels into place, as a popover opening; Windows runs it.
     pub fn reveal(&self, from_dy: f32, spring: Spring) -> crate::Result<()> {
-        let c = &self.compositor;
+        let c = &self.compositor.inner;
         let fade = c.CreateScalarKeyFrameAnimation()?;
         fade.InsertKeyFrame(0.0, 0.0)?;
         fade.InsertKeyFrame(1.0, 1.0)?;
@@ -303,7 +324,7 @@ impl Layer {
     /// Fades the whole layer out over `ms` and slides it `to_dy` pixels away, from wherever it is now, as a pop-up
     /// leaving; Windows runs it, and the layer stays faded until the next `reveal`.
     pub fn conceal(&self, to_dy: f32, ms: u32) -> crate::Result<()> {
-        let c = &self.compositor;
+        let c = &self.compositor.inner;
         let duration = TimeSpan { Duration: i64::from(ms) * 10_000 };
         // Without a key frame at 0, both start from the current value.
         let fade = c.CreateScalarKeyFrameAnimation()?;

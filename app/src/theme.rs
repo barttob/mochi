@@ -15,7 +15,7 @@ pub struct SystemColours {
 pub fn theme(glaze: &GlazeConfig, system: &SystemColours, animations: bool) -> Theme {
     let accent = system.accent;
     let scheme = if system.dark { Scheme::Dark } else { Scheme::Light };
-    let palette = match glaze.colour.get_ref().as_str() {
+    let mut palette = match glaze.colour.get_ref().as_str() {
         "dark" => Palette::new(Scheme::Dark, accent),
         "light" => Palette::new(Scheme::Light, accent),
         "accent" => Palette::toned(scheme, accent),
@@ -25,8 +25,13 @@ pub fn theme(glaze: &GlazeConfig, system: &SystemColours, animations: bool) -> T
             None => Palette::new(scheme, accent),
         },
     };
+    let border = palette.border_colour(glaze.border_colour.get_ref());
+    palette.border = border.with_alpha((glaze.border_opacity.get_ref() * 255.0 / 100.0).round() as u8);
     Theme {
         palette,
+        blur: *glaze.blur.get_ref(),
+        tint_opacity: *glaze.tint_opacity.get_ref(),
+        border_width: *glaze.border_width.get_ref(),
         material: match glaze.surface {
             Surface::Glass => Material::Glass,
             Surface::Solid => Material::Solid,
@@ -93,6 +98,58 @@ mod tests {
         assert!(theme(&glaze(""), &LIGHT_SYSTEM, true).motion);
         assert!(!theme(&glaze(""), &LIGHT_SYSTEM, false).motion);
         assert!(!theme(&glaze("[glaze]\nmotion = false"), &LIGHT_SYSTEM, true).motion);
+    }
+
+    #[test]
+    fn glass_and_border_opacity_are_independent() {
+        let g = glaze(
+            "[glaze]\nblur = 0\ntint_opacity = 50\nborder_width = 2.5\nborder_opacity = 100\nborder_colour = '#123abc'",
+        );
+        let t = theme(&g, &LIGHT_SYSTEM, true);
+        assert_eq!((t.blur, t.glass_tint().a, t.border_width), (0.0, 128, 2.5));
+        assert_eq!(t.palette.border, Rgba::rgb(0x12, 0x3a, 0xbc));
+        let g = glaze("[glaze]\nblur = 60\ntint_opacity = 100\nborder_opacity = 0\nborder_colour = 'accent'");
+        let t = theme(&g, &LIGHT_SYSTEM, true);
+        assert_eq!((t.blur, t.glass_tint().a), (60.0, 255));
+        assert_eq!(t.palette.border, t.palette.accent.with_alpha(0));
+    }
+
+    #[test]
+    fn individual_effects_inherit_from_global_not_neighbouring_surfaces() {
+        let text = r##"
+[glaze]
+blur = 9
+border_width = 2
+border_colour = "#ac5f75"
+border_opacity = 40
+[glaze.bar.main]
+blur = 0
+border_width = 0
+[glaze.bit.clock]
+border_colour = "auto"
+[glaze.blob]
+border_opacity = 100
+[glaze.pop]
+tint_opacity = 0
+[glaze.puff]
+border_colour = "accent"
+[profile.docked]
+screens = 2
+[profile.docked.glaze.bit.clock]
+blur = 38
+"##;
+        let (config, _) = Config::with_profiles(text, &["docked"]).unwrap();
+        let g = &config.glaze;
+        let global = theme(g, &LIGHT_SYSTEM, false);
+        let rail = global.with_effects(&g.bar["main"]);
+        let clock = global.with_effects(&g.bit["clock"]);
+        assert_eq!((rail.blur, rail.border_width), (0.0, 0.0));
+        assert_eq!((clock.blur, clock.border_width), (38.0, 2.0));
+        assert_eq!(clock.palette.border, Rgba::rgb(0, 0, 0).with_alpha(102));
+        assert_eq!(global.with_effects(&g.blob).palette.border, Rgba::rgb(0xac, 0x5f, 0x75));
+        assert_eq!(global.with_effects(&g.pop).glass_tint().a, 0);
+        assert_eq!(global.with_effects(&g.puff).palette.border, global.palette.accent.with_alpha(102));
+        assert_eq!((global.blur, global.border_width, global.palette.border.a), (9.0, 2.0, 102));
     }
 
     #[test]

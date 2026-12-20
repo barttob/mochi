@@ -3,7 +3,7 @@
 use mochi_core::command::Action;
 use mochi_core::drag::Drag;
 use mochi_core::events::IconRef;
-use mochi_glaze::Rgba;
+use mochi_glaze::{Rgba, Theme};
 
 /// A rectangle in DIPs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -65,6 +65,19 @@ pub enum DrawOp {
 }
 
 impl DrawOp {
+    /// Place the entire decorative stroke inside the fill, including at rounded corners.
+    /// A zero-width Direct2D stroke is a hairline, so omit disabled borders altogether.
+    pub fn border(bounds: RectF, radius: f32, theme: &Theme) -> Option<Self> {
+        let colour = theme.palette.border;
+        let width = theme.border_width.min(bounds.w / 2.0).min(bounds.h / 2.0);
+        if width <= 0.0 || colour.a == 0 {
+            return None;
+        }
+        let rect = bounds.inset(width / 2.0);
+        let radius = (radius - width / 2.0).clamp(0.0, rect.w.min(rect.h) / 2.0);
+        Some(Self::Stroke { rect, radius, colour, width })
+    }
+
     pub fn offset(self, dx: f32, dy: f32) -> Self {
         match self {
             Self::Fill { rect, radius, colour } => Self::Fill { rect: rect.offset(dx, dy), radius, colour },

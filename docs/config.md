@@ -20,9 +20,11 @@ One table per Bar. Without any, there is one Bar called `main` with the defaults
 | `thickness` | `36` | Height on top and bottom Bars, width on side Bars, in DIPs (24 to 96) |
 | `max_width` | `0` | Top and bottom Bars: `0` for full width, or 320 to 32768 DIPs |
 | `margin` | `0` | 0 to 48 DIPs between the Bar and the screen edge |
+| `radius` | Automatic | 0 to 48 DIPs for the rail and Bit groups. `0` makes corners square. Omit to use `glaze.radius` and keep a rail with no margin square. |
 
 For example, set `max_width = 1440` and `thickness = 44` under `[bar.main]` for a taller Bar centred on wide
-screens. On narrower screens it uses the space between the margins. Choose enough width for all your Bits.
+screens. On narrower screens it uses the space between the margins. Oversized icons and labels shrink to fit
+the Bar's thickness. If the zones would overlap, Bits and gaps shrink together, keeping the Blob's width.
 With `reserve = true`, Windows still reserves a strip across the whole screen.
 
 Bits in the same zone share a background with fine dividers. Each still has its own click target and keyboard stop.
@@ -196,8 +198,13 @@ settings window in its own process. It has these sections:
 - **Bar layout:** the main Bar's zones with each Bit as it looks (sample data). Drag a Bit onto another to put it
   in front of it, or onto a zone's **+** to put it at the end; or select it and use the arrows or Remove; the
   buttons below add Bits that are not on the Bar.
-- **Style:** colour, surface, Blob style, Bar edge, maximum width and height, Puff position, motion.
+- **Style:** colour, surface, Blob style, Bar edge, maximum width, height, margin and corner radius, Puff position, motion.
   Pick a size preset or type a custom value in DIPs and press Enter or click **Apply**. Esc cancels an edit.
+- **Effects:** Bar rail, glass blur and tint, border width, opacity and colour, pill radius, gap and font size.
+  Choose the target first: global defaults, a Bar rail, a Bit on the Bar, the Blob, Pop or Puff. Pick a preset
+  or enter a value and press Enter or **Apply**. Reset an individual setting to inherit it again.
+  Use **Style → Surface → Glass** for glass pills or choose a glass rail for a continuous backdrop.
+  A Bar radius set in Style overrides the pill radius on that Bar.
 - **Flavours:** choose one of the five looks or an imported one (and, when your own settings hide some of its
   values, **Use <flavour>'s** takes yours away); **Export** writes the current look to
   `%APPDATA%\MochiShell\flavours\<name>.toml` (never over an existing file); **Open** reads a flavour file and shows
@@ -206,7 +213,7 @@ settings window in its own process. It has these sections:
   **VS Code** writes `%APPDATA%\MochiShell\templates\vscode-colours.json` to copy into VS Code's settings.json.
 - **Shortcuts:** `[keys]`.
 - **Profiles:** `[profile.<name>]`: add one with its conditions, remove one, or Edit it. While a profile is being
-  edited, Elements, Bar layout, Style and Shortcuts show the settings with it laid over and write to its tables.
+  edited, Elements, Bar layout, Style, Effects and Shortcuts show the settings with it laid over and write to its tables.
 - **Updates.**
 - **Crash reports.**
 
@@ -242,11 +249,50 @@ that colour for contrast. This also applies to the colours exported from Tune.
 | --- | --- | --- |
 | `colour` | `"system"` | `system` (Windows dark or light mode), `dark`, `light`, `accent`, `wallpaper`, `"#rrggbb"`. Accent and wallpaper colours tint the Windows light or dark background and highlight controls. A hex colour sets the shell background directly; Tune uses it as a tint. |
 | `surface` | `"glass"` | `glass`, `solid`, `transparent`: what pills and popovers are made of |
+| `blur` | `18` | 0 to 60 DIPs of extra blur over Windows' glass backdrop |
+| `tint_opacity` | `68` | 0 to 100 percent of the surface colour over glass; 100 is opaque |
+| `border_width` | `1` | 0 to 4 DIPs, including fractional widths; 0 hides decorative borders |
+| `border_opacity` | `18` | 0 to 100 percent; 0 hides decorative borders |
+| `border_colour` | `"auto"` | `auto` (white on dark, black on light), `accent`, `white`, `black` or `"#rrggbb"` |
 | `radius` | `10` | 0 to 48 DIPs |
 | `gap` | `6` | 0 to 32 DIPs between pills |
 | `font` | `"Segoe UI Variable Text"` | any installed font family |
 | `font_size` | `13` | 9 to 24 DIPs |
 | `motion` | `true` | `false` switches animations off, as does Windows' own setting |
+
+Raise **blur** to soften background detail, or lower **tint opacity** to let more of the desktop colour through.
+With `blur = 0`, Windows still supplies its own backdrop. Windows may limit transparency; if the extra blur is
+unavailable, Mochi uses the system backdrop. Solid panels ignore both glass settings.
+
+Borders apply to the Bar rail and Bit groups, popovers, cards, text fields, the Blob, Puff and Pop.
+Keyboard focus rings stay visible with borders off. The Blob uses the accent colour for hover and peeks.
+
+Override `blur`, `tint_opacity`, `border_width`, `border_opacity` and `border_colour` independently.
+Each omitted value follows `[glaze]`, not the Bar underneath. Set `border_width = 0` to hide just one border.
+A transparent rail or pill has no panel to blur or outline.
+
+```toml
+[bar.main]
+rail = "glass"
+
+[glaze.bar.main]
+blur = 36
+border_width = 0
+
+[glaze.bit.clock]
+blur = 6
+border_width = 2
+border_colour = "#89b4fa"
+border_opacity = 80
+
+[glaze.blob]
+tint_opacity = 45
+```
+
+Use the Bar name after `glaze.bar` and the Bit id after `glaze.bit`. A styled Bit gets its own pill, even
+beside other Bits in the same zone. Its settings follow it across Bars and into its popovers and item previews.
+`[glaze.blob]` styles the whole island, including all tabs and peeks. `[glaze.pop]` styles the launcher and
+`[glaze.puff]` the separate pop-up bubble.
 
 ## `[keys]`
 

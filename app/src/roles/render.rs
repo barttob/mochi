@@ -192,7 +192,7 @@ fn render_blob(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         let mut ops =
             vec![DrawOp::Fill { rect: bounds, radius: boxed.radius, colour: theme.palette.surface.with_alpha(255) }];
         ops.extend(laid.ops.into_iter().map(|op| op.offset(boxed.offset.0, boxed.offset.1)));
-        ops.push(view::rim(bounds, boxed.radius, mode, false, &theme.palette));
+        ops.extend(view::rim(bounds, boxed.radius, mode, false, theme));
         let path = out.join(format!("blob-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, boxed.width, boxed.height, scale, None, &path)?;
         paths.push(path);
@@ -222,12 +222,7 @@ fn render_puff(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         let mut ops =
             vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: theme.palette.surface.with_alpha(255) }];
         ops.extend(laid.ops.into_iter().map(|op| op.offset(pad, pad)));
-        ops.push(DrawOp::Stroke {
-            rect: bounds.inset(0.5),
-            radius: theme.radius,
-            colour: theme.palette.border,
-            width: 1.0,
-        });
+        ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("puff-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, w, h, scale, None, &path)?;
         paths.push(path);
@@ -260,7 +255,7 @@ fn render_pop(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> c
         let p = &theme.palette;
         let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
         ops.extend(look.ops);
-        ops.push(DrawOp::Stroke { rect: bounds.inset(0.5), radius: theme.radius, colour: p.border, width: 1.0 });
+        ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("pop-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, width, look.height, scale, None, &path)?;
         paths.push(path);
@@ -285,7 +280,7 @@ fn render(
     let mut ops = vec![DrawOp::Fill { rect: bounds, radius, colour: theme.palette.surface.with_alpha(255) }];
     let dy = if open { pad } else { ((h - laid.height) / 2.0).round() };
     ops.extend(laid.ops.into_iter().map(|op| op.offset(pad, dy)));
-    ops.push(DrawOp::Stroke { rect: bounds.inset(0.5), radius, colour: theme.palette.border, width: 1.0 });
+    ops.extend(DrawOp::border(bounds, radius, theme));
     let suffix = match (open, page) {
         (true, Some(page)) => format!("-open-{}", page.replace('_', "-")),
         (true, None) => "-open".to_string(),

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use mochi_bits::resolve::{Overrides, Spec};
 use mochi_bits::{Bit, Click};
 use mochi_core::command::{Action, Outgoing};
-use mochi_core::config::{BLOB, BarConfig, Rail};
+use mochi_core::config::{BLOB, BarConfig, EffectOverrides, GlazeConfig, Rail};
 use mochi_core::events::{Event, Need};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::time::LocaleNames;
@@ -47,8 +47,8 @@ pub(crate) enum Request {
         pill: usize,
         from_keyboard: bool,
     },
-    /// Show this text for the pill at this screen rectangle, or hide the tooltip.
-    Tooltip(Option<(String, Rect)>),
+    /// Show this pill's tooltip, or hide it.
+    Tooltip(Option<(usize, String)>),
     /// Item `key` of a pill, at `anchor` on screen, was clicked or activated from the keyboard.
     Item {
         pill: usize,
@@ -115,6 +115,7 @@ enum PillKind {
         id: String,
         bit: Box<dyn Bit>,
         overrides: Box<Overrides>,
+        effects: Option<Box<Theme>>,
     },
     /// A warning about mochi.toml; clicking opens the file.
     Notice(String),
@@ -131,10 +132,35 @@ struct Pill {
     laid: Laid,
     /// Where the pill sits on the Bar, DIPs.
     rect: RectF,
+    /// Uniform fit from the cached natural layout to the visible content, independent of monitor DPI.
+    fit: f32,
     dirty: bool,
 }
 
 impl Pill {
+    fn from_spec(spec: &Spec, zone: usize, locale: &LocaleNames, theme: &Theme, glaze: &GlazeConfig) -> Option<Self> {
+        let bit = match spec.create(locale) {
+            Ok(bit) => bit,
+            Err(error) => {
+                eprintln!("mochi: bit {}: {error}", spec.id);
+                return None;
+            }
+        };
+        Some(Self {
+            kind: PillKind::Bit {
+                id: spec.id.clone(),
+                bit,
+                overrides: Box::new(spec.overrides.clone()),
+                effects: resolve_effects(theme, glaze.bit.get(&spec.id)),
+            },
+            zone,
+            laid: Laid::default(),
+            rect: RectF::default(),
+            fit: 1.0,
+            dirty: true,
+        })
+    }
+
     fn node(&self) -> Node {
         match &self.kind {
             PillKind::Bit { bit, .. } => bit.closed(),
@@ -146,22 +172,22 @@ impl Pill {
         }
     }
 
-    /// Its length along the Bar, DIPs.
-    fn length(&self, horizontal: bool) -> f32 {
-        match self.kind {
-            PillKind::Blob { length } => length,
-            _ if horizontal => self.laid.width + 2.0 * PILL_PAD,
-            _ => self.laid.height + 2.0 * PILL_INSET * 2.0,
-        }
-    }
-
     fn is_blob(&self) -> bool {
         matches!(self.kind, PillKind::Blob { .. })
     }
 
-    /// Neighbours in the same zone share a backdrop, never across the Blob or a warning.
+    fn effects(&self) -> Option<&Theme> {
+        match &self.kind {
+            PillKind::Bit { effects, .. } => effects.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Only neighbours that inherit all their effects can share a backdrop.
     fn joins(&self, next: &Self) -> bool {
-        self.zone == next.zone && matches!(self.kind, PillKind::Bit { .. }) && matches!(next.kind, PillKind::Bit { .. })
+        self.zone == next.zone
+            && matches!(self.kind, PillKind::Bit { effects: None, .. })
+            && matches!(next.kind, PillKind::Bit { effects: None, .. })
     }
 
     /// The indexes of its item hits, in order.
@@ -175,22 +201,67 @@ impl Pill {
     }
 
     /// Where its laid-out content starts on the Bar, DIPs.
-    fn origin(&self, horizontal: bool) -> (f32, f32) {
+    fn origin(&self) -> (f32, f32) {
         let r = self.rect;
-        let dx = if horizontal { r.x + PILL_PAD } else { r.x + (r.w - self.laid.width) / 2.0 };
-        let dy = r.y + ((r.h - self.laid.height) / 2.0).round();
-        (dx.round(), dy)
+        let x = r.x + (r.w - self.laid.width * self.fit) / 2.0;
+        let y = r.y + (r.h - self.laid.height * self.fit) / 2.0;
+        if self.fit < 1.0 { (x, y) } else { (x.round(), y.round()) }
     }
 
     /// Where hit `hit` is on the Bar, DIPs.
-    fn hit_rect(&self, hit: usize, horizontal: bool) -> Option<RectF> {
-        let (dx, dy) = self.origin(horizontal);
-        self.laid.hits.get(hit).map(|h| h.rect.offset(dx, dy))
+    fn hit_rect(&self, hit: usize) -> Option<RectF> {
+        let (dx, dy) = self.origin();
+        self.laid.hits.get(hit).map(|h| scaled(h.rect, self.fit).offset(dx, dy))
     }
 
     fn key(&self, hit: usize) -> Option<&str> {
         self.laid.hits.get(hit).and_then(controls::item_key)
     }
+}
+
+fn resolve_effects(theme: &Theme, effects: Option<&EffectOverrides>) -> Option<Box<Theme>> {
+    effects.filter(|e| !e.is_empty()).map(|e| Box::new(theme.with_effects(e)))
+}
+
+#[derive(PartialEq)]
+struct Backdrop {
+    rect: RectF,
+    /// First pill of the group, or None for the rail.
+    pill: Option<usize>,
+    /// None when the group can share the glass rail, but still needs its own outline.
+    fill: Option<Fill>,
+}
+
+fn backdrops(pills: &[Pill], rail: Rail, bounds: RectF, base: &Theme, rail_theme: &Theme, scale: f32) -> Vec<Backdrop> {
+    let mut panels = Vec::new();
+    let rail_fill = match rail {
+        Rail::Transparent => None,
+        Rail::Glass => Some(Fill::glass(rail_theme, scale)),
+        Rail::Solid => Some(Fill::Solid(rail_theme.palette.surface.with_alpha(255))),
+    };
+    if rail_fill.is_some() {
+        panels.push(Backdrop { rect: bounds, pill: None, fill: rail_fill });
+    }
+    if base.material != Material::Transparent {
+        let mut start = 0;
+        for group in pills.chunk_by(Pill::joins) {
+            let pill = &group[0];
+            if !pill.is_blob() {
+                let first = pill.rect;
+                let last = group[group.len() - 1].rect;
+                let rect = RectF::new(first.x, first.y, last.right() - first.x, last.bottom() - first.y);
+                let effects = pill.effects();
+                let fill = Fill::panel(effects.unwrap_or(base), scale);
+                let share = rail == Rail::Glass
+                    && base.material == Material::Glass
+                    && effects.is_none()
+                    && rail_fill == Some(fill);
+                panels.push(Backdrop { rect, pill: Some(start), fill: (!share).then_some(fill) });
+            }
+            start += group.len();
+        }
+    }
+    panels
 }
 
 pub(crate) struct Bar {
@@ -202,7 +273,8 @@ pub(crate) struct Bar {
     layer: Layer,
     surface: Surface,
     panels: Vec<Panel>,
-    panel_rects: Vec<RectF>,
+    backdrops: Vec<Backdrop>,
+    rail_theme: Option<Box<Theme>>,
     pills: Vec<Pill>,
     hover: Option<Spot>,
     pointer: Option<(i32, i32)>,
@@ -229,6 +301,8 @@ impl Bar {
         id: u32,
         monitor: Monitor,
         config: BarConfig,
+        name: &str,
+        glaze: &GlazeConfig,
         blob: Option<f32>,
         specs: &BTreeMap<String, Spec>,
         theme: &Theme,
@@ -244,21 +318,15 @@ impl Bar {
                             zone,
                             laid: Laid::default(),
                             rect: RectF::default(),
+                            fit: 1.0,
                             dirty: false,
                         });
                     }
                     continue;
                 }
                 let Some(spec) = specs.get(id.get_ref()) else { continue };
-                match spec.create(locale) {
-                    Ok(bit) => pills.push(Pill {
-                        kind: PillKind::Bit { id: spec.id.clone(), bit, overrides: Box::new(spec.overrides.clone()) },
-                        zone,
-                        laid: Laid::default(),
-                        rect: RectF::default(),
-                        dirty: true,
-                    }),
-                    Err(error) => eprintln!("mochi: bit {}: {error}", spec.id),
+                if let Some(pill) = Pill::from_spec(spec, zone, locale, theme, glaze) {
+                    pills.push(pill);
                 }
             }
         }
@@ -277,7 +345,8 @@ impl Bar {
             layer,
             surface,
             panels: Vec::new(),
-            panel_rects: Vec::new(),
+            backdrops: Vec::new(),
+            rail_theme: resolve_effects(theme, glaze.bar.get(name)),
             pills,
             hover: None,
             pointer: None,
@@ -422,6 +491,7 @@ impl Bar {
                 zone: 2,
                 laid: Laid::default(),
                 rect: RectF::default(),
+                fit: 1.0,
                 dirty: true,
             };
             self.pills.insert(at, pill);
@@ -443,6 +513,10 @@ impl Bar {
         self.layout(env, theme);
     }
 
+    pub fn pill_theme<'a>(&'a self, pill: usize, base: &'a Theme) -> &'a Theme {
+        self.pills[pill].effects().unwrap_or(base)
+    }
+
     /// The Bit of a pill.
     pub fn bit(&self, pill: usize) -> Option<&dyn Bit> {
         match &self.pills.get(pill)?.kind {
@@ -455,7 +529,7 @@ impl Bar {
     pub fn item_anchor(&self, pill: usize, key: &str) -> Option<Rect> {
         let p = self.pills.get(pill)?;
         let hit = p.items().find(|&i| p.key(i) == Some(key))?;
-        Some(self.to_screen(p.hit_rect(hit, self.horizontal())?))
+        Some(self.to_screen(p.hit_rect(hit)?))
     }
 
     /// The pill and key of the item under the pointer.
@@ -492,10 +566,12 @@ impl Bar {
         let measure = env.painter.measurer();
         let mut cancel = false;
         for (i, pill) in self.pills.iter_mut().enumerate().filter(|(_, p)| p.dirty) {
+            let theme = pill.effects().unwrap_or(theme);
             let laid = if horizontal {
                 layout(&pill.node(), MAX_PILL, theme, measure)
             } else {
-                layout(&upright(pill.node()), inner - 2.0, theme, measure)
+                // Give a padded Tasks icon its full width before fitting; otherwise the row clips its last child.
+                layout(&upright(pill.node()), (inner - 2.0).max(32.0), theme, measure)
             };
             for (index, hit) in [&mut self.focus, &mut self.resume].into_iter().flatten() {
                 if *index == i {
@@ -509,8 +585,7 @@ impl Bar {
             pill.laid = laid;
             pill.dirty = false;
         }
-        let gap = theme.gap;
-        let lengths: Vec<f32> = self.pills.iter().map(|p| p.length(horizontal)).collect();
+        let (lengths, gap) = fit_pills(&mut self.pills, horizontal, inner, length, theme.gap);
         // Pill storage and placement are both in zone order, including the notice.
         let centre = self.pills.partition_point(|p| p.zone == 0);
         let right = self.pills.partition_point(|p| p.zone < 2);
@@ -522,12 +597,12 @@ impl Bar {
                 RectF::new(PILL_INSET, start, inner, len)
             };
         }
-        self.update_panels(theme, scale);
+        self.update_panels(theme, scale, RectF::new(0.0, 0.0, w as f32 / scale, h as f32 / scale));
         if !self.config.reserve && self.config.rail == Rail::Transparent {
             let rects: Vec<Rect> = if theme.material == Material::Transparent {
                 self.pills.iter().filter(|p| !p.is_blob()).map(|p| px(p.rect, scale)).collect()
             } else {
-                self.panel_rects.iter().map(|&r| px(r, scale)).collect()
+                self.backdrops.iter().map(|panel| px(panel.rect, scale)).collect()
             };
             self.window.set_region(Some(&rects));
         } else {
@@ -552,49 +627,35 @@ impl Bar {
         }
     }
 
-    fn update_panels(&mut self, theme: &Theme, scale: f32) {
-        let mut rects: Vec<RectF> = Vec::new();
-        if self.config.rail != Rail::Transparent {
-            let (w, h) = self.window.client_size();
-            rects.push(RectF::new(0.0, 0.0, w as f32 / scale, h as f32 / scale));
+    fn corner_radius(&self, theme: &Theme) -> f32 {
+        self.config.radius.as_ref().map_or(theme.radius, |r| *r.get_ref())
+    }
+
+    fn panel_radius(&self, theme: &Theme, rect: RectF, rail: bool) -> f32 {
+        if rail && self.config.radius.is_none() && *self.config.margin.get_ref() == 0.0 {
+            return 0.0;
         }
-        if theme.material != Material::Transparent {
-            for group in self.pills.chunk_by(Pill::joins) {
-                if !group[0].is_blob() {
-                    let first = group[0].rect;
-                    let last = group[group.len() - 1].rect;
-                    rects.push(RectF::new(first.x, first.y, last.right() - first.x, last.bottom() - first.y));
-                }
-            }
-        }
-        if rects == self.panel_rects {
+        self.corner_radius(theme).min(rect.h / 2.0).min(rect.w / 2.0)
+    }
+
+    fn update_panels(&mut self, theme: &Theme, scale: f32, bounds: RectF) {
+        let rail_theme = self.rail_theme.as_deref().unwrap_or(theme);
+        let panels = backdrops(&self.pills, self.config.rail, bounds, theme, rail_theme, scale);
+        if panels == self.backdrops {
             return;
         }
         let _ = self.layer.clear_panels();
         self.panels.clear();
-        let surface = theme.palette.surface;
-        let rail_radius = if *self.config.margin.get_ref() > 0.0 { theme.radius } else { 0.0 };
-        for (i, r) in rects.iter().enumerate() {
-            let is_rail = i == 0 && self.config.rail != Rail::Transparent;
-            let (fill, radius) = if is_rail {
-                let fill = match self.config.rail {
-                    Rail::Glass => Fill::Glass(surface.with_alpha(150)),
-                    _ => Fill::Solid(surface.with_alpha(255)),
-                };
-                (fill, rail_radius)
-            } else {
-                let fill = match theme.material {
-                    Material::Solid => Fill::Solid(surface.with_alpha(255)),
-                    _ => Fill::Glass(surface.with_alpha(222)),
-                };
-                (fill, theme.radius.min(r.h / 2.0).min(r.w / 2.0))
-            };
+        for panel in &panels {
+            let Some(fill) = panel.fill else { continue };
+            let r = panel.rect;
+            let radius = self.panel_radius(theme, r, panel.pill.is_none());
             match self.layer.add_panel(r.x * scale, r.y * scale, r.w * scale, r.h * scale, radius * scale, fill) {
                 Ok(panel) => self.panels.push(panel),
                 Err(error) => eprintln!("mochi: bar panel: {error}"),
             }
         }
-        self.panel_rects = rects;
+        self.backdrops = panels;
     }
 
     fn paint(&mut self, env: &Env, theme: &Theme) -> mochi_windows::Result<()> {
@@ -606,18 +667,26 @@ impl Bar {
         }
         let horizontal = self.horizontal();
         let p = &theme.palette;
-        let item_radius = (theme.radius * 0.6).round();
+        let bar_radius = self.corner_radius(theme);
+        let item_radius = (bar_radius * 0.6).round();
         let dragged = self.drag.as_ref().map(|d| (d.pill, Some(d.hit)));
         let mut ops = Vec::new();
-        if theme.material != Material::Transparent {
-            let rail = usize::from(self.config.rail != Rail::Transparent);
-            for &r in self.panel_rects.iter().skip(rail) {
-                let radius = theme.radius.min(r.h / 2.0).min(r.w / 2.0);
-                if rail != 0 {
-                    ops.push(DrawOp::Fill { rect: r, radius, colour: p.raised.with_alpha(12) });
+        for panel in &self.backdrops {
+            let r = panel.rect;
+            let radius = self.panel_radius(theme, r, panel.pill.is_none());
+            let effects = match panel.pill {
+                None => self.rail_theme.as_deref().unwrap_or(theme),
+                Some(i) => {
+                    let solid_on_rail = self.config.rail != Rail::Transparent && theme.material == Material::Solid;
+                    if panel.fill.is_none() || solid_on_rail {
+                        ops.push(DrawOp::Fill { rect: r, radius, colour: p.raised.with_alpha(12) });
+                    }
+                    self.pill_theme(i, theme)
                 }
-                ops.push(DrawOp::Stroke { rect: r.inset(0.5), radius, colour: p.border, width: 1.0 });
-            }
+            };
+            ops.extend(DrawOp::border(r, radius, effects));
+        }
+        if theme.material != Material::Transparent {
             for pair in self.pills.windows(2).filter(|pair| pair[0].joins(&pair[1])) {
                 let rect = divider(pair[0].rect, pair[1].rect, horizontal, scale);
                 ops.push(DrawOp::Fill { rect, radius: 0.0, colour: p.text.with_alpha(46) });
@@ -625,7 +694,7 @@ impl Bar {
         }
         for (i, pill) in self.pills.iter().enumerate().filter(|(_, p)| !p.is_blob()) {
             let r = pill.rect.inset(2.0);
-            let radius = (theme.radius * 0.8).min(r.h / 2.0).min(r.w / 2.0);
+            let radius = (bar_radius * 0.8).min(r.h / 2.0).min(r.w / 2.0);
             // An item pill lights up item by item, not as a whole.
             let hovered = self.hover == Some((i, None)) && !pill.has_items();
             if hovered || self.focus == Some((i, None)) {
@@ -634,19 +703,19 @@ impl Bar {
             for hit in pill.items() {
                 let spot = Some((i, Some(hit)));
                 if (self.hover == spot || self.focus == spot || dragged == spot)
-                    && let Some(rect) = pill.hit_rect(hit, horizontal)
+                    && let Some(rect) = pill.hit_rect(hit)
                 {
                     ops.push(DrawOp::Fill { rect: rect.inset(1.0), radius: item_radius, colour: p.raised });
                 }
             }
-            let (dx, dy) = pill.origin(horizontal);
-            ops.extend(pill.laid.ops.iter().cloned().map(|op| op.offset(dx, dy)));
+            let (dx, dy) = pill.origin();
+            ops.extend(pill.laid.ops.iter().cloned().map(|op| fit_op(op, pill.fit).offset(dx, dy)));
             match self.focus {
                 Some((f, None)) if f == i => {
                     ops.push(DrawOp::Stroke { rect: r.inset(1.0), radius, colour: p.focus, width: 2.0 });
                 }
                 Some((f, Some(hit))) if f == i => {
-                    if let Some(rect) = pill.hit_rect(hit, horizontal) {
+                    if let Some(rect) = pill.hit_rect(hit) {
                         ops.push(DrawOp::Stroke {
                             rect: rect.inset(1.0),
                             radius: item_radius,
@@ -704,8 +773,9 @@ impl Bar {
         let (x, y) = (x as f32 / s, y as f32 / s);
         let pill = self.pills.iter().position(|p| p.rect.contains(x, y))?;
         let p = &self.pills[pill];
-        let (dx, dy) = p.origin(self.horizontal());
-        let item = p.items().find(|&i| p.laid.hits[i].rect.contains(x - dx, y - dy));
+        let (dx, dy) = p.origin();
+        let (x, y) = ((x - dx) / p.fit, (y - dy) / p.fit);
+        let item = p.items().find(|&i| p.laid.hits[i].rect.contains(x, y));
         Some((pill, item))
     }
 
@@ -713,14 +783,14 @@ impl Bar {
     fn item_at(&self, (pill, hit): Spot) -> Option<(String, Rect)> {
         let p = self.pills.get(pill)?;
         let hit = hit?;
-        Some((p.key(hit)?.to_string(), self.to_screen(p.hit_rect(hit, self.horizontal())?)))
+        Some((p.key(hit)?.to_string(), self.to_screen(p.hit_rect(hit)?)))
     }
 
     /// Where each item of a pill is along the Bar: start and length, DIPs.
     fn spans(&self, pill: usize) -> Vec<(f32, f32)> {
         let p = &self.pills[pill];
         let horizontal = self.horizontal();
-        let rects = p.items().filter_map(|i| p.hit_rect(i, horizontal));
+        let rects = p.items().filter_map(|i| p.hit_rect(i));
         rects.map(|r| if horizontal { (r.x, r.w) } else { (r.y, r.h) }).collect()
     }
 
@@ -861,14 +931,14 @@ impl Bar {
         }
     }
 
-    pub fn hovered_tooltip(&self) -> Option<(String, Rect)> {
+    pub fn hovered_tooltip(&self) -> Option<(usize, String)> {
         let (pill, None) = self.hover? else { return None };
         let text = match &self.pills[pill].kind {
             PillKind::Bit { bit, .. } => bit.tooltip()?,
             PillKind::Notice(message) => format!("{message}\nClick to open mochi.toml"),
             PillKind::Blob { .. } => return None,
         };
-        Some((text, self.screen_rect(pill)))
+        Some((pill, text))
     }
 
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
@@ -1039,6 +1109,70 @@ impl Drop for Bar {
     }
 }
 
+/// Fit each Bit across the Bar first. Only if the zones would overlap, shrink their lengths and gaps
+/// together. The Blob owns its own window, so its slot stays fixed.
+fn fit_pills(pills: &mut [Pill], horizontal: bool, inner: f32, length: f32, gap: f32) -> (Vec<f32>, f32) {
+    let mut room = length - 2.0 * geometry::END_PAD;
+    let mut used = gap * pills.len().saturating_sub(1) as f32;
+    let mut lengths = Vec::with_capacity(pills.len());
+    for pill in pills.iter_mut() {
+        if let PillKind::Blob { length } = pill.kind {
+            room -= length;
+            lengths.push(length);
+            continue;
+        }
+        let (across, along, pad) = if horizontal {
+            (pill.laid.height, pill.laid.width, PILL_PAD)
+        } else {
+            (pill.laid.width, pill.laid.height, 2.0 * PILL_INSET)
+        };
+        pill.fit = if across > inner { inner / across } else { 1.0 };
+        let size = along * pill.fit + 2.0 * pad;
+        lengths.push(size);
+        used += size;
+    }
+    if used <= room || used == 0.0 {
+        return (lengths, gap);
+    }
+    let factor = room.max(0.0) / used;
+    for (pill, size) in pills.iter_mut().zip(&mut lengths) {
+        if !pill.is_blob() {
+            pill.fit *= factor;
+            *size *= factor;
+        }
+    }
+    (lengths, gap * factor)
+}
+
+fn scaled(r: RectF, factor: f32) -> RectF {
+    RectF::new(r.x * factor, r.y * factor, r.w * factor, r.h * factor)
+}
+
+/// Keep glyphs, bitmap icons, badges and progress marks in the same coordinate system as item hits.
+fn fit_op(mut op: DrawOp, factor: f32) -> DrawOp {
+    if factor == 1.0 {
+        return op;
+    }
+    let rect = match &mut op {
+        DrawOp::Text { rect, font, .. } => {
+            font.size *= factor;
+            rect
+        }
+        DrawOp::Fill { rect, radius, .. } => {
+            *radius *= factor;
+            rect
+        }
+        DrawOp::Stroke { rect, radius, width, .. } => {
+            *radius *= factor;
+            *width *= factor;
+            rect
+        }
+        DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
+    };
+    *rect = scaled(*rect, factor);
+    op
+}
+
 /// A pill's content for a vertical Bar: what a Bit lays out as one row is stacked and centred instead.
 fn upright(node: Node) -> Node {
     match node {
@@ -1069,6 +1203,127 @@ fn px(r: RectF, scale: f32) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_overridden_bits_split_a_zone_and_draw_their_own_glass() {
+        let text = "
+            [bar.main]
+            left = ['clock', 'power', 'work', 'system', 'window']
+            [bit.work]
+            type = 'clock'
+            [glaze.bit.power]
+            [glaze.bit.work]
+            border_width = 0
+            [glaze.bar.main]
+            blur = 0
+            tint_opacity = 20
+        ";
+        let config = mochi_core::config::Config::parse(text).unwrap();
+        let locale = LocaleNames::english();
+        let specs = mochi_bits::resolve::resolve(&config, text, &locale).unwrap();
+        let base = Theme::default();
+        let pills: Vec<_> = config.bar["main"]
+            .left
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let mut pill = Pill::from_spec(&specs[id.get_ref()], 0, &locale, &base, &config.glaze).unwrap();
+                pill.rect = RectF::new(4.0, i as f32 * 15.0, 16.0, 12.0);
+                pill
+            })
+            .collect();
+        let bounds = RectF::new(0.0, 0.0, 24.0, 80.0);
+        let shared = backdrops(&pills, Rail::Glass, bounds, &base, &base, 1.5);
+        let inherited = Fill::glass(&base, 1.5);
+        assert_eq!(shared.iter().map(|p| p.fill).collect::<Vec<_>>(), [Some(inherited), None, Some(inherited), None]);
+        assert_eq!(shared[1].rect, RectF::new(4.0, 0.0, 16.0, 27.0));
+        assert_eq!(shared[2].rect, pills[2].rect);
+        assert_eq!(shared[3].rect, RectF::new(4.0, 45.0, 16.0, 27.0));
+        let work = pills[shared[2].pill.unwrap()].effects().unwrap();
+        assert!(DrawOp::border(shared[2].rect, 6.0, work).is_none());
+
+        // A differently tinted rail cannot supply the inherited Bits' glass.
+        let rail = base.with_effects(&config.glaze.bar["main"]);
+        let separate = backdrops(&pills, Rail::Glass, bounds, &base, &rail, 1.5);
+        assert_eq!(separate[0].fill, Some(Fill::Glass { tint: base.palette.surface.with_alpha(51), blur: 0.0 }));
+        assert!(separate[1..].iter().all(|p| p.fill == Some(inherited)));
+    }
+
+    #[test]
+    fn compact_icons_and_hits_fit_together_and_recover_when_room_returns() {
+        use mochi_core::events::IconRef;
+        use mochi_ui::{ItemState, Measure};
+
+        let icon = Node::AppIcon { icon: IconRef::borrowed(1), size: 18.0 };
+        let item = Node::item(icon, "app", "App", ItemState::Active);
+        let theme = Theme::default();
+        struct IconsOnly;
+        impl Measure for IconsOnly {
+            fn text(&self, _: &str, _: &mochi_ui::Font) -> (f32, f32) {
+                unreachable!()
+            }
+        }
+        let mut pills = [Pill {
+            kind: PillKind::Notice(String::new()),
+            zone: 0,
+            laid: layout(&item, MAX_PILL, &theme, &IconsOnly),
+            rect: RectF::default(),
+            fit: 1.0,
+            dirty: false,
+        }];
+        for horizontal in [true, false] {
+            for inner in [16.0, 20.0, 28.0] {
+                let (lengths, _) = fit_pills(&mut pills, horizontal, inner, 800.0, 6.0);
+                let p = &mut pills[0];
+                let len = lengths[0];
+                p.rect = if horizontal { RectF::new(0.0, 0.0, len, inner) } else { RectF::new(0.0, 0.0, inner, len) };
+                let hit = p.hit_rect(0).unwrap();
+                assert!(hit.x >= 0.0 && hit.y >= 0.0 && hit.right() <= p.rect.w && hit.bottom() <= p.rect.h);
+                let (x, y) = p.origin();
+                let DrawOp::AppIcon { rect, .. } = fit_op(p.laid.ops[1].clone(), p.fit) else { panic!() };
+                assert_eq!(rect.w, rect.h);
+                assert_eq!(rect.w, 18.0 * inner.min(24.0) / 24.0);
+                assert!(hit.contains(x + rect.x, y + rect.y) && hit.contains(x + rect.right(), y + rect.bottom()));
+            }
+        }
+    }
+
+    #[test]
+    fn crowded_zones_fit_without_rescaling_cached_glyphs_or_the_blob() {
+        let pill = |zone, kind| Pill {
+            kind,
+            zone,
+            laid: Laid { width: 100.0, height: 20.0, ..Laid::default() },
+            rect: RectF::default(),
+            fit: 1.0,
+            dirty: false,
+        };
+        let mut pills = [
+            pill(0, PillKind::Notice(String::new())),
+            pill(1, PillKind::Blob { length: 160.0 }),
+            pill(2, PillKind::Notice(String::new())),
+        ];
+        let glyph = DrawOp::Text {
+            rect: RectF::new(0.0, 0.0, 20.0, 20.0),
+            text: glyph::APP.to_string(),
+            font: mochi_ui::Font { family: Theme::default().icon_font, size: 16.0, bold: false },
+            colour: Theme::default().palette.text,
+            centre: true,
+        };
+        for width in [320.0, 800.0] {
+            let (lengths, gap) = fit_pills(&mut pills, true, 28.0, width, 6.0);
+            let placed = geometry::place_pills([&lengths[..1], &lengths[1..2], &lengths[2..]], width, gap);
+            assert_eq!(placed[1].1, 160.0);
+            assert!(placed.windows(2).all(|p| p[0].0 + p[0].1 <= p[1].0));
+            let DrawOp::Text { rect, font, .. } = fit_op(glyph.clone(), pills[0].fit) else { panic!() };
+            assert!((font.size - rect.h * 0.8).abs() < 0.001);
+            if width == 320.0 {
+                assert!(font.size < 16.0 && font.size > 0.0);
+            } else {
+                assert_eq!(font.size, 16.0);
+            }
+        }
+    }
 
     #[test]
     fn separators_stay_between_controls_at_each_scale() {

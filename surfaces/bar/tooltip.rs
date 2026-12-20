@@ -72,12 +72,7 @@ impl Tooltip {
         }
         let mut ops: Vec<DrawOp> = laid.ops.into_iter().map(|op| op.offset(PAD, PAD)).collect();
         let bounds = RectF::new(0.0, 0.0, size.0 as f32 / s, size.1 as f32 / s);
-        ops.push(DrawOp::Stroke {
-            rect: bounds.inset(0.5),
-            radius: radius / s,
-            colour: theme.palette.border,
-            width: 1.0,
-        });
+        ops.extend(DrawOp::border(bounds, radius / s, theme));
         env.painter.draw(&self.surface, &ops, s)?;
         self.window.show();
         self.window.raise();

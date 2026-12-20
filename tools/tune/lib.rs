@@ -21,11 +21,14 @@ const UNINSTALL: Spec =
 
 /// Runs the settings window for `config` (mochi.toml) until it is closed. A second Tune brings the first to the
 /// front instead.
-pub fn run_tune(config: PathBuf, theme: Theme, palette: settings::PaletteFor) -> Result<(), String> {
+pub fn run_tune(config: PathBuf, mut theme: Theme, palette: settings::PaletteFor) -> Result<(), String> {
     if let Some(open) = toplevel::find_by_title(TUNE.title) {
         toplevel::bring_to_front(open);
         return Ok(());
     }
+    // Keep Tune's fixed sidebar and segmented controls usable even at the shell's largest text and gaps.
+    theme.font_size = theme.font_size.min(13.0);
+    theme.gap = theme.gap.min(6.0);
     kit::run(&TUNE, theme, settings::Settings::new(config, mochi_windows::locale::names(), palette))
 }
 

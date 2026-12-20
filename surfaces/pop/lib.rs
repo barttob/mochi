@@ -18,7 +18,7 @@ use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::Config;
 use mochi_core::events::{Need, PopResults, PopSettings, ServiceCommand};
 use mochi_core::geometry::Rect;
-use mochi_glaze::{Material, Theme};
+use mochi_glaze::Theme;
 use mochi_ui::{DrawOp, RectF};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors::{self, Monitor};
@@ -389,11 +389,7 @@ impl Inner {
             }
             _ => {
                 let _ = popup.layer.clear_panels();
-                let surface = theme.palette.surface;
-                let fill = match theme.material {
-                    Material::Solid => Fill::Solid(surface.with_alpha(255)),
-                    Material::Glass | Material::Transparent => Fill::Glass(surface.with_alpha(215)),
-                };
+                let fill = Fill::panel(theme, s);
                 popup.panel = Some(popup.layer.add_panel(0.0, 0.0, w, h, theme.radius * s, fill)?);
             }
         }
@@ -405,12 +401,7 @@ impl Inner {
         }
         let bounds = RectF::new(0.0, 0.0, w / s, h / s);
         let mut ops = look.ops;
-        ops.push(DrawOp::Stroke {
-            rect: bounds.inset(0.5),
-            radius: theme.radius,
-            colour: theme.palette.border,
-            width: 1.0,
-        });
+        ops.extend(DrawOp::border(bounds, theme.radius, theme));
         popup.rows = look.rows;
         self.painter.draw(&popup.surface, &ops, s)
     }

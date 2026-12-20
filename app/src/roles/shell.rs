@@ -467,9 +467,9 @@ impl Controller {
         }
         self.theme = theme(&config.glaze, &self.system, system::animations_enabled());
         self.register_hotkeys(&config);
-        self.blob.apply(&config, &specs, self.theme.clone(), self.locale.clone());
-        self.puff.apply(&config, self.theme.clone());
-        self.pop.apply(&config, self.theme.clone());
+        self.blob.apply(&config, &specs, self.theme.with_effects(&config.glaze.blob), self.locale.clone());
+        self.puff.apply(&config, self.theme.with_effects(&config.glaze.puff));
+        self.pop.apply(&config, self.theme.with_effects(&config.glaze.pop));
         self.host.apply(config.clone(), specs, self.theme.clone(), self.locale.clone());
         self.config = Some(config);
         self.place_blob(true);
@@ -535,11 +535,11 @@ impl Controller {
         }
         let theme = theme(&config.glaze, &self.system, system::animations_enabled());
         if theme != self.theme {
-            self.theme = theme.clone();
-            self.host.set_theme(theme.clone());
-            self.blob.set_theme(theme.clone());
-            self.puff.set_theme(theme.clone());
-            self.pop.set_theme(theme);
+            self.theme = theme;
+            self.host.set_theme(self.theme.clone());
+            self.blob.set_theme(self.theme.with_effects(&config.glaze.blob));
+            self.puff.set_theme(self.theme.with_effects(&config.glaze.puff));
+            self.pop.set_theme(self.theme.with_effects(&config.glaze.pop));
             self.place_blob(true);
         }
     }

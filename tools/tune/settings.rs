@@ -2,7 +2,7 @@
 //! live preview, flavours with their import, export and colour templates, shortcuts, profiles, search across every
 //! setting, undo, updates and crash reports.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -21,7 +21,7 @@ use mochi_ui::{Align, HitTarget, ItemState, Laid, ListItem, Measure, Node, Tone,
 use mochi_windows::shell;
 use mochi_windows::window::{Modifiers, Waker};
 
-use crate::edits::{self, BAR_BITS, Choice, Edit, Scope, Setting, TABS, ZONES};
+use crate::edits::{self, BAR_BITS, Choice, Edit, EffectTarget, Scope, Setting, TABS, ZONES};
 use crate::kit::{App, Flow, Focus, VK_ESCAPE, VK_TAB};
 
 mod page;
@@ -46,6 +46,7 @@ pub(crate) enum Section {
     Elements,
     Layout,
     Style,
+    Effects,
     Flavours,
     Shortcuts,
     Profiles,
@@ -54,11 +55,12 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::General,
         Self::Elements,
         Self::Layout,
         Self::Style,
+        Self::Effects,
         Self::Flavours,
         Self::Shortcuts,
         Self::Profiles,
@@ -72,6 +74,7 @@ impl Section {
             Self::Elements => "Elements",
             Self::Layout => "Bar layout",
             Self::Style => "Style",
+            Self::Effects => "Effects",
             Self::Flavours => "Flavours",
             Self::Shortcuts => "Shortcuts",
             Self::Profiles => "Profiles",
@@ -86,6 +89,7 @@ impl Section {
             Self::Elements => glyph::APP,
             Self::Layout => glyph::TRAY,
             Self::Style => glyph::COLOUR,
+            Self::Effects => glyph::RESTORE,
             Self::Flavours => glyph::PICTURE,
             Self::Shortcuts => glyph::KEYBOARD,
             Self::Profiles => glyph::PERSON,
@@ -106,7 +110,7 @@ impl Section {
 
     /// Whether its settings belong to the scope being edited (the everyday ones or a profile's).
     fn scoped(self) -> bool {
-        matches!(self, Self::Elements | Self::Layout | Self::Style | Self::Shortcuts)
+        matches!(self, Self::Elements | Self::Layout | Self::Style | Self::Effects | Self::Shortcuts)
     }
 }
 
@@ -330,26 +334,48 @@ fn choice_id(choice: Choice) -> &'static str {
     match choice {
         Choice::Colour => "colour",
         Choice::Surface => "surface",
+        Choice::Rail => "rail",
+        Choice::Blur => "blur",
+        Choice::TintOpacity => "tint-opacity",
+        Choice::BorderWidth => "border-width",
+        Choice::BorderOpacity => "border-opacity",
+        Choice::BorderColour => "border-colour",
+        Choice::PillRadius => "pill-radius",
+        Choice::Gap => "gap",
+        Choice::FontSize => "font-size",
         Choice::BlobStyle => "blob-style",
         Choice::Edge => "edge",
         Choice::MaxWidth => "max-width",
         Choice::Thickness => "thickness",
+        Choice::Margin => "margin",
+        Choice::Radius => "radius",
         Choice::PuffPosition => "puff-position",
     }
 }
 
 fn choice_by_id(id: &str) -> Option<Choice> {
-    Choice::ALL.into_iter().find(|c| choice_id(*c) == id)
+    Choice::all().find(|c| choice_id(*c) == id)
 }
 
 fn choice_label(choice: Choice) -> &'static str {
     match choice {
         Choice::Colour => "Colour",
         Choice::Surface => "Surface",
+        Choice::Rail => "Bar rail",
+        Choice::Blur => "Glass blur",
+        Choice::TintOpacity => "Tint (%)",
+        Choice::BorderWidth => "Border width",
+        Choice::BorderOpacity => "Border (%)",
+        Choice::BorderColour => "Border colour",
+        Choice::PillRadius => "Pill radius",
+        Choice::Gap => "Pill gap",
+        Choice::FontSize => "Font size",
         Choice::BlobStyle => "Blob style",
         Choice::Edge => "Bar edge",
         Choice::MaxWidth => "Max width",
         Choice::Thickness => "Bar height",
+        Choice::Margin => "Bar margin",
+        Choice::Radius => "Bar radius",
         Choice::PuffPosition => "Puff position",
     }
 }
@@ -450,7 +476,7 @@ fn labelled_button(text: &str, label: String, action: Action, filled: bool) -> N
 
 /// Keep Reset beside the label so even a full row of options gets the whole width.
 fn titled(name: &str, controls: Vec<Node>, reset: Option<&Setting>) -> Node {
-    let title = Node::text(name).bold().into();
+    let title = Node::text(name).bold().max_width(if reset.is_some() { 330.0 } else { LINE }).into();
     let mut children = vec![match reset {
         Some(setting) => Node::row([
             title,
@@ -515,6 +541,19 @@ fn bar_looks(config: &Config, text: &str, locale: &LocaleNames) -> BTreeMap<Stri
     looks
 }
 
+impl EffectTarget {
+    fn label(&self) -> String {
+        match self {
+            Self::Global => "Global".into(),
+            Self::Bar(name) => format!("Bar rail: {name}"),
+            Self::Bit(id) => format!("Bit: {id}"),
+            Self::Blob => "Blob".into(),
+            Self::Pop => "Pop".into(),
+            Self::Puff => "Puff".into(),
+        }
+    }
+}
+
 pub(crate) struct Settings {
     path: PathBuf,
     /// mochi.toml's text when last read.
@@ -524,6 +563,9 @@ pub(crate) struct Settings {
     /// The settings in the scope being edited.
     config: Config,
     scope: Scope,
+    effect: EffectTarget,
+    /// Some while the searchable target list is open.
+    effect_filter: Option<String>,
     /// What is wrong with mochi.toml when it cannot be read or does not parse.
     broken: Option<String>,
     section: Section,
@@ -581,6 +623,8 @@ impl Settings {
             base: Config::default(),
             config: Config::default(),
             scope: Scope::Everyday,
+            effect: EffectTarget::Global,
+            effect_filter: None,
             broken: None,
             section: Section::General,
             message: None,
@@ -651,6 +695,8 @@ impl Settings {
                 self.base = Config::default();
                 self.config = Config::default();
                 self.broken = Some(e.to_string());
+                self.effect = EffectTarget::Global;
+                self.size_drafts.clear();
                 self.looks.clear();
                 self.drafts.clear();
                 self.text = text;
@@ -661,6 +707,8 @@ impl Settings {
             && !self.base.profile.contains_key(name)
         {
             self.scope = Scope::Everyday;
+            self.size_drafts.clear();
+            self.drafts.clear();
         }
         match self.scope.config(&text) {
             Ok((config, scoped)) => {
@@ -672,6 +720,9 @@ impl Settings {
                 self.config = self.base.clone();
                 self.broken = Some(e);
             }
+        }
+        if !self.effect.available(&self.config) {
+            self.select_effect(EffectTarget::Global);
         }
         self.refresh_colours();
         // Keep only drafts whose underlying shortcut has not changed.
@@ -730,7 +781,7 @@ impl Settings {
                 self.external(before);
                 return Err("mochi.toml changed outside Tune. Review the new settings and try again.".into());
             }
-            let after = edits::apply(&before, &self.scope, edit)?;
+            let after = edits::apply(&before, &self.scope, &self.effect, edit)?;
             if after != before {
                 write_atomically(&self.path, &after).map_err(|e| format!("Cannot save mochi.toml: {e}"))?;
             }
@@ -796,6 +847,7 @@ impl Settings {
 
     fn open_section(&mut self, section: Section) {
         self.section = section;
+        self.effect_filter = None;
         self.focus = Some(Focus::Top);
         self.message = None;
         self.notice = None;
@@ -836,7 +888,7 @@ impl Settings {
 
     /// A Reset button for `setting` when it is written in the scope being edited.
     fn reset(&self, setting: Setting) -> Option<Setting> {
-        edits::is_set(&self.text, &self.config, &self.scope, &setting).then_some(setting)
+        edits::is_set(&self.text, &self.config, &self.scope, &self.effect, &setting).then_some(setting)
     }
 
     fn general(&self) -> Vec<Entry> {
@@ -853,7 +905,7 @@ impl Settings {
         };
         let daily = edits::daily_check(&self.base);
         // Update checks are the same in every profile, so this reads and resets the everyday settings.
-        let reset = edits::is_set(&self.text, &self.base, &Scope::Everyday, &Setting::DailyCheck);
+        let reset = edits::is_set(&self.text, &self.base, &Scope::Everyday, &self.effect, &Setting::DailyCheck);
         vec![
             Entry::new("start sign in login startup windows", sign_in),
             Entry::new(
@@ -996,23 +1048,99 @@ impl Settings {
         }]
     }
 
-    fn size_editor(&self, choice: Choice, current: &str) -> Option<Node> {
-        if !matches!(choice, Choice::MaxWidth | Choice::Thickness) {
+    fn effect_targets(&self, filter: &str) -> impl Iterator<Item = (EffectTarget, String)> {
+        let query = filter.trim().to_lowercase();
+        let bars = self.config.bar.keys().cloned().map(EffectTarget::Bar);
+        let bits: BTreeSet<_> = self.config.bar.values().flat_map(|bar| bar.bit_ids().map(|id| id.get_ref())).collect();
+        [EffectTarget::Global, EffectTarget::Blob, EffectTarget::Pop, EffectTarget::Puff]
+            .into_iter()
+            .chain(bars)
+            .chain(bits.into_iter().cloned().map(EffectTarget::Bit))
+            .filter_map(move |target| {
+                let label = target.label();
+                (query.is_empty() || label.to_lowercase().contains(&query)).then_some((target, label))
+            })
+    }
+
+    fn select_effect(&mut self, target: EffectTarget) {
+        if self.effect != target {
+            self.effect = target;
+            for choice in Choice::TARGETED {
+                self.size_drafts.remove(choice_id(choice));
+            }
+            self.message = None;
+        }
+    }
+
+    fn effect_picker(&self, page: &mut page::Page<'_>, filter: &str) {
+        page.line(Node::row([
+            Node::input(filter, "Find a Bar, Bit or panel", "effect-filter", 240.0).on_submit("effect-first"),
+            button("Cancel", Action::command("effect-cancel"), false),
+        ]));
+        let items: Vec<_> = self
+            .effect_targets(filter)
+            .map(|(target, label)| ListItem {
+                content: Node::text(&label).max_width(LINE).into(),
+                action: Some(command("effect-target", &label)),
+                label,
+                selected: target == self.effect,
+            })
+            .collect();
+        if items.is_empty() {
+            page.line(caption("No matching targets."));
+        } else {
+            page.line(Node::List(items));
+        }
+    }
+
+    fn effects(&self, page: &mut page::Page<'_>) {
+        if let Some(filter) = &self.effect_filter {
+            self.effect_picker(page, filter);
+            return;
+        }
+        page.line(Node::row([
+            labelled_button("Change target", "Change effects target".into(), Action::command("effect-pick"), false),
+            Node::text(self.effect.label()).bold().max_width(300.0).into(),
+        ]));
+        page.line(caption(if self.effect == EffectTarget::Global {
+            "Blur and tint affect glass. Set border width to 0 to hide borders."
+        } else {
+            "Unset effects inherit Global. Blur and tint affect glass only."
+        }));
+        if matches!(self.effect, EffectTarget::Bar(_)) {
+            page.choices(self, &[Choice::Rail]);
+        }
+        page.choices(self, &Choice::TARGETED);
+        if self.effect == EffectTarget::Global {
+            page.choices(self, &Choice::GLOBAL_ONLY);
+        }
+    }
+
+    fn choice_editor(&self, choice: Choice, current: &str) -> Option<Node> {
+        let hex = choice == Choice::BorderColour;
+        if !choice.numeric() && !hex {
             return None;
         }
         let id = choice_id(choice);
         let draft = self.size_drafts.get(id).map_or("", String::as_str);
-        let hint = if choice.options().contains(&current) { "Custom" } else { current };
+        let hint = if !choice.options().contains(&current) {
+            current
+        } else if hex {
+            "#rrggbb"
+        } else {
+            "Custom"
+        };
         let save = format!("size-save:{id}");
-        let input = Node::input(draft, hint, format!("size-edit:{id}"), 76.0).on_submit(save.clone());
+        let width = if hex { 88.0 } else { 76.0 };
+        let input = Node::input(draft, hint, format!("size-edit:{id}"), width).on_submit(save.clone());
         let apply = labelled_button("Apply", format!("Apply {}", choice_label(choice)), Action::command(save), false);
         Some(Node::Row { children: vec![input, apply], gap: Some(4.0) })
     }
 
-    fn style(&self) -> Vec<Entry> {
+    fn choices(&self, choices: &[Choice]) -> Vec<Entry> {
         let mut out = Vec::new();
-        for choice in Choice::ALL {
-            let current = choice.current(&self.config);
+        for &choice in choices {
+            let current = choice.current_for(&self.config, &self.effect);
             let buttons: Vec<Node> = choice
                 .options()
                 .iter()
@@ -1030,14 +1158,43 @@ impl Settings {
             let mut controls =
                 if buttons.len() > 5 { vec![Node::Grid { columns: 4, cells: buttons }] } else { buttons };
             let mut words = format!("{} {} style look", choice_label(choice), choice.options().join(" "));
-            if let Some(editor) = self.size_editor(choice, &current) {
-                words.push_str(" custom bar size");
+            words.push_str(match choice {
+                Choice::Rail => " background track",
+                Choice::Blur => " acrylic backdrop",
+                Choice::TintOpacity => " glass acrylic opacity transparency",
+                Choice::BorderOpacity => " opacity transparency outline",
+                Choice::BorderWidth => " thickness outline",
+                Choice::BorderColour => " color hex outline",
+                Choice::Radius | Choice::PillRadius => " corner rounded",
+                Choice::Gap => " spacing",
+                Choice::FontSize => " text",
+                _ => "",
+            });
+            if let Some(editor) = self.choice_editor(choice, &current) {
+                words.push_str(" custom");
+                if Choice::STYLE.contains(&choice) {
+                    words.push_str(" bar size");
+                }
                 controls.push(editor);
             }
             let name = choice_label(choice);
-            let name = if current.starts_with('#') { format!("{name}  ·  {current}") } else { name.to_string() };
+            let mut name = if current.starts_with('#') { format!("{name}  ·  {current}") } else { name.to_string() };
+            if !Choice::STYLE.contains(&choice) {
+                let target = if Choice::TARGETED.contains(&choice) || choice == Choice::Rail {
+                    self.effect.label()
+                } else {
+                    EffectTarget::Global.label()
+                };
+                words.push_str(&format!(" {target}"));
+                name = format!("{name}  ·  {target}");
+            }
             out.push(Entry::new(&words, titled(&name, controls, reset.as_ref())));
         }
+        out
+    }
+
+    fn style(&self) -> Vec<Entry> {
+        let mut out = self.choices(&Choice::STYLE);
         out.push(Entry::new(
             "motion animation animations",
             titled(
@@ -1434,6 +1591,18 @@ impl Settings {
             Section::Elements => self.elements(),
             Section::Layout => self.layout(),
             Section::Style => self.style(),
+            Section::Effects => {
+                let mut entries = self.choices(&Choice::TARGETED);
+                if matches!(self.effect, EffectTarget::Bar(_)) {
+                    entries.extend(self.choices(&[Choice::Rail]));
+                }
+                entries.extend(self.choices(&Choice::GLOBAL_ONLY));
+                entries.push(Entry::new(
+                    "change target global bar rail background track bit blob pop puff",
+                    button("Change effects target", Action::command("effect-pick"), false),
+                ));
+                entries
+            }
             Section::Shortcuts => self.shortcuts(),
             Section::Profiles => self.profiles(),
             Section::Flavours => self.flavours(),
@@ -1550,11 +1719,11 @@ impl App for Settings {
             Node::Spacer(5.0),
             Node::input(&self.query, "Search settings    Ctrl+F", "search", 176.0).on_submit("search-results"),
             Node::Spacer(10.0),
-            group(&Section::ALL[..5]),
+            group(&Section::ALL[..6]),
             Node::Spacer(8.0),
-            group(&Section::ALL[5..7]),
+            group(&Section::ALL[6..8]),
             Node::Spacer(8.0),
-            group(&Section::ALL[7..]),
+            group(&Section::ALL[8..]),
         ];
         let mut history = Vec::new();
         if let Some(step) = self.undo.last() {
@@ -1594,6 +1763,8 @@ impl App for Settings {
             page.entries(self.results(), false);
         } else if self.section == Section::Style {
             page.style(self);
+        } else if self.section == Section::Effects {
+            self.effects(&mut page);
         } else {
             let cards = matches!(self.section, Section::General | Section::Updates | Section::Profiles);
             page.entries(self.entries(self.section).into_iter().map(|e| e.node), cards);
@@ -1666,6 +1837,11 @@ impl App for Settings {
         if vk != VK_ESCAPE {
             return None;
         }
+        if self.effect_filter.is_some() && self.query.is_empty() {
+            self.open_section(Section::Effects);
+            self.focus = Some(Focus::Content);
+            return Some(Flow::Stay);
+        }
         if let Some(HitTarget::Input { on_change, .. }) = focused {
             if let Some(id) = on_change.strip_prefix("size-edit:") {
                 self.size_drafts.remove(id);
@@ -1732,6 +1908,28 @@ impl App for Settings {
                 self.focus = Some(Focus::Field("search"));
             }
             "search-results" => self.focus = Some(Focus::Content),
+            "effect-pick" => {
+                self.open_section(Section::Effects);
+                self.effect_filter = Some(String::new());
+                self.focus = Some(Focus::Field("effect-filter"));
+            }
+            "effect-filter" => {
+                self.effect_filter = Some(arg);
+                self.focus = Some(Focus::Field("effect-filter"));
+            }
+            "effect-target" | "effect-first" | "effect-cancel" => {
+                if name != "effect-cancel" {
+                    let found = if name == "effect-first" {
+                        self.effect_targets(&arg).next()
+                    } else {
+                        self.effect_targets("").find(|(_, label)| *label == arg)
+                    };
+                    let Some((target, _)) = found else { return Flow::Stay };
+                    self.select_effect(target);
+                }
+                self.open_section(Section::Effects);
+                self.focus = Some(Focus::Content);
+            }
             "set" => match decode(&arg) {
                 Some(edit) => {
                     self.change(&edit);
@@ -1957,7 +2155,7 @@ mod tests {
             all.push(Edit::Reset(setting));
         }
         all.extend([Setting::DailyCheck, Setting::Shortcuts, Setting::Shortcut("blob.open".into())].map(Edit::Reset));
-        for choice in Choice::ALL {
+        for choice in Choice::all() {
             all.push(Edit::Reset(Setting::Choice(choice)));
             all.extend(choice.options().iter().map(|v| Edit::Choice(choice, v.to_string())));
         }
@@ -2247,6 +2445,43 @@ mod tests {
     }
 
     #[test]
+    fn bar_radius_overrides_only_the_bar_until_reset() {
+        let mut s = on_file("bar-radius", "[glaze]\nradius = 14\n");
+        s.change(&Edit::Choice(Choice::Radius, "0".into()));
+        assert_eq!(Choice::Radius.current(&s.config), "0");
+        s.act(Invocation::with_arg("size-edit:radius", "9.5"));
+        s.act(Invocation::with_arg("size-save:radius", "9.5"));
+        assert_eq!(Choice::Radius.current(&s.config), "9.5");
+        assert_eq!(*s.config.glaze.radius.get_ref(), 14.0);
+        s.change(&Edit::Reset(Setting::Choice(Choice::Radius)));
+        assert!(s.config.bar["main"].radius.is_none());
+        assert_eq!(*s.config.glaze.radius.get_ref(), 14.0);
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn bar_margin_accepts_custom_values_and_resets_to_the_flavour() {
+        let mut s = on_file("margin", "flavour = \"sakura\"\n[bar.desk]\nedge = \"bottom\"\n");
+        for value in ["0", "7.5", "48"] {
+            s.act(Invocation::with_arg("size-edit:margin", value));
+            s.act(Invocation::with_arg("size-save:margin", value));
+            assert_eq!(Choice::Margin.current(&s.config), value);
+            assert!(file(&s).contains(&format!("margin = {value}")));
+        }
+        let saved = file(&s);
+        for value in ["-1", "49"] {
+            s.act(Invocation::with_arg("size-edit:margin", value));
+            s.act(Invocation::with_arg("size-save:margin", value));
+            assert!(s.message.is_some());
+            assert_eq!(file(&s), saved);
+        }
+        s.change(&Edit::Reset(Setting::Choice(Choice::Margin)));
+        assert_eq!(Choice::Margin.current(&s.config), "6");
+        assert!(!file(&s).contains("margin"));
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
     fn custom_bar_sizes_commit_independently_and_reject_invalid_values() {
         let mut s = on_file("custom-sizes", "[bar.main]\nthickness = 36 # keep\n");
         s.act(Invocation::with_arg("size-edit:max-width", " 1580 "));
@@ -2265,6 +2500,171 @@ mod tests {
         s.restore(false);
         assert_eq!(Choice::Thickness.current(&s.config), "36");
         assert_eq!(Choice::MaxWidth.current(&s.config), "1580");
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn keyboard_can_reach_a_bit_beyond_the_first_screen() {
+        let mut s = on_file("effect-scroll", "");
+        let bar = s.config.bar.get_mut("main").unwrap();
+        bar.right.extend((0..40).map(|id| toml::Spanned::new(0..0, format!("vpn{id:02}"))));
+        s.act(Invocation::new("effect-pick"));
+        let width = crate::TUNE.min_width - 2.0 * PAD;
+        let height = crate::TUNE.min_height - 2.0 * PAD;
+        let (mut laid, mut scroll) = lay_out(&s, width, height, &Theme::default(), &FixedMeasure);
+        let last = laid.hits.iter().position(|hit| hit.label == "Bit: vpn39").unwrap();
+        assert!(laid.hits[last].rect.bottom() > height);
+        scroll.reveal(&mut laid, Some(last));
+        assert!(laid.hits[last].rect.bottom() <= height);
+        let HitTarget::Action(Action::Command(action)) = &laid.hits[last].target else { panic!("target button") };
+        s.act(action.clone());
+        assert_eq!(s.effect, EffectTarget::Bit("vpn39".into()));
+        s.act(Invocation::new("effect-pick"));
+        s.key(VK_ESCAPE, Modifiers::default(), None);
+        assert!(s.effect_filter.is_none());
+        assert_eq!(s.effect, EffectTarget::Bit("vpn39".into()));
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn effects_target_a_named_rail_and_shared_bits_independently() {
+        let mut s = on_file(
+            "effect-rails",
+            "[bar.main]\nrail = 'solid'\n[bar.'work . a']\ncentre = []\nright = ['clock', 'vpn']\n\
+             [bit.vpn]\ntype = 'custom'\nsource = 'echo online'\n\
+             [glaze]\nblur = 11\n[glaze.bar.'work . a']\nblur = 28\n[glaze.bar.\"work.a\"]\nblur = 13\n",
+        );
+        s.act(Invocation::new("effect-pick"));
+        let width = crate::TUNE.min_width - 2.0 * PAD;
+        let height = crate::TUNE.min_height - 2.0 * PAD;
+        let (laid, _) = lay_out(&s, width, height, &Theme::default(), &FixedMeasure);
+        for label in ["Bar rail: main", "Bar rail: work . a", "Bit: clock", "Bit: vpn", "Blob", "Pop", "Puff"] {
+            let hits: Vec<_> = laid.hits.iter().filter(|h| h.label == label).collect();
+            assert_eq!(hits.len(), 1, "{label}");
+            assert!(hits[0].rect.right() <= width);
+        }
+        s.act(Invocation::with_arg("effect-target", "Bar rail: work . a"));
+        s.act(Invocation::with_arg("set", "choice:rail:glass"));
+        s.act(Invocation::with_arg("set", "choice:blur:36"));
+        assert_eq!(s.message, None);
+        assert_eq!(Choice::Rail.current_for(&s.config, &s.effect), "glass");
+        assert_eq!(Choice::Rail.current_for(&s.config, &EffectTarget::Bar("main".into())), "solid");
+        assert_eq!(Choice::Blur.current_for(&s.config, &s.effect), "36");
+        s.act(Invocation::with_arg("set", "reset:choice:blur"));
+        assert_eq!(Choice::Blur.current_for(&s.config, &s.effect), "11");
+        assert_eq!(*s.config.glaze.bar["work.a"].blur.as_ref().unwrap().get_ref(), 13.0);
+        s.act(Invocation::with_arg("size-edit:blur", "41"));
+        s.act(Invocation::new("effect-pick"));
+        s.act(Invocation::with_arg("effect-filter", "VPN"));
+        s.act(Invocation::with_arg("effect-first", "VPN"));
+        assert_eq!(s.effect, EffectTarget::Bit("vpn".into()));
+        s.act(Invocation::with_arg("size-save:blur", ""));
+        assert_eq!(Choice::Blur.current_for(&s.config, &s.effect), "11");
+        s.act(Invocation::with_arg("size-edit:border-colour", "#aaccee"));
+        s.act(Invocation::with_arg("size-save:border-colour", ""));
+        assert_eq!(Choice::BorderColour.current_for(&s.config, &s.effect), "#aaccee");
+        s.act(Invocation::with_arg("search", "border color"));
+        assert!(Node::column(s.results()).texts().iter().any(|label| label.contains("Bit: vpn")));
+        s.act(Invocation::with_arg("set", "choice:border-colour:black"));
+        assert_eq!(Choice::BorderColour.current_for(&s.config, &s.effect), "black");
+        s.restore(false);
+        assert_eq!(Choice::BorderColour.current_for(&s.config, &s.effect), "#aaccee");
+        s.restore(true);
+        assert_eq!(Choice::BorderColour.current_for(&s.config, &s.effect), "black");
+        s.external(String::new());
+        assert_eq!(s.effect, EffectTarget::Global);
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn profile_effects_reset_individual_fields_without_leaking_drafts() {
+        let mut s = on_file(
+            "effect-profile",
+            "[glaze]\nblur = 12\n[glaze.pop]\nblur = 14\n[profile.night]\ntime = '22:00-07:00'\n\
+             [profile.night.glaze]\nblur = 16\n",
+        );
+        s.act(Invocation::with_arg("effect-target", "Pop"));
+        s.act(Invocation::with_arg("size-edit:blur", "33"));
+        s.act(Invocation::with_arg("scope", "night"));
+        s.act(Invocation::with_arg("size-save:blur", ""));
+        assert_eq!(Choice::Blur.current_for(&s.config, &s.effect), "14");
+        for (target, inherited) in [("Pop", "14"), ("Blob", "16"), ("Puff", "16")] {
+            s.act(Invocation::with_arg("effect-target", target));
+            assert_eq!(Choice::Blur.current_for(&s.config, &s.effect), inherited);
+            assert!(s.reset(Setting::Choice(Choice::Blur)).is_none());
+            s.act(Invocation::with_arg("set", "choice:blur:18"));
+            s.act(Invocation::with_arg("size-edit:border-width", "1.5"));
+            s.act(Invocation::with_arg("size-save:border-width", ""));
+            assert_eq!(s.message, None);
+            assert_eq!(Choice::Blur.current_for(&s.config, &s.effect), "18");
+            assert!(s.reset(Setting::Choice(Choice::Blur)).is_some());
+            s.act(Invocation::with_arg("set", "reset:choice:blur"));
+            assert_eq!(Choice::Blur.current_for(&s.config, &s.effect), inherited);
+            assert_eq!(Choice::BorderWidth.current_for(&s.config, &s.effect), "1.5");
+            assert_ne!(Choice::BorderWidth.current_for(&s.base, &s.effect), "1.5");
+        }
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn effects_keep_bar_and_pill_settings_separate_in_profiles() {
+        let mut s = on_file(
+            "effects",
+            "[glaze]\nradius = 7\n[bar.work]\nradius = 12\nrail = \"solid\"\n[profile.night]\ntime = \"22:00-07:00\"\n",
+        );
+        s.open_section(Section::Effects);
+        s.act(Invocation::with_arg("scope", "night"));
+        assert_eq!(s.section, Section::Effects);
+        for (choice, value) in [
+            (Choice::Blur, "31.5"),
+            (Choice::TintOpacity, "82"),
+            (Choice::BorderWidth, "1.5"),
+            (Choice::BorderOpacity, "25"),
+            (Choice::BorderColour, "#aaccee"),
+            (Choice::PillRadius, "9"),
+            (Choice::Gap, "3"),
+            (Choice::FontSize, "14.5"),
+        ] {
+            let id = choice_id(choice);
+            s.act(Invocation::with_arg(format!("size-edit:{id}"), value));
+            s.act(Invocation::with_arg(format!("size-save:{id}"), value));
+            assert_eq!(s.message, None);
+            assert_eq!(choice.current(&s.config), value);
+        }
+        s.act(Invocation::with_arg("effect-target", "Bar rail: work"));
+        s.change(&Edit::Choice(Choice::Rail, "glass".into()));
+        assert_eq!(Choice::Rail.current_for(&s.config, &s.effect), "glass");
+        assert_eq!(Choice::Rail.current_for(&s.base, &s.effect), "solid");
+        assert_eq!(Choice::Radius.current(&s.config), "12");
+        assert_eq!(Choice::PillRadius.current(&s.base), "7");
+        s.change(&Edit::Reset(Setting::Choice(Choice::PillRadius)));
+        assert_eq!(Choice::PillRadius.current(&s.config), "7");
+        s.restore(false);
+        assert_eq!(Choice::PillRadius.current(&s.config), "9");
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
+    fn invalid_effects_preserve_the_saved_settings() {
+        let mut s = on_file("bad-effects", "[glaze]\nborder_colour = \"accent\"\n");
+        let saved = file(&s);
+        for (id, value) in [
+            ("blur", "61"),
+            ("blur", "NaN"),
+            ("tint-opacity", "-1"),
+            ("border-width", "4.1"),
+            ("border-opacity", "101"),
+            ("border-colour", "#xyz123"),
+            ("border-colour", "#abc"),
+            ("pill-radius", "49"),
+            ("gap", "33"),
+            ("font-size", "8"),
+        ] {
+            s.act(Invocation::with_arg(format!("size-edit:{id}"), value));
+            s.act(Invocation::with_arg(format!("size-save:{id}"), value));
+            assert!(s.message.is_some(), "{id}: {value}");
+            assert_eq!(file(&s), saved);
+        }
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
     }
 
@@ -2315,6 +2715,28 @@ mod tests {
     }
 
     #[test]
+    fn border_colour_can_be_edited_and_reset_from_effects_or_search() {
+        let mut s = on_file("border-editor", "[glaze]\nborder_colour = \"#aaccee\"\n");
+        s.open_section(Section::Effects);
+        let width = crate::TUNE.min_width - 2.0 * PAD;
+        let height = crate::TUNE.min_height - 2.0 * PAD;
+        for query in ["", "border color"] {
+            s.query = query.into();
+            let (laid, _) = lay_out(&s, width, height, &Theme::default(), &FixedMeasure);
+            for target in [
+                HitTarget::Action(set(&Edit::Reset(Setting::Choice(Choice::BorderColour)))),
+                HitTarget::Action(set(&Edit::Choice(Choice::BorderColour, "accent".into()))),
+                HitTarget::Action(Action::command("size-save:border-colour")),
+            ] {
+                let rect = laid.hits.iter().find(|h| h.target == target).unwrap().rect;
+                assert!(rect.w >= 16.0 && rect.right() <= width && rect.bottom() <= height);
+                assert_eq!(laid.hit_at(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0).unwrap().1.target, target);
+            }
+        }
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    #[test]
     fn every_section_fits_the_window() {
         let theme = Theme::default();
         let (width, height) = (crate::TUNE.min_width - 2.0 * PAD, crate::TUNE.min_height - 2.0 * PAD);
@@ -2349,7 +2771,7 @@ mod tests {
         check(&s, "Flavours with a notice");
         s.notice = None;
         // Searches that match a lot show only as many settings as fit.
-        for query in ["e", "o", "s", "on"] {
+        for query in ["e", "o", "s", "on", "effects", "border", "acrylic"] {
             s.query = query.into();
             check(&s, &format!("search for {query}"));
         }

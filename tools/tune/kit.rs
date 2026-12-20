@@ -359,7 +359,7 @@ impl<A: App> Kit<A> {
         }
         let radius = (self.theme.radius * 0.6).round();
         let palette = &self.theme.palette;
-        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, PAD), radius, palette);
+        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, PAD), radius, &self.theme);
         if let Some(hit) = self.dragging.and_then(|i| self.laid.hits.get(i)) {
             let rect = hit.rect.offset(PAD, PAD).inset(-1.0);
             ops.push(DrawOp::Stroke { rect, radius, colour: palette.accent, width: 2.0 });

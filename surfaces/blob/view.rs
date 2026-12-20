@@ -2,7 +2,7 @@
 
 use mochi_bits::{Activity, Level};
 use mochi_core::command::{Action, Invocation};
-use mochi_glaze::{Palette, TextSize};
+use mochi_glaze::{TextSize, Theme};
 use mochi_ui::{Align, DrawOp, Node, RectF, Tone, glyph};
 
 use crate::logic::{Mode, Sourced};
@@ -48,13 +48,16 @@ pub fn line(kind: Option<&str>, count: usize, chosen: usize, width: f32) -> Node
 }
 
 /// The inner edge stays inside the compositor's clip. An attached shape extends beyond the screen.
-pub fn rim(bounds: RectF, radius: f32, mode: Mode, hovered: bool, palette: &Palette) -> DrawOp {
-    let colour = match mode {
-        Mode::Rest if hovered => palette.accent.with_alpha(165),
-        Mode::Peek => palette.accent.with_alpha(110),
-        _ => palette.border,
-    };
-    DrawOp::Stroke { rect: bounds.inset(0.5), radius: (radius - 0.5).max(0.0), colour, width: 1.0 }
+pub fn rim(bounds: RectF, radius: f32, mode: Mode, hovered: bool, theme: &Theme) -> Option<DrawOp> {
+    let mut rim = DrawOp::border(bounds, radius, theme)?;
+    if let DrawOp::Stroke { colour, .. } = &mut rim {
+        match mode {
+            Mode::Rest if hovered => *colour = theme.palette.accent.with_alpha(colour.a.saturating_mul(3)),
+            Mode::Peek => *colour = theme.palette.accent.with_alpha(colour.a.saturating_mul(2)),
+            _ => {}
+        }
+    }
+    Some(rim)
 }
 
 /// One or two activities side by side; clicking one opens its tab.

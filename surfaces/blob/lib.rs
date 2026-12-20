@@ -466,7 +466,7 @@ impl Inner {
         let same_edge = self.island.as_ref().is_some_and(|i| i.placement.from_bottom == placement.from_bottom);
         if same_edge {
             if let Some(island) = self.island.as_mut().filter(|i| i.placement != placement)
-                && let Err(error) = island.move_to(placement)
+                && let Err(error) = island.move_to(placement, &self.theme)
             {
                 eprintln!("mochi: blob: {error}");
             }
@@ -830,9 +830,9 @@ impl Inner {
             self.focus,
             (self.offset.0, self.offset.1 - self.viewport.top),
             (self.theme.radius * 0.6).round(),
-            &self.theme.palette,
+            &self.theme,
         );
-        ops.push(view::rim(self.rim, self.radius, mode, self.pointer_inside, &self.theme.palette));
+        ops.extend(view::rim(self.rim, self.radius, mode, self.pointer_inside, &self.theme));
         if let Some(rect) = self.viewport.thumb(self.offset.0 + self.laid.width + 5.0) {
             ops.push(DrawOp::Fill { rect, radius: 1.5, colour: self.theme.palette.text_muted });
         }

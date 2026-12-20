@@ -11,7 +11,7 @@ pub enum Scheme {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
     pub scheme: Scheme,
-    /// Pill and popover fill; its alpha is the glass tint strength.
+    /// Base surface colour. Glass uses the theme's configured tint opacity.
     pub surface: Rgba,
     /// Laid over `surface` for hovered and pressed elements.
     pub raised: Rgba,
@@ -50,6 +50,22 @@ fn foreground(base: Rgba) -> Rgba {
 }
 
 impl Palette {
+    /// Resolve a validated colour without changing opacity. `auto` follows the surface, even
+    /// when the global border is a custom colour.
+    pub fn border_colour(&self, name: &str) -> Rgba {
+        let colour = match name {
+            "accent" => self.accent,
+            "white" => WHITE,
+            "black" => BLACK,
+            _ => match mochi_core::config::parse_hex(name) {
+                Some([r, g, b]) => Rgba::rgb(r, g, b),
+                None if self.scheme == Scheme::Dark => WHITE,
+                None => BLACK,
+            },
+        };
+        colour.with_alpha(self.border.a)
+    }
+
     fn neutral(scheme: Scheme) -> Rgba {
         match scheme {
             Scheme::Dark => Rgba::rgb(32, 32, 36),
@@ -87,7 +103,7 @@ impl Palette {
             text_muted: readable(text.mix(base, 0.36), base),
             accent,
             on_accent: foreground(accent),
-            border: overlay.with_alpha(36),
+            border: overlay.with_alpha(46),
             focus: accent,
             warning: readable(warning, base),
         }

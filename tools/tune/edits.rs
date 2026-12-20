@@ -3,7 +3,7 @@
 
 use mochi_bits::resolve::resolve;
 use mochi_core::command::is_command;
-use mochi_core::config::{BLOB, BarConfig, BlobStyle, Config, Edge, PuffPosition, Surface, UpdateCheck};
+use mochi_core::config::{BLOB, BarConfig, BlobStyle, Config, Edge, PuffPosition, Rail, Surface, UpdateCheck};
 use mochi_core::edit;
 use mochi_core::events::PuffKind;
 use mochi_core::hotkey::Hotkey;
@@ -123,6 +123,39 @@ pub enum Setting {
     Shortcuts,
 }
 
+/// The part of the shell being styled. A Bit's ID is shared by all Bars that display it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum EffectTarget {
+    #[default]
+    Global,
+    Bar(String),
+    Bit(String),
+    Blob,
+    Pop,
+    Puff,
+}
+
+impl EffectTarget {
+    pub fn available(&self, config: &Config) -> bool {
+        match self {
+            Self::Bar(name) => config.bar.contains_key(name),
+            Self::Bit(id) => config.bar.values().flat_map(BarConfig::bit_ids).any(|bit| bit.get_ref() == id),
+            _ => true,
+        }
+    }
+
+    fn table(&self) -> String {
+        match self {
+            Self::Global => "glaze".into(),
+            Self::Bar(name) => format!("glaze.{}", bar_table(name)),
+            Self::Bit(id) => format!("glaze.bit.{}", key_name(id)),
+            Self::Blob => "glaze.blob".into(),
+            Self::Pop => "glaze.pop".into(),
+            Self::Puff => "glaze.puff".into(),
+        }
+    }
+}
+
 /// A setting with a few named values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -132,30 +165,120 @@ pub enum Choice {
     Edge,
     MaxWidth,
     Thickness,
+    Margin,
+    Radius,
     PuffPosition,
+    Rail,
+    Blur,
+    TintOpacity,
+    BorderWidth,
+    BorderOpacity,
+    BorderColour,
+    PillRadius,
+    Gap,
+    FontSize,
 }
 
 impl Choice {
-    pub const ALL: [Self; 7] =
-        [Self::Colour, Self::Surface, Self::BlobStyle, Self::Edge, Self::MaxWidth, Self::Thickness, Self::PuffPosition];
+    pub const STYLE: [Self; 9] = [
+        Self::Colour,
+        Self::Surface,
+        Self::BlobStyle,
+        Self::Edge,
+        Self::MaxWidth,
+        Self::Thickness,
+        Self::Margin,
+        Self::Radius,
+        Self::PuffPosition,
+    ];
+
+    pub const TARGETED: [Self; 5] =
+        [Self::Blur, Self::TintOpacity, Self::BorderWidth, Self::BorderOpacity, Self::BorderColour];
+    pub const GLOBAL_ONLY: [Self; 3] = [Self::PillRadius, Self::Gap, Self::FontSize];
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::STYLE.into_iter().chain([Self::Rail]).chain(Self::TARGETED).chain(Self::GLOBAL_ONLY)
+    }
+
+    pub fn numeric(self) -> bool {
+        matches!(
+            self,
+            Self::MaxWidth
+                | Self::Thickness
+                | Self::Margin
+                | Self::Radius
+                | Self::Blur
+                | Self::TintOpacity
+                | Self::BorderWidth
+                | Self::BorderOpacity
+                | Self::PillRadius
+                | Self::Gap
+                | Self::FontSize
+        )
+    }
 
     /// The values offered, with `full` standing for an uncapped width.
     pub fn options(self) -> &'static [&'static str] {
         match self {
             Self::Colour => &["system", "dark", "light", "accent", "wallpaper"],
-            Self::Surface => &["glass", "solid", "transparent"],
+            Self::Surface | Self::Rail => &["glass", "solid", "transparent"],
+            Self::Blur => &["0", "10", "18", "36"],
+            Self::TintOpacity => &["0", "40", "68", "100"],
+            Self::BorderWidth => &["0", "1", "2", "4"],
+            Self::BorderOpacity => &["0", "18", "50", "100"],
+            Self::BorderColour => &["auto", "accent", "white", "black"],
+            Self::PillRadius => &["0", "6", "10", "20"],
+            Self::Gap => &["0", "4", "6", "12"],
+            Self::FontSize => &["11", "13", "16", "20"],
             Self::BlobStyle => &["pill", "notch", "hidden"],
             Self::Edge => &["top", "bottom", "left", "right"],
             Self::MaxWidth => &["full", "1200", "1440", "1920"],
             Self::Thickness => &["32", "36", "44", "52"],
+            Self::Margin => &["0", "4", "8", "12"],
+            Self::Radius => &["0", "6", "12", "18"],
             Self::PuffPosition => &PuffPosition::NAMES,
         }
     }
 
-    /// The value in use, which may not match any preset.
+    /// The global value in use, which may not match any preset.
     pub fn current(self, config: &Config) -> String {
+        self.current_for(config, &EffectTarget::Global)
+    }
+
+    /// The effective value after layering the flavour and profile, then inheriting unset fields from Global.
+    pub fn current_for(self, config: &Config, target: &EffectTarget) -> String {
+        let glaze = &config.glaze;
+        let effects = match target {
+            EffectTarget::Global => None,
+            EffectTarget::Bar(name) => glaze.bar.get(name),
+            EffectTarget::Bit(id) => glaze.bit.get(id),
+            EffectTarget::Blob => Some(&glaze.blob),
+            EffectTarget::Pop => Some(&glaze.pop),
+            EffectTarget::Puff => Some(&glaze.puff),
+        };
+        let number =
+            |value: Option<&Spanned<f32>>, global: &Spanned<f32>| value.unwrap_or(global).get_ref().to_string();
         match self {
-            Self::Colour => config.glaze.colour.get_ref().clone(),
+            Self::Colour => glaze.colour.get_ref().clone(),
+            Self::Blur => number(effects.and_then(|e| e.blur.as_ref()), &glaze.blur),
+            Self::TintOpacity => number(effects.and_then(|e| e.tint_opacity.as_ref()), &glaze.tint_opacity),
+            Self::BorderWidth => number(effects.and_then(|e| e.border_width.as_ref()), &glaze.border_width),
+            Self::BorderOpacity => number(effects.and_then(|e| e.border_opacity.as_ref()), &glaze.border_opacity),
+            Self::BorderColour => {
+                effects.and_then(|e| e.border_colour.as_ref()).unwrap_or(&glaze.border_colour).get_ref().clone()
+            }
+            Self::PillRadius => glaze.radius.get_ref().to_string(),
+            Self::Gap => glaze.gap.get_ref().to_string(),
+            Self::FontSize => glaze.font_size.get_ref().to_string(),
+            Self::Rail => {
+                let EffectTarget::Bar(name) = target else { unreachable!("Only Bars have a rail") };
+                match config.bar[name].rail {
+                    Rail::Glass => "glass",
+                    Rail::Solid => "solid",
+                    Rail::Transparent => "transparent",
+                }
+                .into()
+            }
             Self::Surface => match config.glaze.surface {
                 Surface::Glass => "glass",
                 Surface::Solid => "solid",
@@ -180,19 +303,37 @@ impl Choice {
                 Some(width) => width.to_string(),
             },
             Self::Thickness => main_bar(config).map(|(_, bar)| bar.thickness.get_ref().to_string()).unwrap_or_default(),
+            Self::Margin => main_bar(config).map(|(_, bar)| bar.margin.get_ref().to_string()).unwrap_or_default(),
+            Self::Radius => main_bar(config)
+                .and_then(|(_, bar)| bar.radius.as_ref())
+                .map_or_else(|| "Auto".into(), |r| r.get_ref().to_string()),
             Self::PuffPosition => config.puff.position.get_ref().clone(),
         }
     }
 
     /// The table (in the everyday settings) and key it lives in.
-    fn place(self, config: &Config) -> (String, &'static str) {
+    fn place(self, config: &Config, target: &EffectTarget) -> (String, &'static str) {
         match self {
             Self::Colour => ("glaze".into(), "colour"),
+            Self::Blur => (target.table(), "blur"),
+            Self::TintOpacity => (target.table(), "tint_opacity"),
+            Self::BorderWidth => (target.table(), "border_width"),
+            Self::BorderOpacity => (target.table(), "border_opacity"),
+            Self::BorderColour => (target.table(), "border_colour"),
+            Self::PillRadius => ("glaze".into(), "radius"),
+            Self::Gap => ("glaze".into(), "gap"),
+            Self::FontSize => ("glaze".into(), "font_size"),
+            Self::Rail => {
+                let EffectTarget::Bar(name) = target else { unreachable!("Only Bars have a rail") };
+                (bar_table(name), "rail")
+            }
             Self::Surface => ("glaze".into(), "surface"),
             Self::BlobStyle => ("blob".into(), "style"),
             Self::Edge => (main_table(config), "edge"),
             Self::MaxWidth => (main_table(config), "max_width"),
             Self::Thickness => (main_table(config), "thickness"),
+            Self::Margin => (main_table(config), "margin"),
+            Self::Radius => (main_table(config), "radius"),
             Self::PuffPosition => ("puff".into(), "position"),
         }
     }
@@ -235,10 +376,10 @@ pub fn shortcuts(config: &Config) -> impl Iterator<Item = (&String, &Spanned<Str
 
 /// `text` with `change` made in `scope`, when the result is valid mochi.toml and every Bit in it can be made;
 /// otherwise the message to show, and nothing may be written. A file that is already broken must be fixed first.
-pub fn apply(text: &str, scope: &Scope, change: &Edit) -> Result<String, String> {
+pub fn apply(text: &str, scope: &Scope, target: &EffectTarget, change: &Edit) -> Result<String, String> {
     let base = Config::parse(text).map_err(|e| format!("Fix this first: {e}"))?;
     let (config, _) = scope.config(text)?;
-    let out = edited(text, &base, &config, scope, change)?;
+    let out = edited(text, &base, &config, scope, target, change)?;
     check(&out)?;
     Ok(out)
 }
@@ -261,19 +402,19 @@ fn check(text: &str) -> Result<(), String> {
 }
 
 /// Whether `setting` is written in `scope`, so resetting it would change something. `config` is the scope's.
-pub fn is_set(text: &str, config: &Config, scope: &Scope, setting: &Setting) -> bool {
+pub fn is_set(text: &str, config: &Config, scope: &Scope, target: &EffectTarget, setting: &Setting) -> bool {
     match (setting, scope) {
         (Setting::Shortcut(command), Scope::Everyday) => {
             let default = Config::default().keys.get(command).map(|s| s.get_ref().clone());
             default.is_some_and(|d| config.keys.get(command).map(|s| s.get_ref()) != Some(&d))
         }
         (Setting::Shortcuts, _) => edit::remove_table(text, &scope.table("keys")) != text,
-        _ => owned(config, scope, setting).iter().any(|(table, key)| edit::remove(text, table, key) != text),
+        _ => owned(config, scope, target, setting).iter().any(|(table, key)| edit::remove(text, table, key) != text),
     }
 }
 
 /// The keys `setting` writes in `scope`, by table.
-fn owned(config: &Config, scope: &Scope, setting: &Setting) -> Vec<(String, String)> {
+fn owned(config: &Config, scope: &Scope, target: &EffectTarget, setting: &Setting) -> Vec<(String, String)> {
     let one = |table: &str, key: &str| vec![(scope.table(table), key.to_string())];
     match setting {
         Setting::Zones => ZONES.iter().map(|z| (scope.table(&main_table(config)), z.to_string())).collect(),
@@ -281,7 +422,7 @@ fn owned(config: &Config, scope: &Scope, setting: &Setting) -> Vec<(String, Stri
         Setting::Puff => one("puff", "show"),
         Setting::Pop => one("pop", "enabled"),
         Setting::Choice(choice) => {
-            let (table, key) = choice.place(config);
+            let (table, key) = choice.place(config, target);
             one(&table, key)
         }
         Setting::Motion => one("glaze", "motion"),
@@ -303,10 +444,20 @@ pub fn overridden(text: &str, base: &Config) -> Vec<(String, String)> {
             out.push((table, key.to_string()));
         }
     };
+    fn glaze_keys(table: &str, options: &toml::Table, take: &mut impl FnMut(String, &str)) {
+        for (key, value) in options {
+            if let Some(children) = value.as_table() {
+                glaze_keys(&format!("{table}.{}", key_name(key)), children, take);
+            } else {
+                take(table.to_string(), key);
+            }
+        }
+    }
     for (table, value) in &flavour.changes {
         let Some(options) = value.as_table() else { continue };
         match table.as_str() {
             "keys" => {}
+            "glaze" => glaze_keys(table, options, &mut take),
             "bar" => {
                 for name in base.bar.keys() {
                     let table = bar_table(name);
@@ -410,7 +561,14 @@ pub fn landing(from: (usize, usize), onto: (usize, usize)) -> (usize, usize) {
 }
 
 /// The edited text, not yet checked. `base` is the everyday settings, `config` the scope's.
-fn edited(text: &str, base: &Config, config: &Config, scope: &Scope, change: &Edit) -> Result<String, String> {
+fn edited(
+    text: &str,
+    base: &Config,
+    config: &Config,
+    scope: &Scope,
+    target: &EffectTarget,
+    change: &Edit,
+) -> Result<String, String> {
     let everyday = *scope == Scope::Everyday;
     let mut zone_lists = zones(config);
     let before = zone_lists.clone();
@@ -472,10 +630,10 @@ fn edited(text: &str, base: &Config, config: &Config, scope: &Scope, change: &Ed
             write_zones(text, config, scope, &before, &zone_lists)
         }
         Edit::Choice(choice, value) => {
-            let (table, key) = choice.place(config);
+            let (table, key) = choice.place(config, target);
             let literal = match choice {
                 Choice::MaxWidth if value == "full" => "0".into(),
-                Choice::MaxWidth | Choice::Thickness => value
+                _ if choice.numeric() => value
                     .parse::<f32>()
                     .ok()
                     .filter(|n| n.is_finite())
@@ -541,7 +699,7 @@ fn edited(text: &str, base: &Config, config: &Config, scope: &Scope, change: &Ed
             edit::set(&with_keys_written(text, base), "keys", &edit::string(command), &edit::string(&default))
         }
         Edit::Reset(Setting::Shortcuts) => edit::remove_table(text, &scope.table("keys")),
-        Edit::Reset(setting) => owned(config, scope, setting)
+        Edit::Reset(setting) => owned(config, scope, target, setting)
             .iter()
             .fold(text.to_string(), |out, (table, key)| edit::remove(&out, table, key)),
         Edit::AddProfile { name, screens, time, apps } => {
@@ -611,6 +769,7 @@ fn with_keys_written(text: &str, base: &Config) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::EffectTarget::Global;
     use super::*;
 
     fn tab_ids(config: &Config) -> Vec<String> {
@@ -629,9 +788,20 @@ mod tests {
 
     /// Applies `edit` in `scope` and returns the text and the scope's settings.
     fn run_in(text: &str, scope: &Scope, change: Edit) -> (String, Config) {
-        let out = apply(text, scope, &change).unwrap_or_else(|e| panic!("{change:?}: {e}"));
+        let out = apply(text, scope, &Global, &change).unwrap_or_else(|e| panic!("{change:?}: {e}"));
         let (config, _) = scope.config(&out).unwrap();
         (out, config)
+    }
+
+    #[test]
+    fn using_flavour_values_only_resets_overlapping_effect_fields() {
+        let text = "flavour = 'night'\n[flavours.night.glaze.bit.clock]\nblur = 18\n\
+                    [glaze.bit.clock]\nblur = 0\nborder_width = 2\n[glaze.blob]\nblur = 5\n";
+        let (_, config) = run(text, Edit::FlavourLook);
+        let clock = EffectTarget::Bit("clock".into());
+        assert_eq!(Choice::Blur.current_for(&config, &clock), "18");
+        assert_eq!(Choice::BorderWidth.current_for(&config, &clock), "2");
+        assert_eq!(Choice::Blur.current_for(&config, &EffectTarget::Blob), "5");
     }
 
     #[test]
@@ -685,9 +855,9 @@ mod tests {
         assert_eq!(c.keys.len(), 3);
 
         let bad = Edit::Shortcut { command: "blob.dance".into(), shortcut: "Win+D".into() };
-        assert!(apply("", &Scope::Everyday, &bad).unwrap_err().contains("not a command"));
+        assert!(apply("", &Scope::Everyday, &Global, &bad).unwrap_err().contains("not a command"));
         let bad = Edit::Shortcut { command: "blob.open".into(), shortcut: "K".into() };
-        assert!(apply("", &Scope::Everyday, &bad).unwrap_err().starts_with("A shortcut needs"));
+        assert!(apply("", &Scope::Everyday, &Global, &bad).unwrap_err().starts_with("A shortcut needs"));
     }
 
     const COMMENTED: &str = "# My Mochi\n[glaze]\ncolour = \"dark\" # easy on the eyes\n\n[blob]\n# tabs I use\nbits = [\n  \"media\", # music\n  \"pocket\",\n]\npriority = [\"pocket\"]\n\n[keys]\n# focus the Bar\n\"bar.focus\" = \"Win+Alt+Z\"\n";
@@ -724,24 +894,25 @@ mod tests {
         assert!(!out.contains("[bar.main]") && out.contains("# just one Bar") && out.contains("# the time"), "{out}");
         assert_eq!(Choice::Edge.current(&c), "bottom");
 
-        let refused = apply(&out, &Scope::Everyday, &Edit::Choice(Choice::Edge, "left".into())).unwrap_err();
+        let refused = apply(&out, &Scope::Everyday, &Global, &Edit::Choice(Choice::Edge, "left".into())).unwrap_err();
         assert!(refused.contains("top or bottom"), "{refused}");
     }
 
     #[test]
     fn keeps_the_last_blob_tab() {
         let text = "[blob]\nbits = [\"timers\"] # only timers\n";
-        assert!(apply(text, &Scope::Everyday, &Edit::Tab("timers".into(), false)).is_err());
+        assert!(apply(text, &Scope::Everyday, &Global, &Edit::Tab("timers".into(), false)).is_err());
         let (out, c) = run(text, Edit::Tab("media".into(), true));
         assert_eq!(tab_ids(&c), ["media", "timers"]);
         let (out, c) = run(&out, Edit::Tab("timers".into(), false));
         assert_eq!(tab_ids(&c), ["media"]);
-        assert!(apply(&out, &Scope::Everyday, &Edit::Tab("media".into(), false)).unwrap_err().contains("at least one"));
+        let err = apply(&out, &Scope::Everyday, &Global, &Edit::Tab("media".into(), false)).unwrap_err();
+        assert!(err.contains("at least one"));
     }
 
     #[test]
     fn a_broken_file_is_left_alone() {
-        let err = apply("[glaze]\nradius = 99\n", &Scope::Everyday, &Edit::Motion(false)).unwrap_err();
+        let err = apply("[glaze]\nradius = 99\n", &Scope::Everyday, &Global, &Edit::Motion(false)).unwrap_err();
         assert!(err.starts_with("Fix this first: mochi.toml line 2"), "{err}");
     }
 
@@ -749,9 +920,9 @@ mod tests {
     fn bits_that_cannot_be_made_are_refused() {
         // The shell would refuse the whole file: a shortcut names a Bit that is no longer anywhere.
         let text = "[keys]\n\"bit.clock.open\" = \"Win+Alt+C\"\n";
-        let refused = apply(text, &Scope::Everyday, &Edit::BarBit("clock".into(), false)).unwrap_err();
+        let refused = apply(text, &Scope::Everyday, &Global, &Edit::BarBit("clock".into(), false)).unwrap_err();
         assert!(refused.contains("names no Bit in use"), "{refused}");
-        let refused = apply("", &Scope::Everyday, &Edit::Place("dragon".into(), 0)).unwrap_err();
+        let refused = apply("", &Scope::Everyday, &Global, &Edit::Place("dragon".into(), 0)).unwrap_err();
         assert!(refused.contains("no Bit \"dragon\""), "{refused}");
     }
 
@@ -796,21 +967,21 @@ mod tests {
         let text = "[glaze]\ncolour = \"dark\"\nmotion = false\n";
         let (config, _) = Scope::Everyday.config(text).unwrap();
         let colour = Setting::Choice(Choice::Colour);
-        assert!(is_set(text, &config, &Scope::Everyday, &colour));
-        assert!(!is_set(text, &config, &Scope::Everyday, &Setting::Puff));
+        assert!(is_set(text, &config, &Scope::Everyday, &Global, &colour));
+        assert!(!is_set(text, &config, &Scope::Everyday, &Global, &Setting::Puff));
         let (text, c) = run(text, Edit::Reset(colour.clone()));
         assert_eq!(Choice::Colour.current(&c), "system");
         assert!(!c.glaze.motion, "the rest stays");
-        assert!(!is_set(&text, &c, &Scope::Everyday, &colour));
+        assert!(!is_set(&text, &c, &Scope::Everyday, &Global, &colour));
 
         let (text, c) = run("", Edit::Shortcut { command: "blob.open".into(), shortcut: "Ctrl+Alt+B".into() });
         let one = Setting::Shortcut("blob.open".into());
-        assert!(is_set(&text, &c, &Scope::Everyday, &one));
-        assert!(!is_set(&text, &c, &Scope::Everyday, &Setting::Shortcut("pop.open".into())));
+        assert!(is_set(&text, &c, &Scope::Everyday, &Global, &one));
+        assert!(!is_set(&text, &c, &Scope::Everyday, &Global, &Setting::Shortcut("pop.open".into())));
         let (text, c) = run(&text, Edit::Reset(one));
         assert_eq!(c.keys["blob.open"].get_ref(), "Win+Alt+O");
         let (text, c) = run(&text, Edit::Shortcut { command: "tune.open".into(), shortcut: "Win+Alt+T".into() });
-        assert!(is_set(&text, &c, &Scope::Everyday, &Setting::Shortcuts));
+        assert!(is_set(&text, &c, &Scope::Everyday, &Global, &Setting::Shortcuts));
         let (_, c) = run(&text, Edit::Reset(Setting::Shortcuts));
         assert_eq!(c.keys, Config::default().keys);
 
@@ -848,13 +1019,14 @@ mod tests {
 
         // Reset in a profile gives back the everyday value.
         let colour = Setting::Choice(Choice::Colour);
-        assert!(is_set(&text, &c, &laptop, &colour));
+        assert!(is_set(&text, &c, &laptop, &Global, &colour));
         let (text, c) = run_in(&text, &laptop, Edit::Reset(colour));
         assert_eq!(Choice::Colour.current(&c), "dark");
 
         let refused = apply(
             &text,
             &Scope::Everyday,
+            &Global,
             &Edit::AddProfile { name: "laptop".into(), screens: "2".into(), time: String::new(), apps: String::new() },
         );
         assert!(refused.unwrap_err().contains("already"));
@@ -892,7 +1064,7 @@ mod tests {
         let (text, c) = run(&text, Edit::Puff(true));
         assert!(puff_on(&c));
         let conflict = Edit::Shortcut { command: "blob.open".into(), shortcut: "alt+win+t".into() };
-        assert!(apply(&text, &Scope::Everyday, &conflict).unwrap_err().contains("tune.open"));
+        assert!(apply(&text, &Scope::Everyday, &Global, &conflict).unwrap_err().contains("tune.open"));
         let (text, _) = run(&text, Edit::Shortcut { command: "blob.open".into(), shortcut: "Ctrl+Alt+B".into() });
         let (_, plain) = run(&text, Edit::Flavour("mochi".into()));
         assert!(!plain.keys.contains_key("tune.open"));
@@ -924,7 +1096,7 @@ mod tests {
             time: time.into(),
             apps: String::new(),
         };
-        let refuse = |edit: Edit| apply("", &Scope::Everyday, &edit).unwrap_err();
+        let refuse = |edit: Edit| apply("", &Scope::Everyday, &Global, &edit).unwrap_err();
         assert!(refuse(add("work", "", "")).contains("needs"));
         assert!(refuse(add("my work", "1", "")).contains("one word"));
         assert!(refuse(add("work", "two", "")).contains("not a number"));

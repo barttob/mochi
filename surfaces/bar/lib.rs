@@ -274,9 +274,9 @@ impl Shared {
 }
 
 impl Inner {
-    fn fresh_id(&mut self) -> u32 {
-        self.next_id += 1;
-        self.next_id
+    fn fresh_id(next: &mut u32) -> u32 {
+        *next += 1;
+        *next
     }
 
     fn rebuild(&mut self) {
@@ -284,26 +284,28 @@ impl Inner {
         self.end_rest();
         self.tooltip = None;
         self.bars.clear();
-        let Some(config) = self.config.clone() else { return };
+        let Some(config) = &self.config else { return };
         let monitors = monitors::all();
         // The Blob's gap: on the main screen only, and as good as none when the Blob hides at rest.
         let gap = match config.blob.style {
             BlobStyle::Hidden => 0.0,
             BlobStyle::Pill | BlobStyle::Notch => *config.blob.width.get_ref(),
         };
-        for bar_config in config.bar.values() {
+        for (name, bar_config) in &config.bar {
             let screens: Vec<_> = match bar_config.screens {
                 mochi_core::config::Screens::All => monitors.iter().collect(),
                 mochi_core::config::Screens::Main => monitors.iter().take(1).collect(),
             };
             for (index, monitor) in screens.into_iter().enumerate() {
-                let id = self.fresh_id();
+                let id = Self::fresh_id(&mut self.next_id);
                 let blob = (index == 0).then_some(gap);
                 match Bar::new(
                     &self.env,
                     id,
                     monitor.clone(),
                     bar_config.clone(),
+                    name,
+                    &config.glaze,
                     blob,
                     &self.specs,
                     &self.theme,
@@ -421,10 +423,10 @@ impl Inner {
                 (content, anchor, Some(key), anchor_item)
             }
         };
-        let id = self.fresh_id();
+        let id = Self::fresh_id(&mut self.next_id);
         let b = &self.bars[bar];
-        match Popover::open(&self.env, id, bar_id, pill, key, &content, anchor, &b.monitor, b.config.edge, &self.theme)
-        {
+        let theme = b.pill_theme(pill, &self.theme);
+        match Popover::open(&self.env, id, bar_id, pill, key, &content, anchor, &b.monitor, b.config.edge, theme) {
             Ok(mut popover) => {
                 popover.anchor_item = anchor_item.map(str::to_owned);
                 popover.return_to_bar = from_keyboard;
@@ -492,7 +494,8 @@ impl Inner {
         });
         match content {
             Some(content) => {
-                if let Err(error) = popover.set_content(&self.env, &content, &self.theme) {
+                let theme = bar.pill_theme(popover.pill, &self.theme);
+                if let Err(error) = popover.set_content(&self.env, &content, theme) {
                     eprintln!("mochi: popover: {error}");
                 }
             }
@@ -570,9 +573,8 @@ impl Inner {
             (Target::Popover(_), Some(popover)) => Place::Beside { anchor, owner: popover.rect() },
             _ => Place::Bar { anchor, edge: b.config.edge },
         };
-        let monitor = b.monitor.clone();
         match content {
-            Some(content) => self.show_peek(&content, &place, &monitor),
+            Some(content) => self.show_peek(&content, &place, index, pill),
             None => self.peek = None,
         }
         if let Some(peek) = &self.peek {
@@ -581,10 +583,10 @@ impl Inner {
         self.rest = Some(Rest { owner, bar, pill, key });
     }
 
-    fn show_peek(&mut self, content: &Node, place: &Place, monitor: &mochi_windows::monitors::Monitor) {
+    fn show_peek(&mut self, content: &Node, place: &Place, index: usize, pill: usize) {
         let reveal = self.peek.is_none();
         if reveal {
-            let id = self.fresh_id();
+            let id = Self::fresh_id(&mut self.next_id);
             match Peek::new(&self.env, id) {
                 Ok(peek) => self.peek = Some(peek),
                 Err(error) => {
@@ -594,7 +596,9 @@ impl Inner {
             }
         }
         let Some(peek) = &mut self.peek else { return };
-        if let Err(error) = peek.show(&self.env, content, place, monitor, &self.theme, reveal) {
+        let bar = &self.bars[index];
+        let theme = bar.pill_theme(pill, &self.theme);
+        if let Err(error) = peek.show(&self.env, content, place, &bar.monitor, theme, reveal) {
             eprintln!("mochi: peek: {error}");
         }
     }
@@ -607,7 +611,8 @@ impl Inner {
             // Honour the grace period while the pointer crosses the gap.
             return self.pointer(rest.owner, rest.bar, None);
         }
-        let Some(bar) = self.bars.iter().find(|b| b.id == rest.bar) else { return self.end_rest() };
+        let Some(index) = self.bar_index(rest.bar) else { return self.end_rest() };
+        let bar = &self.bars[index];
         let place = match rest.owner {
             Target::Bar(_) => {
                 let Some(anchor) = bar.item_anchor(rest.pill, &rest.key) else { return self.end_rest() };
@@ -625,8 +630,7 @@ impl Inner {
             self.peek = None;
             return;
         };
-        let monitor = bar.monitor.clone();
-        self.show_peek(&content, &place, &monitor);
+        self.show_peek(&content, &place, index, rest.pill);
     }
 
     /// The pointer moved in `owner` onto item (pill, key, where on screen) or off items: another item takes the
@@ -703,7 +707,8 @@ impl Inner {
                 }
                 let Some(popover) = self.popover.as_mut().filter(|p| p.id == id) else { return };
                 let (bar, pill) = (popover.bar, popover.pill);
-                match popover.window_event(&self.env, &self.theme, event) {
+                let Some(owner) = self.bars.iter().find(|b| b.id == bar) else { return };
+                match popover.window_event(&self.env, owner.pill_theme(pill, &self.theme), event) {
                     popover::Request::Nothing => {}
                     popover::Request::Close { lost_focus } => self.popover_closed(lost_focus),
                     popover::Request::Item { key, click, anchor } => {
@@ -717,7 +722,9 @@ impl Inner {
             }
             Target::Peek(id) => {
                 let Some(peek) = self.peek.as_mut().filter(|p| p.id == id) else { return };
-                match peek.window_event(&self.env, &self.theme, event) {
+                let Some(rest) = &self.rest else { return };
+                let Some(owner) = self.bars.iter().find(|b| b.id == rest.bar) else { return };
+                match peek.window_event(&self.env, owner.pill_theme(rest.pill, &self.theme), event) {
                     peek::Request::Nothing => {}
                     peek::Request::Inside => peek.leaving(false),
                     peek::Request::Left => peek.leaving(true),
@@ -731,8 +738,7 @@ impl Inner {
                         self.env.emit(Outgoing::Action(action));
                     }
                     peek::Request::Item { key, click, anchor } => {
-                        let Some((bar, pill)) = self.rest.as_ref().map(|r| (r.bar, r.pill)) else { return };
-                        self.item(bar, pill, &key, click, anchor, Source::Peek);
+                        self.item(rest.bar, rest.pill, &key, click, anchor, Source::Peek);
                     }
                 }
             }
@@ -768,7 +774,7 @@ impl Inner {
                     self.close_popover();
                 }
             }
-            bar::Request::Tooltip(Some((text, anchor))) => {
+            bar::Request::Tooltip(Some((pill, text))) => {
                 if self.popover.is_some() {
                     return;
                 }
@@ -782,9 +788,9 @@ impl Inner {
                 }
                 if let Some(tooltip) = &mut self.tooltip {
                     tooltip.owner = Some(bar.id);
-                    if let Err(error) =
-                        tooltip.show(&self.env, &text, anchor, &bar.monitor, bar.config.edge, &self.theme)
-                    {
+                    let theme = bar.pill_theme(pill, &self.theme);
+                    let anchor = bar.screen_rect(pill);
+                    if let Err(error) = tooltip.show(&self.env, &text, anchor, &bar.monitor, bar.config.edge, theme) {
                         tooltip.hide();
                         eprintln!("mochi: tooltip: {error}");
                     }

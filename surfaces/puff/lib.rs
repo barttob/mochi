@@ -16,7 +16,7 @@ use std::rc::{Rc, Weak};
 use mochi_core::config::{Config, PuffConfig, PuffPosition};
 use mochi_core::events::{Need, PuffKind, PuffNews};
 use mochi_core::geometry::Rect;
-use mochi_glaze::{Material, Theme};
+use mochi_glaze::Theme;
 use mochi_ui::{DrawOp, RectF, layout};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors;
@@ -270,11 +270,7 @@ impl Inner {
         bubble.window.set_rect(rect)?;
         if bubble.panel.is_none() || bubble.size != size || bubble.scale != s {
             let _ = bubble.layer.clear_panels();
-            let surface = theme.palette.surface;
-            let fill = match theme.material {
-                Material::Solid => Fill::Solid(surface.with_alpha(255)),
-                Material::Glass | Material::Transparent => Fill::Glass(surface.with_alpha(215)),
-            };
+            let fill = Fill::panel(theme, s);
             let (w, h) = (size.0 as f32, size.1 as f32);
             bubble.panel = Some(bubble.layer.add_panel(0.0, 0.0, w, h, theme.radius * s, fill)?);
         }
@@ -284,13 +280,12 @@ impl Inner {
         if bubble.surface.size() != pixels {
             bubble.surface.resize(pixels.0, pixels.1)?;
         }
-        let p = &theme.palette;
         let bounds = RectF::new(0.0, 0.0, size.0 as f32 / s, size.1 as f32 / s);
         // Centred in the bubble, which may be wider than its content.
         let dy = ((bounds.h - laid.height) / 2.0).round();
         let dx = ((bounds.w - laid.width) / 2.0).round();
         let mut ops: Vec<DrawOp> = laid.ops.into_iter().map(|op| op.offset(dx, dy)).collect();
-        ops.push(DrawOp::Stroke { rect: bounds.inset(0.5), radius: theme.radius, colour: p.border, width: 1.0 });
+        ops.extend(DrawOp::border(bounds, theme.radius, theme));
         self.painter.draw(&bubble.surface, &ops, s)?;
         if !arrived {
             return Ok(());

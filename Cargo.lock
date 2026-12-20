@@ -94,6 +94,9 @@ dependencies = [
 [[package]]
 name = "mochi-glaze"
 version = "0.0.1"
+dependencies = [
+ "mochi-core",
+]
 
 [[package]]
 name = "mochi-pop"

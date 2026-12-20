@@ -96,6 +96,12 @@ pub enum TextSize {
 pub struct Theme {
     pub palette: Palette,
     pub material: Material,
+    /// Standard deviation of the additional glass blur in DIPs.
+    pub blur: f32,
+    /// Surface tint over the glass backdrop, in percent.
+    pub tint_opacity: f32,
+    /// Decorative borders only; keyboard focus always stays visible.
+    pub border_width: f32,
     /// Corner radius of pills and popovers, DIPs.
     pub radius: f32,
     /// Space between pills and between elements, DIPs.
@@ -111,6 +117,31 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Resolve a surface independently from the global theme, including explicit zero values.
+    pub fn with_effects(&self, effects: &mochi_core::config::EffectOverrides) -> Self {
+        let mut theme = self.clone();
+        if let Some(blur) = &effects.blur {
+            theme.blur = *blur.get_ref();
+        }
+        if let Some(tint) = &effects.tint_opacity {
+            theme.tint_opacity = *tint.get_ref();
+        }
+        if let Some(width) = &effects.border_width {
+            theme.border_width = *width.get_ref();
+        }
+        if let Some(colour) = &effects.border_colour {
+            theme.palette.border = self.palette.border_colour(colour.get_ref());
+        }
+        if let Some(opacity) = &effects.border_opacity {
+            theme.palette.border.a = (opacity.get_ref() * 255.0 / 100.0).round() as u8;
+        }
+        theme
+    }
+
+    pub fn glass_tint(&self) -> Rgba {
+        self.palette.surface.with_alpha((self.tint_opacity * 255.0 / 100.0).round() as u8)
+    }
+
     pub fn text_size(&self, size: TextSize) -> f32 {
         let factor = match size {
             TextSize::Caption => 0.85,
@@ -127,6 +158,9 @@ impl Default for Theme {
         Self {
             palette: Palette::new(Scheme::Dark, Rgba::rgb(0x4c, 0xc2, 0xff)),
             material: Material::Glass,
+            blur: 18.0,
+            tint_opacity: 68.0,
+            border_width: 1.0,
             radius: 10.0,
             gap: 6.0,
             font: "Segoe UI Variable Text".into(),
