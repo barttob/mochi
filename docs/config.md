@@ -113,7 +113,7 @@ Pop is the launcher: press `pop.open` (Alt+Space), type, and press Enter. It fin
 Store, updated as apps are installed or removed), files and folders, browser bookmarks, history and profiles,
 Windows settings pages, Mochi commands, open windows, snippets and scripts, and works out calculations, unit
 conversions, dates, times in other places and colours as you type. What you pick ranks higher next time, and the
-things picked most show before you type anything.
+things picked most show before you type anything. Pop opens on the monitor under the pointer.
 
 | Option | Default | Values |
 | --- | --- | --- |
@@ -183,7 +183,8 @@ typed, only when you pick them.
 Flip is the window switcher on Alt+Tab. It lists the windows in the order you last used them, on every screen and
 (by default) every virtual desktop. Hold Alt and press Tab to move on, Shift+Tab to move back, and let go of Alt to
 switch. A quick Alt+Tab, let go before `delay`, switches to the window you used before without drawing anything.
-Ctrl+Alt+Tab (or `flip.open`) opens Flip and keeps it open after Alt is released.
+Ctrl+Alt+Tab (or `flip.open`) opens Flip and keeps it open after Alt is released. Flip appears on the monitor under
+the pointer; `screens` controls which windows it lists, not where it appears.
 
 | Option | Default | Values |
 | --- | --- | --- |

@@ -311,17 +311,15 @@ impl Inner {
         }
     }
 
-    /// Puts Flip on screen, on the screen of the window that was in front, and takes the keyboard.
+    /// Shows Flip on the screen under the pointer and takes the keyboard.
     fn show(&mut self) {
         if !self.open || self.shown {
             return;
         }
         let Some(popup) = &mut self.popup else { return };
         popup.window.kill_timer(SHOW_TIMER);
-        popup.monitor = self
-            .previous
-            .and_then(monitors::of_window)
-            .or_else(monitors::at_cursor)
+        popup.monitor = monitors::at_cursor()
+            .or_else(|| self.previous.and_then(monitors::of_window))
             .or_else(|| monitors::all().into_iter().next());
         self.shown = true;
         self.refresh();

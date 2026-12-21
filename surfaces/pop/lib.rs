@@ -228,13 +228,12 @@ impl Inner {
         }
     }
 
-    /// Opens on the screen of the window in front, with `text` typed.
+    /// Opens on the screen under the pointer, with `text` typed.
     fn show(&mut self, text: &str) {
         let own = self.popup.as_ref().map(|popup| popup.window.id());
         let previous = toplevel::foreground().filter(|w| Some(*w) != own);
-        let monitor = previous
-            .and_then(monitors::of_window)
-            .or_else(monitors::at_cursor)
+        let monitor = monitors::at_cursor()
+            .or_else(|| previous.and_then(monitors::of_window))
             .or_else(|| monitors::all().into_iter().next());
         // Without a screen there is nowhere to show.
         let Some(monitor) = monitor else { return };
