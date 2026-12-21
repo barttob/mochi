@@ -111,8 +111,6 @@ pub fn run(options: ShellOptions) -> crate::Result {
         Some(path) => PathBuf::from(path),
         None => paths::config()?,
     };
-    let taskbar = options.hide_taskbar.then(TaskbarGuard::hide).transpose()?;
-
     let compositor = Rc::new(Compositor::for_current_thread()?);
     let painter = Rc::new(Painter::new(&compositor)?);
     let slot: Rc<RefCell<Option<Controller>>> = Rc::default();
@@ -137,6 +135,8 @@ pub fn run(options: ShellOptions) -> crate::Result {
     let commands = mochi_services::serve_commands(sink.clone())
         .map_err(|error| format!("cannot start the command pipe; is Mochi already running? ({error})"))?;
     let watch = mochi_services::watch_config(config_path.clone(), sink.clone())?;
+    // Claim the command pipe before changing Explorer, so a second launch cannot disturb the running shell.
+    let taskbar = options.hide_taskbar.then(TaskbarGuard::hide).transpose()?;
     let (wallpaper_tx, wallpaper_rx) = mpsc::channel();
     let system = SystemColours { dark: colours::dark_mode(), accent: colours::accent(), wallpaper: None };
     let controller = Controller {

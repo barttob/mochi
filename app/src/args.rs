@@ -8,7 +8,8 @@ usage: mochi [ROLE] [OPTIONS]
 roles:
   shell (default)    the Bars, the Blob and their Bits, as set in mochi.toml
       --config PATH      use this mochi.toml instead of %APPDATA%\\MochiShell\\mochi.toml
-      --hide-taskbar     hide the Windows taskbar while running, with Bounce watching
+      --hide-taskbar     hide the Windows taskbar while running (default), with Bounce watching
+      --show-taskbar     leave the Windows taskbar alone
       --exit-after-ms N  quit after N ms
   tune               the settings window
   install            install Mochi for this user (no administrator rights); also what
@@ -55,11 +56,17 @@ roles:
   dummy --index N    internal: a plain window for preview experiments
   help               show this text";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellOptions {
     pub config: Option<String>,
     pub hide_taskbar: bool,
     pub exit_after_ms: Option<u32>,
+}
+
+impl Default for ShellOptions {
+    fn default() -> Self {
+        Self { config: None, hide_taskbar: true, exit_after_ms: None }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,6 +230,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
                 match option.as_str() {
                     "--config" => opts.config = Some(o.text(&option)?),
                     "--hide-taskbar" => opts.hide_taskbar = true,
+                    "--show-taskbar" => opts.hide_taskbar = false,
                     "--exit-after-ms" => opts.exit_after_ms = Some(o.number(&option)?),
                     _ => return Err(o.unknown(option)),
                 }
@@ -453,12 +461,22 @@ mod tests {
     }
 
     #[test]
+    fn shell_hides_the_taskbar_unless_overridden() {
+        for args in ["", "shell", "--hide-taskbar", "shell --show-taskbar --hide-taskbar"] {
+            assert!(matches!(parse_str(args), Ok(Role::Shell(ShellOptions { hide_taskbar: true, .. }))));
+        }
+        for args in ["--show-taskbar", "shell --hide-taskbar --show-taskbar"] {
+            assert!(matches!(parse_str(args), Ok(Role::Shell(ShellOptions { hide_taskbar: false, .. }))));
+        }
+    }
+
+    #[test]
     fn options_without_a_role_belong_to_the_shell() {
         assert_eq!(
             parse_str("--config my.toml --exit-after-ms 500"),
             Ok(Role::Shell(ShellOptions {
                 config: Some("my.toml".into()),
-                hide_taskbar: false,
+                hide_taskbar: true,
                 exit_after_ms: Some(500)
             }))
         );

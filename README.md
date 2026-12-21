@@ -5,7 +5,8 @@ Blob, an island at the top of the screen that grows into media controls, a calen
 Pocket, a shelf for files, and Pop, a launcher. Optional Bits add running apps, tray icons, quick settings
 and notifications. Start and Alt+Tab still belong to Windows.
 
-> **Alpha.** Mochi runs beside the Windows taskbar by default. Expect rough edges, and
+> **Alpha.** Mochi hides the Windows taskbar by default and restores it on exit.
+> Run `mochi --show-taskbar` to keep the Windows taskbar alongside Mochi. Expect rough edges, and
 > please [report them](https://github.com/barttob/mochi/issues/new/choose).
 
 ![The Bar: the window in front, the Blob at rest, media, processor and memory, clock and power](docs/screenshots/bar.png)
