@@ -37,6 +37,9 @@ jobs:
     needs: check
     if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: windows-latest
+    concurrency:
+      group: publish-preview
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -56,3 +59,15 @@ jobs:
             --title "Mochi Shell preview $($env:GITHUB_SHA.Substring(0, 7))" `
             --notes "Automated installer from commit $env:GITHUB_SHA." `
             --prerelease --latest=false
+          if ($LASTEXITCODE -ne 0) { throw 'Preview publication failed; keeping previous previews.' }
+
+          $previews = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" `
+            --jq '.[] | select(.prerelease and (.draft | not)) | .tag_name'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list previous previews.' }
+
+          foreach ($previous in $previews) {
+            if ($previous -cmatch '^preview-[0-9]+-[0-9]+$' -and $previous -ne $tag) {
+              gh release delete $previous --repo $env:GITHUB_REPOSITORY --cleanup-tag --yes
+              if ($LASTEXITCODE -ne 0) { throw "Could not delete preview $previous." }
+            }
+          }
