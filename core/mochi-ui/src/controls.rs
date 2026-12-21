@@ -8,6 +8,86 @@ use crate::{DrawOp, Hit, HitTarget, Laid, RectF};
 /// How far a slider moves per arrow key.
 pub const SLIDER_STEP: f32 = 0.05;
 
+/// `m:ss` for songs, or `h:mm:ss` for longer recordings.
+pub fn clock(ms: u64) -> String {
+    let seconds = ms / 1000;
+    if seconds < 3600 {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    } else {
+        format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
+}
+
+fn fraction(track: RectF, x: f32) -> f32 {
+    ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0)
+}
+
+/// Pointer capture owns one slider until release. Keep the preview separate from incoming service values.
+pub struct SliderDrag {
+    index: usize,
+    x: f32,
+}
+
+impl SliderDrag {
+    pub fn begin(laid: &Laid, index: usize, x: f32) -> Option<Self> {
+        matches!(laid.hits.get(index)?.target, HitTarget::Slider { .. }).then_some(Self { index, x })
+    }
+
+    pub fn move_to(&mut self, x: f32) -> bool {
+        std::mem::replace(&mut self.x, x) != x
+    }
+
+    /// Relayout can move rows or replace the current track. Never commit to a different control.
+    pub fn remap(&mut self, old: &Laid, new: &Laid) -> bool {
+        let Some(index) = remap_focus(old, new, Some(self.index)) else { return false };
+        if let (HitTarget::Slider { duration_ms: a, .. }, HitTarget::Slider { duration_ms: b, .. }) =
+            (&old.hits[self.index].target, &new.hits[index].target)
+            && a != b
+        {
+            return false;
+        }
+        self.index = index;
+        true
+    }
+
+    /// The media Bit takes over the preview on release; don't paint the old timeline in between.
+    pub fn is_timeline(&self, laid: &Laid) -> bool {
+        matches!(laid.hits[self.index].target, HitTarget::Slider { duration_ms: Some(_), .. })
+    }
+
+    pub fn finish(self, laid: &Laid, x: f32) -> Option<Action> {
+        action(&laid.hits[self.index], Some(x), 0.0)
+    }
+
+    /// Replace the slider in the translated paint list, leaving hit testing and the underlying values intact.
+    pub fn preview(&self, laid: &Laid, ops: &mut [DrawOp], offset: (f32, f32), theme: &Theme) {
+        let hit = &laid.hits[self.index];
+        let HitTarget::Slider { track, duration_ms, .. } = hit.target else { return };
+        let value = fraction(track, self.x);
+        let thumb = track.x - hit.rect.x;
+        let track = track.offset(offset.0, offset.1);
+        let Some(start) = ops.iter().position(|op| matches!(op, DrawOp::Fill { rect, .. } if *rect == track)) else {
+            return;
+        };
+        let slider = crate::layout::slider_ops(track, thumb, value, theme);
+        let (paint, following) = ops[start..].split_at_mut(slider.len());
+        paint.clone_from_slice(&slider);
+        if let Some(DrawOp::Text { text, rect, centre, .. }) =
+            following.iter_mut().find(|op| matches!(op, DrawOp::Text { .. }))
+        {
+            if let Some(ms) = duration_ms {
+                *text = clock((ms as f64 * f64::from(value)).round() as u64);
+                rect.w = rect.w.max(80.0);
+            } else {
+                *text = format!("{}%", (value * 100.0).round());
+                rect.x -= (40.0 - rect.w) / 2.0;
+                rect.w = 40.0;
+                *centre = true;
+            }
+        }
+    }
+}
+
 /// The focus index after moving `step` places among `count` items, wrapping around.
 pub fn step_focus(current: Option<usize>, step: i32, count: usize) -> Option<usize> {
     if count == 0 {
@@ -80,9 +160,9 @@ pub fn draw(
 pub fn action(hit: &Hit, at_x: Option<f32>, step: f32) -> Option<Action> {
     match &hit.target {
         HitTarget::Action(action) => Some(action.clone()),
-        HitTarget::Slider { track, command, value } => {
+        HitTarget::Slider { track, command, value, .. } => {
             let value = match at_x {
-                Some(x) => (x - track.x) / track.w.max(1.0),
+                Some(x) => fraction(*track, x),
                 None => value + step,
             };
             // A command may carry an argument of its own (an app's id); the value comes last.
@@ -246,6 +326,7 @@ mod tests {
             rect: RectF::new(10.0, 0.0, 100.0, 20.0),
             target: HitTarget::Slider {
                 track: RectF::new(10.0, 8.0, 100.0, 4.0),
+                duration_ms: Some(120_000),
                 command: "media.seek".into(),
                 value: 0.5,
             },
@@ -255,6 +336,37 @@ mod tests {
         assert_eq!(action(&hit, Some(35.0), 0.0), seek("0.250"));
         assert_eq!(action(&hit, None, SLIDER_STEP), seek("0.550"));
         assert_eq!(action(&hit, None, 1.0), seek("1.000"));
+    }
+
+    #[test]
+    fn preview_survives_ticks_and_commits_only_the_captured_slider() {
+        use crate::{Node, layout, layout::tests::FixedMeasure};
+        let theme = Theme::default();
+        let panel = |duration_ms, value| {
+            let slider = Node::Slider {
+                command: "media.seek".into(),
+                label: "Position".into(),
+                width: 114.0,
+                value,
+                duration_ms,
+            };
+            layout(&Node::column([slider, Node::text("0:00").into()]), 200.0, &theme, &FixedMeasure)
+        };
+        let first = panel(Some(120_000), 0.0);
+        let tick = panel(Some(120_000), 0.1);
+        let mut drag = SliderDrag::begin(&first, 0, 7.0).unwrap();
+        assert!(drag.move_to(82.0));
+        assert!(drag.remap(&first, &tick));
+        let offset = (14.0, -21.0);
+        let mut ops = draw(&tick, None, None, offset, 4.0, &theme);
+        drag.preview(&tick, &mut ops, offset, &theme);
+        assert!(matches!(&ops[1], DrawOp::Fill { rect, .. } if rect.w == 75.0));
+        assert!(matches!(&ops[5], DrawOp::Text { text, .. } if text == "1:30"));
+        assert!(matches!(&tick.ops[1], DrawOp::Fill { rect, .. } if rect.w == 10.0));
+        assert!(!drag.remap(&tick, &panel(Some(90_000), 0.0)));
+        assert_eq!(drag.finish(&tick, 200.0), Some(Action::Command(Invocation::parse("media.seek 1.000"))));
+        assert_eq!(clock(125_400), "2:05");
+        assert_eq!(clock(3_725_400), "1:02:05");
     }
 
     #[test]

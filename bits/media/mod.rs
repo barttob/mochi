@@ -61,10 +61,20 @@ fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionErr
         state: None,
         since: None,
         elapsed: 0,
+        seek: None,
         audio: AudioState::default(),
         lyrics_url: None,
         lyrics: None,
     }))
+}
+
+/// Windows can take a full timeline reporting interval to acknowledge a seek.
+const SEEK_TIMEOUT_SECONDS: u64 = 7;
+
+struct PendingSeek {
+    target_ms: u64,
+    /// Elapsed seconds on the current report when the user released the slider.
+    started: u64,
 }
 
 struct Media {
@@ -75,6 +85,7 @@ struct Media {
     since: Option<i64>,
     /// Seconds since `since`, by which a playing track has moved on from its reported position.
     elapsed: u64,
+    seek: Option<PendingSeek>,
     audio: AudioState,
     /// Where the current track's lyrics come from; None with lyrics off or no track known.
     lyrics_url: Option<String>,
@@ -84,7 +95,42 @@ struct Media {
 
 impl Media {
     fn position(&self) -> Option<u64> {
-        logic::position_ms(self.state.as_ref()?, self.elapsed)
+        let state = self.state.as_ref()?;
+        if let Some(seek) = &self.seek {
+            let age = self.elapsed.saturating_sub(seek.started);
+            let advance = if state.playing { age * 1000 } else { 0 };
+            return Some((seek.target_ms + advance).min(state.duration_ms?));
+        }
+        logic::position_ms(state, self.elapsed)
+    }
+
+    fn seek(&mut self, fraction: f32) -> bool {
+        let Some(state) = self.state.as_ref().filter(|s| s.can_seek) else { return false };
+        let Some(duration) = state.duration_ms.filter(|&d| d > 0) else { return false };
+        let target_ms = (duration as f64 * f64::from(fraction.clamp(0.0, 1.0))).round() as u64;
+        if !self.ticking() {
+            // A paused or finished session may not have received a tick for a long time.
+            self.since = None;
+            self.elapsed = 0;
+        }
+        self.seek = Some(PendingSeek { target_ms, started: self.elapsed });
+        true
+    }
+
+    fn stale_report(&self, next: &MediaState) -> bool {
+        let (Some(seek), Some(old)) = (&self.seek, &self.state) else { return false };
+        // Ignore old positions, including late replies to earlier drags, but never mask a track change.
+        next.can_seek
+            && next.app == old.app
+            && next.title == old.title
+            && next.artist == old.artist
+            && next.album == old.album
+            && next.duration_ms == old.duration_ms
+            && next.playing == old.playing
+            && next.position_ms.is_some_and(|ms| {
+                let advance = if old.playing { (self.elapsed - seek.started) * 1000 } else { 0 };
+                ms < seek.target_ms.saturating_sub(1000) || ms > seek.target_ms + advance + 1500
+            })
     }
 
     fn synced(&self) -> Option<&[(u64, String)]> {
@@ -96,6 +142,9 @@ impl Media {
 
     /// Whether the open look moves with the clock: a playing track before its end, with a slider or synced lyrics.
     fn ticking(&self) -> bool {
+        if self.seek.is_some() {
+            return true;
+        }
         let Some(state) = self.state.as_ref().filter(|s| s.playing) else { return false };
         let shown = logic::seek_fraction(state, None).is_some() || self.synced().is_some();
         shown && self.position().is_some_and(|p| state.duration_ms.is_none_or(|d| p < d))
@@ -120,6 +169,13 @@ impl Media {
         };
         let before = self.shown();
         self.elapsed = u64::try_from(now - since).unwrap_or(0);
+        if self
+            .seek
+            .as_ref()
+            .is_some_and(|s| self.elapsed < s.started || self.elapsed - s.started >= SEEK_TIMEOUT_SECONDS)
+        {
+            self.seek = None;
+        }
         self.shown() != before
     }
 }
@@ -147,7 +203,16 @@ impl Bit for Media {
 
     fn update(&mut self, event: &Event) -> bool {
         match event {
-            Event::Media(state) if *state != self.state => {
+            Event::Command(invocation) if invocation.name == "media.seek" => invocation
+                .arg
+                .as_deref()
+                .and_then(|arg| arg.parse::<f32>().ok())
+                .is_some_and(|fraction| fraction.is_finite() && self.seek(fraction)),
+            Event::Media(state) if *state != self.state || self.seek.is_some() => {
+                if state.as_ref().is_some_and(|next| self.stale_report(next)) {
+                    return false;
+                }
+                self.seek = None;
                 self.state = state.clone();
                 (self.since, self.elapsed) = (None, 0);
                 let url = self.lyrics_key.as_ref().and(self.state.as_ref()).and_then(logic::lyrics_url);
@@ -337,6 +402,55 @@ mod tests {
         assert!(!ticks(&*bit));
         assert!(!bit.update(&at(10_010)));
         assert_eq!(times(&*bit), ["1:02", "5:30"]);
+    }
+
+    fn seek(fraction: &str) -> Event {
+        Event::Command(mochi_core::command::Invocation::with_arg("media.seek", fraction))
+    }
+
+    #[test]
+    fn latest_seek_advances_through_stale_reports_until_confirmed() {
+        let mut bit = bit();
+        let mut state = sample_state();
+        bit.update(&Event::Media(Some(state.clone())));
+        bit.update(&at(0));
+        bit.update(&at(10));
+        bit.update(&seek("0.5"));
+        assert!(bit.open().unwrap().texts().contains(&"2:45"));
+        bit.update(&seek("0.2"));
+        state.position_ms = Some(165_000);
+        assert!(!bit.update(&Event::Media(Some(state.clone()))));
+        bit.update(&at(12));
+        assert!(bit.open().unwrap().texts().contains(&"1:08"));
+        state.position_ms = Some(68_500);
+        bit.update(&Event::Media(Some(state.clone())));
+        state.position_ms = Some(10_000);
+        bit.update(&Event::Media(Some(state)));
+        assert!(bit.open().unwrap().texts().contains(&"0:10"));
+    }
+
+    #[test]
+    fn paused_seek_waits_for_confirmation_but_not_forever_or_across_tracks() {
+        let mut bit = bit();
+        let mut state = sample_state();
+        state.playing = false;
+        bit.update(&Event::Media(Some(state.clone())));
+        bit.update(&seek("1"));
+        assert!(ticks(&*bit));
+        bit.update(&at(0));
+        bit.update(&at(3));
+        assert_eq!(bit.open().unwrap().texts().iter().filter(|&&t| t == "5:30").count(), 2);
+        bit.update(&at(9));
+        assert!(bit.open().unwrap().texts().contains(&"1:35"));
+        assert!(!ticks(&*bit));
+        bit.update(&seek("0.5"));
+        bit.update(&at(100));
+        assert!(bit.open().unwrap().texts().contains(&"2:45"));
+        state.title = "Another track".into();
+        state.position_ms = Some(0);
+        bit.update(&Event::Media(Some(state)));
+        assert!(bit.open().unwrap().texts().contains(&"0:00"));
+        assert!(!ticks(&*bit));
     }
 
     #[test]

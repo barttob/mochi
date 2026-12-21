@@ -9,6 +9,7 @@ pub mod glyph;
 pub mod grid;
 pub mod layout;
 pub mod node;
+pub mod preview;
 
 pub use draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, RectF};
 pub use layout::layout;

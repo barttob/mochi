@@ -625,7 +625,11 @@ fn input_event(raw: *const Slot, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             }
             WindowEvent::MouseLeave
         }
-        WM_CAPTURECHANGED if lparam.0 != hwnd.0 as isize => WindowEvent::CaptureLost,
+        WM_CAPTURECHANGED if lparam.0 != hwnd.0 as isize => {
+            // A cancelled drag must not turn a later button-up into a click on another control.
+            slot.pressed.set(None);
+            WindowEvent::CaptureLost
+        }
         WM_MOUSEWHEEL => {
             let (sx, sy) = point(lparam);
             let mut p = POINT { x: sx, y: sy };

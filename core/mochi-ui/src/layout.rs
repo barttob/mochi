@@ -100,24 +100,14 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             hits.extend(inner.hits.into_iter().map(|h| offset_hit(h, dx, dy)));
             Laid { width, height, ops, hits }
         }
-        Node::Slider { value, command, label, width } => {
-            let p = &ctx.theme.palette;
+        Node::Slider { value, command, label, width, duration_ms } => {
             let width = width.min(max_width);
             let value = value.clamp(0.0, 1.0);
             let thumb = (width / 2.0).min(7.0);
             let track = RectF::new(thumb, SLIDER_HEIGHT / 2.0 - 2.0, (width - 2.0 * thumb).max(0.0), 4.0);
-            let filled = RectF { w: track.w * value, ..track };
-            let centre_x = track.x + filled.w;
-            let knob = RectF::new(centre_x - thumb, SLIDER_HEIGHT / 2.0 - thumb, 2.0 * thumb, 2.0 * thumb);
-            let ops = vec![
-                DrawOp::Fill { rect: track, radius: 2.0, colour: p.text_muted.with_alpha(90) },
-                DrawOp::Fill { rect: filled, radius: 2.0, colour: p.accent },
-                DrawOp::Fill { rect: knob, radius: thumb, colour: p.text },
-                DrawOp::Fill { rect: knob.inset(thumb * 0.3), radius: thumb * 0.7, colour: p.surface.with_alpha(255) },
-                DrawOp::Fill { rect: knob.inset(thumb * 0.45), radius: thumb * 0.55, colour: p.accent },
-            ];
+            let ops = Vec::from(slider_ops(track, thumb, value, ctx.theme));
             let rect = RectF::new(0.0, 0.0, width, SLIDER_HEIGHT);
-            let target = HitTarget::Slider { track, command: command.clone(), value };
+            let target = HitTarget::Slider { track, command: command.clone(), value, duration_ms: *duration_ms };
             Laid {
                 width,
                 height: SLIDER_HEIGHT,
@@ -225,6 +215,19 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
     }
 }
 
+pub(crate) fn slider_ops(track: RectF, thumb: f32, value: f32, theme: &Theme) -> [DrawOp; 5] {
+    let p = &theme.palette;
+    let filled = RectF { w: track.w * value, ..track };
+    let knob = RectF::new(filled.right() - thumb, track.y + track.h / 2.0 - thumb, 2.0 * thumb, 2.0 * thumb);
+    [
+        DrawOp::Fill { rect: track, radius: 2.0, colour: p.text_muted.with_alpha(90) },
+        DrawOp::Fill { rect: filled, radius: 2.0, colour: p.accent },
+        DrawOp::Fill { rect: knob, radius: thumb, colour: p.text },
+        DrawOp::Fill { rect: knob.inset(thumb * 0.3), radius: thumb * 0.7, colour: p.surface.with_alpha(255) },
+        DrawOp::Fill { rect: knob.inset(thumb * 0.45), radius: thumb * 0.55, colour: p.accent },
+    ]
+}
+
 fn button_radius(theme: &Theme) -> f32 {
     (theme.radius * 0.6).round()
 }
@@ -267,8 +270,8 @@ fn lay_text(text: &Text, max_width: f32, ctx: &Ctx) -> Laid {
 
 fn offset_hit(hit: Hit, dx: f32, dy: f32) -> Hit {
     let target = match hit.target {
-        HitTarget::Slider { track, command, value } => {
-            HitTarget::Slider { track: track.offset(dx, dy), command, value }
+        HitTarget::Slider { track, command, value, duration_ms } => {
+            HitTarget::Slider { track: track.offset(dx, dy), command, value, duration_ms }
         }
         other => other,
     };
@@ -492,7 +495,13 @@ pub(crate) mod tests {
 
     #[test]
     fn grouped_slider_uses_the_visible_track_for_pointer_input() {
-        let slider = Node::Slider { value: 0.5, command: "audio.volume".into(), label: "Volume".into(), width: 220.0 };
+        let slider = Node::Slider {
+            value: 0.5,
+            command: "audio.volume".into(),
+            label: "Volume".into(),
+            width: 220.0,
+            duration_ms: None,
+        };
         let laid = run(&Node::card(slider), 160.0);
         let hit = laid.hit_at(80.0, laid.height / 2.0).unwrap().1;
         assert_eq!(
@@ -686,9 +695,15 @@ pub(crate) mod tests {
 
     #[test]
     fn slider_hit_carries_its_track() {
-        let node = Node::Slider { value: 0.25, command: "media.seek".into(), label: "Position".into(), width: 200.0 };
+        let node = Node::Slider {
+            value: 0.25,
+            command: "media.seek".into(),
+            label: "Position".into(),
+            width: 200.0,
+            duration_ms: Some(120_000),
+        };
         let laid = run(&node, 500.0);
-        let HitTarget::Slider { track, command, value } = &laid.hits[0].target else { panic!("slider hit") };
+        let HitTarget::Slider { track, command, value, .. } = &laid.hits[0].target else { panic!("slider hit") };
         assert_eq!((command.as_str(), *value), ("media.seek", 0.25));
         assert_eq!(track.w, 200.0 - 14.0);
         assert_eq!(laid.height, SLIDER_HEIGHT);

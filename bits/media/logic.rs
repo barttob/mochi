@@ -86,16 +86,6 @@ pub fn percent_encode(text: &str) -> String {
     out
 }
 
-/// `m:ss` for songs, or `h:mm:ss` for longer recordings.
-pub fn clock(ms: u64) -> String {
-    let seconds = ms / 1000;
-    if seconds < 3600 {
-        format!("{}:{:02}", seconds / 60, seconds % 60)
-    } else {
-        format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,8 +122,6 @@ mod tests {
         assert_eq!(seek_fraction(&s, Some(500_000)), Some(1.0));
         s.duration_ms = Some(0);
         assert_eq!(seek_fraction(&s, s.position_ms), None);
-        assert_eq!(clock(125_400), "2:05");
-        assert_eq!(clock(3_725_400), "1:02:05");
     }
 
     #[test]

@@ -139,6 +139,8 @@ pub enum Node {
     /// A horizontal slider; changing it runs `command` with the new value (0 to 1) as argument.
     Slider {
         value: f32,
+        /// The next text is the readout: elapsed time for a timed track, otherwise a percentage.
+        duration_ms: Option<u64>,
         command: String,
         label: String,
         width: f32,

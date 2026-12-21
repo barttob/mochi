@@ -462,6 +462,7 @@ Shows what is playing; left click opens playback controls, a seek slider with el
 duration on the right, and the audio
 output devices (the default one filled; a click makes another the default for every use, as Windows' sound settings
 do, `media.output <id>`); middle click plays or pauses. In the Blob, a playing song is an activity.
+Drag the timeline to preview the elapsed time. Release to seek or press Escape to cancel.
 
 **Online:** with `lyrics = true`, the artist, title, album and length of each track are sent to
 [lrclib.net](https://lrclib.net) over https, once per track. Nothing is sent with the default.
@@ -682,7 +683,8 @@ a More settings link to Windows' own page:
 
 Opening the Panel scans for Wi-Fi networks and reads external screens' brightness again, and always starts on the
 tiles: a page lasts until you go back or close the Panel. Tab and the arrows move between controls, Enter or Space
-clicks, Left and Right move a focused slider, and Escape closes. When Windows refuses a switch (or has no public way
+clicks, Left and Right move a focused slider, and Escape closes. Drag a slider to preview its percentage;
+release to apply or press Escape to cancel. When Windows refuses a switch (or has no public way
 to make it), Mochi opens that switch's settings page instead.
 
 A custom tile is an inline table with these keys:

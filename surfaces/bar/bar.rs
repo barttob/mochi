@@ -89,6 +89,9 @@ struct Dragging {
     hit: usize,
     from: usize,
     to: usize,
+    /// Distance from the item's leading edge to the press, and current pointer position, in DIPs.
+    grab: f32,
+    pointer: f32,
 }
 
 /// Precision wheels may send a notch in several messages. Never carry a fraction to a different pill.
@@ -727,6 +730,19 @@ impl Bar {
                 _ => {}
             }
         }
+        if let Some(drag) = &self.drag {
+            let pill = &self.pills[drag.pill];
+            let rect = pill.laid.hits[drag.hit].rect;
+            let (mut dx, mut dy) = pill.origin();
+            let r = scaled(rect, pill.fit).offset(dx, dy);
+            if horizontal {
+                dx += geometry::drag_offset(r.x, r.w, drag.grab, drag.pointer, w as f32 / scale);
+            } else {
+                dy += geometry::drag_offset(r.y, r.h, drag.grab, drag.pointer, h as f32 / scale);
+            }
+            let preview = mochi_ui::preview::item(&pill.laid.ops, rect, (0.0, 0.0), item_radius, theme);
+            ops.extend(preview.map(|op| fit_op(op, pill.fit).offset(dx, dy)));
+        }
         if let Some(drag) = &self.drag
             && let Some(at) = geometry::drop_marker(&self.spans(drag.pill), drag.from, drag.to)
         {
@@ -808,7 +824,10 @@ impl Bar {
         }
         let Some(press) = self.press.take() else { return false };
         let Some(from) = self.pills[press.pill].items().position(|i| i == press.hit) else { return false };
-        self.drag = Some(Dragging { pill: press.pill, hit: press.hit, from, to: from });
+        let Some(rect) = self.pills[press.pill].hit_rect(press.hit) else { return false };
+        let pointer = self.along(px, py);
+        let grab = pointer - if self.horizontal() { rect.x } else { rect.y };
+        self.drag = Some(Dragging { pill: press.pill, hit: press.hit, from, to: from, grab, pointer });
         self.hover = Some((press.pill, Some(press.hit)));
         self.window.capture();
         self.window.set_timer(ESCAPE_TIMER, ESCAPE_MS);
@@ -825,10 +844,13 @@ impl Bar {
             let _ = self.paint(env, theme);
             return;
         }
-        let to = geometry::drop_index(&self.spans(drag.pill), drag.from, self.along(x, y));
-        if let Some(drag) = &mut self.drag
-            && drag.to != to
-        {
+        let pointer = self.along(x, y);
+        if pointer == drag.pointer {
+            return;
+        }
+        let to = geometry::drop_index(&self.spans(drag.pill), drag.from, pointer);
+        if let Some(drag) = &mut self.drag {
+            drag.pointer = pointer;
             drag.to = to;
             let _ = self.paint(env, theme);
         }
@@ -957,7 +979,6 @@ impl Bar {
             }
             WindowEvent::MouseMove { x, y } if self.maybe_drag(x, y) => {
                 self.drag_to(env, theme, x, y);
-                let _ = self.paint(env, theme);
                 Request::Quiet
             }
             WindowEvent::MouseMove { x, y } => {

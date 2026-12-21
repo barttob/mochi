@@ -6,9 +6,13 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use mochi_core::drag::{Carried, Effect};
+use mochi_glaze::Theme;
+use mochi_ui::{DrawOp, Font, RectF, glyph};
 use windows::Win32::Foundation::{
-    E_INVALIDARG, ERROR_FILE_NOT_FOUND, GlobalFree, HGLOBAL, HWND, POINT, POINTL, RPC_E_CHANGED_MODE, S_OK,
+    COLORREF, E_INVALIDARG, ERROR_FILE_NOT_FOUND, GlobalFree, HGLOBAL, HWND, POINT, POINTL, RPC_E_CHANGED_MODE, S_OK,
+    SIZE,
 };
+use windows::Win32::Graphics::Gdi::{BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, DeleteObject};
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, DVASPECT_CONTENT, FORMATETC, IDataObject, IStream, STGMEDIUM, STGMEDIUM_0,
@@ -26,7 +30,8 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     BHID_DataObject, CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, CFSTR_INETURLW, CFSTR_PREFERREDDROPEFFECT,
     CLSID_DragDropHelper, DragQueryFileW, FD_ATTRIBUTES, FD_FILESIZE, FILEDESCRIPTORW, FILEGROUPDESCRIPTORW, HDROP,
-    IDropTargetHelper, ILFree, SHCreateDataObject, SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
+    IDragSourceHelper, IDropTargetHelper, ILFree, SHCreateDataObject, SHCreateShellItemArrayFromIDLists, SHDRAGIMAGE,
+    SHDoDragDrop, SHParseDisplayName,
 };
 use windows::core::{Error, HRESULT, HSTRING, PCWSTR, Ref, w};
 use windows_core::implement;
@@ -91,10 +96,86 @@ impl Drop for DropTarget {
 pub fn drag_out(window: &Window, items: &[Carried], moves: bool) -> crate::Result<Effect> {
     ole_for_thread()?;
     let (data, files) = data_object(items)?;
+    // The preview is optional; even a failure to draw it must not prevent a drop.
+    let _ = drag_image(&data, items, window.dpi());
     let offered = if files && moves { DROPEFFECT_MOVE } else { DROPEFFECT_COPY };
     // SAFETY: OLE is initialised on this thread, which owns the window; the shell supplies the drop source.
     let done = unsafe { SHDoDragDrop(Some(window.hwnd()), &data, None, offered) }?;
     Ok(effect_of(done))
+}
+
+/// Give the shell a preview to move with the pointer throughout its modal drag loop.
+fn drag_image(data: &IDataObject, items: &[Carried], dpi: u32) -> crate::Result<()> {
+    // SAFETY: this thread has OLE; the helper runs in-process.
+    let helper: IDragSourceHelper = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) }?;
+    let (icon, label) = match items {
+        [Carried::File(path)] => {
+            let name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
+            (glyph::FILE, name.to_owned())
+        }
+        [Carried::Link(url)] => (glyph::LINK, url.chars().take(128).collect()),
+        [Carried::Text(text)] => {
+            let line = text.trim_start().chars().take(128).take_while(|c| !c.is_control()).collect();
+            (glyph::TEXT, line)
+        }
+        // `data_object` accepts multiple items only for files.
+        _ => (glyph::COPY, format!("{} files", items.len())),
+    };
+    let theme = Theme::default();
+    let bounds = RectF::new(0.0, 0.0, 208.0, 36.0);
+    let ops = [
+        DrawOp::Fill { rect: bounds, radius: theme.radius, colour: theme.palette.surface },
+        DrawOp::Text {
+            rect: RectF::new(0.0, 0.0, 36.0, bounds.h),
+            text: icon.into(),
+            font: Font { family: theme.icon_font, size: 16.0, bold: false },
+            colour: theme.palette.accent,
+            centre: true,
+        },
+        DrawOp::Text {
+            rect: RectF::new(36.0, 0.0, bounds.w - 46.0, bounds.h),
+            text: label,
+            font: Font { family: theme.font, size: theme.font_size, bold: false },
+            colour: theme.palette.text,
+            centre: false,
+        },
+    ];
+    let scale = dpi as f32 / 96.0;
+    let px = |dip: f32| (dip * scale).round() as i32;
+    let size = SIZE { cx: px(bounds.w), cy: px(bounds.h) };
+    let (_, pixels) = crate::paint::render_bitmap(&ops, size.cx as u32, size.cy as u32, scale, None)?;
+    // A top-down, 32-bit DIB has exactly WIC's row order and stride. The shell premultiplies alpha itself.
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: size.cx,
+            biHeight: -size.cy,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    // SAFETY: the header describes an uncompressed RGB bitmap; GDI allocates and owns the pixel storage.
+    let bitmap = unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) }?;
+    let image = SHDRAGIMAGE {
+        sizeDragImage: size,
+        ptOffset: POINT { x: px(4.0), y: px(4.0) },
+        hbmpDragImage: bitmap,
+        crColorKey: COLORREF(u32::MAX),
+    };
+    let stride = size.cx as u32 * 4;
+    // SAFETY: the fresh DIB has `size.cy` rows of `stride` bytes, exclusively writable until handed off.
+    let buffer = unsafe { std::slice::from_raw_parts_mut(bits.cast(), stride as usize * size.cy as usize) };
+    // SAFETY: copy the entire same-sized bitmap into the DIB, then give the helper the live bitmap and data.
+    let result = unsafe { pixels.CopyPixels(std::ptr::null(), stride, buffer) }
+        .and_then(|()| unsafe { helper.InitializeFromBitmap(&image, data) });
+    if result.is_err() {
+        // SAFETY: the shell takes ownership only on success.
+        let _ = unsafe { DeleteObject(bitmap.into()) };
+    }
+    result
 }
 
 /// What is on the clipboard, read the way a drop is. Any thread.
@@ -722,7 +803,9 @@ mod tests {
                 vec![Carried::Text("two\nlines".into())],
                 vec![Carried::Link("https://example.com/a?b=c".into())],
             ] {
-                read_back.push((read(&data_object(&items)?.0), items));
+                let (data, _) = data_object(&items)?;
+                drag_image(&data, &items, 144)?;
+                read_back.push((read(&data), items));
             }
             Ok(read_back)
         });

@@ -353,6 +353,40 @@ mod tests {
     }
 
     #[test]
+    fn dragging_updates_the_matching_readout_without_moving_other_controls() {
+        use mochi_ui::{HitTarget, controls};
+        let measure = TextMeasurer::new().unwrap();
+        let theme = sample_theme(Scheme::Dark);
+        for name in ["media", "status"] {
+            let kind = KINDS.iter().find(|k| k.name == name).unwrap();
+            for page in std::iter::once(None).chain(pages(kind).iter().map(|&p| Some(p))) {
+                let laid = sample_look(kind, true, page, &theme, &measure).unwrap();
+                let offset = (14.0, 14.0);
+                let original = controls::draw(&laid, None, None, offset, 5.0, &theme);
+                for (i, hit) in laid.hits.iter().enumerate() {
+                    let HitTarget::Slider { track, .. } = hit.target else { continue };
+                    let mut drag = controls::SliderDrag::begin(&laid, i, track.x).unwrap();
+                    drag.move_to(track.x + track.w / 2.0);
+                    let mut ops = original.clone();
+                    drag.preview(&laid, &mut ops, offset, &theme);
+                    let expected = if name == "media" { "2:45" } else { "50%" };
+                    let changed: Vec<_> = ops
+                        .iter()
+                        .zip(&original)
+                        .filter_map(|(op, old)| match op {
+                            DrawOp::Text { text, .. } if op != old => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(changed, [expected], "{}", hit.label);
+                    assert!(ops.iter().any(|op| matches!(op, DrawOp::Fill { rect, .. }
+                        if rect.x == track.x + offset.0 && rect.y == track.y + offset.1 && rect.w == track.w / 2.0)));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn full_clipboard_page_keeps_copy_actions_and_next_page_reachable() {
         use mochi_core::events::{ClipEntry, Event};
         let measure = TextMeasurer::new().unwrap();

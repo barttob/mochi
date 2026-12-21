@@ -116,6 +116,11 @@ pub fn focus_stops(pills: &[Option<usize>]) -> Vec<(usize, Option<usize>)> {
     stops
 }
 
+/// Translate along the Bar only, keeping the grabbed point under the pointer until the item reaches an edge.
+pub(super) fn drag_offset(start: f32, length: f32, grab: f32, pointer: f32, extent: f32) -> f32 {
+    (pointer - grab).clamp(0.0, (extent - length).max(0.0)) - start
+}
+
 /// The position (0 is first) an item lands at when it is dragged from position `from` to `at` along the Bar, among
 /// items spanning `spans` (start and length along the Bar, in order): after every other item whose middle it
 /// passed.

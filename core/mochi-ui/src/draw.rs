@@ -105,6 +105,7 @@ pub enum HitTarget {
     /// Clicking or dragging at x within `track` sets the value; arrows move it by `controls::SLIDER_STEP`.
     Slider {
         track: RectF,
+        duration_ms: Option<u64>,
         command: String,
         value: f32,
     },

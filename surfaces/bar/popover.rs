@@ -80,6 +80,7 @@ pub(crate) struct Popover {
     surface: Surface,
     panel: Option<Panel>,
     laid: Laid,
+    slider: Option<controls::SliderDrag>,
     focus: Option<usize>,
     hover: Option<usize>,
     /// Pointer in screen pixels, so a moving or scrolling popover can hit-test again.
@@ -123,6 +124,7 @@ impl Popover {
             surface,
             panel: None,
             laid: Laid::default(),
+            slider: None,
             focus: None,
             hover: None,
             pointer: None,
@@ -169,6 +171,10 @@ impl Popover {
         let width = MAX_WIDTH.min(room.width as f32 / s - 2.0 * PAD);
         let laid = layout(content, width, theme, env.painter.measurer());
         self.focus = controls::remap_focus(&self.laid, &laid, self.focus);
+        if self.slider.as_mut().is_some_and(|drag| !drag.remap(&self.laid, &laid)) {
+            self.slider = None;
+            self.window.release_capture();
+        }
         self.laid = laid;
         let size =
             (((self.laid.width + 2.0 * PAD) * s).ceil() as i32, ((self.laid.height + 2.0 * PAD) * s).ceil() as i32);
@@ -209,7 +215,11 @@ impl Popover {
             let origin = self.rect();
             self.hover = self.pointer.and_then(|(x, y)| self.hit_at(x - origin.x, y - origin.y));
         }
-        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, PAD - scroll), radius, theme);
+        let offset = (PAD, PAD - scroll);
+        let mut ops = controls::draw(&self.laid, self.hover, self.focus, offset, radius, theme);
+        if let Some(drag) = &self.slider {
+            drag.preview(&self.laid, &mut ops, offset, theme);
+        }
         if self.laid.height > viewport {
             let thumb = (viewport * viewport / self.laid.height).max(16.0).min(viewport);
             let y = PAD + (viewport - thumb) * scroll / (self.laid.height - viewport);
@@ -287,9 +297,49 @@ impl Popover {
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
         match event {
             WindowEvent::Activated(false) => Request::Close { lost_focus: true },
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
+                self.slider = self
+                    .hit_at(x, y)
+                    .and_then(|i| controls::SliderDrag::begin(&self.laid, i, x as f32 / self.scale() - PAD));
+                if self.slider.is_some() {
+                    self.window.capture();
+                    let _ = self.paint(env, theme);
+                }
+                Request::Nothing
+            }
+            WindowEvent::Click { button: MouseButton::Left, x, y } if let Some(drag) = self.slider.take() => {
+                self.window.release_capture();
+                self.hover = self.hit_at(x, y);
+                if !drag.is_timeline(&self.laid) {
+                    let _ = self.paint(env, theme);
+                }
+                match drag.finish(&self.laid, x as f32 / self.scale() - PAD) {
+                    Some(action) => self.run(env, action),
+                    None => Request::Nothing,
+                }
+            }
+            WindowEvent::CaptureLost | WindowEvent::Key { vk: VK_ESCAPE, .. } | WindowEvent::MouseDown { .. }
+                if self.slider.take().is_some() =>
+            {
+                self.window.release_capture();
+                let _ = self.paint(env, theme);
+                Request::Nothing
+            }
+            WindowEvent::Hover { .. } | WindowEvent::Wheel { .. } | WindowEvent::Key { .. } | WindowEvent::Char(_)
+                if self.slider.is_some() =>
+            {
+                Request::Nothing
+            }
             WindowEvent::MouseMove { x, y } => {
                 let origin = self.rect();
                 self.pointer = Some((origin.x + x, origin.y + y));
+                let at = x as f32 / self.scale() - PAD;
+                if let Some(drag) = &mut self.slider {
+                    if drag.move_to(at) {
+                        let _ = self.paint(env, theme);
+                    }
+                    return Request::Nothing;
+                }
                 let hover = self.hit_at(x, y);
                 if hover != self.hover {
                     let before = self.item(self.hover).map(|(key, _)| key);

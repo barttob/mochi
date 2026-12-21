@@ -117,9 +117,15 @@ fn track(state: &MediaState, position: Option<u64>) -> Node {
         Some(Node::Row { children: buttons.collect(), gap: Some(10.0) })
     };
     if let (Some(value), Some(duration)) = (logic::seek_fraction(state, position), state.duration_ms) {
-        children.push(Node::Slider { value, command: "media.seek".into(), label: "Position".into(), width: LINE });
-        let elapsed = logic::clock(position.unwrap_or(0).min(duration));
-        let end = logic::clock(duration);
+        children.push(Node::Slider {
+            value,
+            command: "media.seek".into(),
+            label: "Position".into(),
+            width: LINE,
+            duration_ms: Some(duration),
+        });
+        let elapsed = mochi_ui::controls::clock(position.unwrap_or(0).min(duration));
+        let end = mochi_ui::controls::clock(duration);
         let side = 92.0;
         children.push(Node::Row {
             children: vec![

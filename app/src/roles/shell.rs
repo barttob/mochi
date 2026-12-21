@@ -692,8 +692,15 @@ impl Controller {
             }
             "media.seek" => {
                 match arg.and_then(|a| a.parse::<f32>().ok()) {
-                    Some(fraction) => media(ServiceCommand::MediaSeek(fraction.clamp(0.0, 1.0))),
-                    None => eprintln!("mochi: media.seek needs a position from 0 to 1"),
+                    Some(fraction) if fraction.is_finite() => {
+                        media(ServiceCommand::MediaSeek(fraction.clamp(0.0, 1.0)));
+                        // Windows can keep reporting the pre-seek timeline for several seconds.
+                        let seek = Event::Command(invocation);
+                        self.host.event(&seek);
+                        self.blob.event(&seek);
+                        return;
+                    }
+                    _ => eprintln!("mochi: media.seek needs a position from 0 to 1"),
                 }
                 Ok(())
             }

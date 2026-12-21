@@ -192,6 +192,15 @@ pub(crate) fn lay_out(app: &dyn App, width: f32, height: f32, theme: &Theme, mea
     (laid, scroll)
 }
 
+#[derive(Clone, Copy)]
+struct Dragging {
+    index: usize,
+    /// Offset from the item's top left to the press, in DIPs.
+    grab: (f32, f32),
+    /// Window position of the lifted item's top left, in DIPs, independent of scrolling.
+    origin: (f32, f32),
+}
+
 struct Kit<A> {
     app: A,
     theme: Theme,
@@ -210,7 +219,7 @@ struct Kit<A> {
     /// The control under the pointer when the left button went down, and where.
     press: Option<(usize, i32, i32)>,
     /// The item being dragged; `hover` is then the item it would be dropped on.
-    dragging: Option<usize>,
+    dragging: Option<Dragging>,
 }
 
 /// Runs `app` in a new window until it closes.
@@ -360,16 +369,17 @@ impl<A: App> Kit<A> {
         let radius = (self.theme.radius * 0.6).round();
         let palette = &self.theme.palette;
         let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, PAD), radius, &self.theme);
-        if let Some(hit) = self.dragging.and_then(|i| self.laid.hits.get(i)) {
-            let rect = hit.rect.offset(PAD, PAD).inset(-1.0);
-            ops.push(DrawOp::Stroke { rect, radius, colour: palette.accent, width: 2.0 });
-        }
         if self.scroll.limit() > 0.0 {
             let track = self.scroll.viewport;
             let thumb = (track * track / self.scroll.height).max(24.0).min(track);
             let y = (track - thumb) * self.scroll.top / self.scroll.limit();
             let rect = RectF::new(w as f32 / s - PAD / 2.0, PAD + y, 4.0, thumb);
             ops.push(DrawOp::Fill { rect, radius: 2.0, colour: palette.text_muted });
+        }
+        if let Some(drag) = self.dragging {
+            let rect = self.laid.hits[drag.index].rect;
+            let offset = (drag.origin.0 - rect.x, drag.origin.1 - rect.y);
+            ops.extend(mochi_ui::preview::item(&self.laid.ops, rect, offset, radius, &self.theme));
         }
         self.painter.draw(&self.surface, &ops, s)
     }
@@ -407,21 +417,27 @@ impl<A: App> Kit<A> {
     /// shows where it would land.
     fn drag_to(&mut self, x: i32, y: i32) {
         let Some((index, px, py)) = self.press else { return };
-        if self.dragging.is_none() {
-            let far = (DRAG_START * self.scale()) as i32;
+        let scale = self.scale();
+        let grab = if let Some(drag) = self.dragging {
+            drag.grab
+        } else {
+            let far = (DRAG_START * scale) as i32;
             if (x - px).abs() < far && (y - py).abs() < far {
                 return;
             }
-            self.dragging = Some(index);
             self.window.capture();
-        }
-        self.hover = self.item_at(x, y).filter(|&i| Some(i) != self.dragging);
+            let rect = self.laid.hits[index].rect;
+            (px as f32 / scale - PAD - rect.x, py as f32 / scale - PAD - rect.y)
+        };
+        let origin = (x as f32 / scale - grab.0, y as f32 / scale - grab.1);
+        self.dragging = Some(Dragging { index, grab, origin });
+        self.hover = self.item_at(x, y).filter(|&i| i != index);
         let _ = self.paint();
     }
 
     /// The left button went up after a drag: drops the item on the one under the pointer, if any.
     fn drop_at(&mut self, x: i32, y: i32) -> Flow {
-        let from = self.dragging.and_then(|i| self.item_key(i));
+        let from = self.dragging.and_then(|drag| self.item_key(drag.index));
         let onto = self.item_at(x, y).and_then(|i| self.item_key(i));
         self.cancel_drag();
         match (from, onto) {

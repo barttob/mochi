@@ -132,6 +132,7 @@ struct Inner {
     start: Instant,
     /// A draggable control pressed, and where (window pixels), until the pointer moves far enough to drag it.
     press: Option<(usize, i32, i32)>,
+    slider: Option<controls::SliderDrag>,
     /// A drag to start once the window event that began it has been handled.
     drag: Option<(Window, Drag)>,
     /// Opened because something is being dragged over it: closes if it leaves without a drop.
@@ -177,6 +178,7 @@ impl Blob {
                 drawn: None,
                 start: Instant::now(),
                 press: None,
+                slider: None,
                 drag: None,
                 by_drop: false,
             }),
@@ -702,6 +704,9 @@ impl Inner {
         self.press = None;
         self.focus = None;
         if let Some(island) = &self.island {
+            if self.slider.take().is_some() {
+                island.window.release_capture();
+            }
             island.window.set_activatable(false);
         }
         if let Some(previous) = self.previous.take()
@@ -786,6 +791,12 @@ impl Inner {
         let height = (boxed.height * s).round().max(1.0);
         let radius = boxed.radius * s;
         self.focus = controls::remap_focus(&self.laid, &laid, self.focus);
+        if self.slider.as_mut().is_some_and(|drag| fade || !drag.remap(&self.laid, &laid)) {
+            self.slider = None;
+            if let Some(island) = &self.island {
+                island.window.release_capture();
+            }
+        }
         self.hover = self
             .hover
             .filter(|&i| !fade && self.laid.hits.get(i).zip(laid.hits.get(i)).is_some_and(|(a, b)| a.rect == b.rect));
@@ -824,14 +835,12 @@ impl Inner {
     }
 
     fn ops(&self, mode: Mode) -> Vec<DrawOp> {
-        let mut ops = controls::draw(
-            &self.laid,
-            self.hover,
-            self.focus,
-            (self.offset.0, self.offset.1 - self.viewport.top),
-            (self.theme.radius * 0.6).round(),
-            &self.theme,
-        );
+        let offset = (self.offset.0, self.offset.1 - self.viewport.top);
+        let radius = (self.theme.radius * 0.6).round();
+        let mut ops = controls::draw(&self.laid, self.hover, self.focus, offset, radius, &self.theme);
+        if let Some(drag) = &self.slider {
+            drag.preview(&self.laid, &mut ops, offset, &self.theme);
+        }
         ops.extend(view::rim(self.rim, self.radius, mode, self.pointer_inside, &self.theme));
         if let Some(rect) = self.viewport.thumb(self.offset.0 + self.laid.width + 5.0) {
             ops.push(DrawOp::Fill { rect, radius: 1.5, colour: self.theme.palette.text_muted });
@@ -960,11 +969,45 @@ impl Inner {
         }
         let hidden_style = self.config.as_ref().is_some_and(|c| c.style == BlobStyle::Hidden);
         let open_on_hover = self.config.as_ref().is_some_and(|c| c.open_on_hover);
-        let window = self.island.as_ref().map(|i| i.window).expect("checked above");
+        let island = self.island.as_ref().expect("checked above");
+        let window = island.window;
+        let local_x = |x: i32| (x - island.boxed.x) as f32 / island.placement.scale - self.offset.0;
         match event {
             WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
-                self.press = self.hit_at(x, y).filter(|&i| self.laid.hits[i].drag.is_some()).map(|i| (i, x, y));
+                let hit = self.hit_at(x, y);
+                self.press = hit.filter(|&i| self.laid.hits[i].drag.is_some()).map(|i| (i, x, y));
+                self.slider = hit.and_then(|i| controls::SliderDrag::begin(&self.laid, i, local_x(x)));
+                if self.slider.is_some() {
+                    if self.by_hover {
+                        self.open_at(None, false);
+                    }
+                    window.capture();
+                    self.repaint();
+                }
             }
+            WindowEvent::MouseMove { x, .. } if let Some(drag) = &mut self.slider => {
+                if drag.move_to(local_x(x)) {
+                    self.repaint();
+                }
+            }
+            WindowEvent::Click { button: MouseButton::Left, x, y } if let Some(drag) = self.slider.take() => {
+                window.release_capture();
+                self.hover = self.hit_at(x, y);
+                if !drag.is_timeline(&self.laid) {
+                    self.repaint();
+                }
+                if let Some(action) = drag.finish(&self.laid, local_x(x)) {
+                    self.emit(Outgoing::Action(action));
+                }
+            }
+            WindowEvent::CaptureLost | WindowEvent::Key { vk: VK_ESCAPE, .. } | WindowEvent::MouseDown { .. }
+                if self.slider.take().is_some() =>
+            {
+                window.release_capture();
+                self.repaint();
+            }
+            WindowEvent::Hover { .. } | WindowEvent::Wheel { .. } | WindowEvent::Key { .. } | WindowEvent::Char(_)
+                if self.slider.is_some() => {}
             WindowEvent::MouseMove { x, y } if self.dragged_far(x, y) => {
                 if let Some((index, ..)) = self.press.take()
                     && let Some(drag) = self.laid.hits.get(index).and_then(|h| h.drag.clone())

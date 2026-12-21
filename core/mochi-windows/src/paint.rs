@@ -250,6 +250,32 @@ pub fn render_png(
     let _com = Com::init();
     let width = (width_dips * scale).round().max(1.0) as u32;
     let height = (height_dips * scale).round().max(1.0) as u32;
+    let (wic, straight) = render_bitmap(ops, width, height, scale, background)?;
+    let stream = unsafe { wic.CreateStream()? };
+    unsafe { stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)? };
+    let encoder = unsafe { wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())? };
+    unsafe { encoder.Initialize(&stream, WICBitmapEncoderNoCache)? };
+    let mut frame = None;
+    let mut options = None;
+    unsafe { encoder.CreateNewFrame(&mut frame, &mut options)? };
+    let frame = frame.ok_or(windows::core::Error::from(E_POINTER))?;
+    unsafe { frame.Initialize(options.as_ref())? };
+    unsafe { frame.SetSize(width, height)? };
+    let mut format = GUID_WICPixelFormat32bppBGRA;
+    unsafe { frame.SetPixelFormat(&mut format)? };
+    unsafe { frame.WriteSource(&straight, std::ptr::null())? };
+    unsafe { frame.Commit()? };
+    unsafe { encoder.Commit() }
+}
+
+/// A straight-alpha BGRA image for PNG encoding or the shell's drag helper. Dimensions are in pixels.
+pub(crate) fn render_bitmap(
+    ops: &[DrawOp],
+    width: u32,
+    height: u32,
+    scale: f32,
+    background: Option<Rgba>,
+) -> crate::Result<(IWICImagingFactory, IWICFormatConverter)> {
     let mut icons = Icons::new()?;
     let bitmap =
         unsafe { icons.wic.CreateBitmap(width, height, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)? };
@@ -278,21 +304,7 @@ pub fn render_png(
     painted.and(ended)?;
 
     let straight = convert(&icons.wic, &bitmap, &GUID_WICPixelFormat32bppBGRA)?;
-    let stream = unsafe { icons.wic.CreateStream()? };
-    unsafe { stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)? };
-    let encoder = unsafe { icons.wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())? };
-    unsafe { encoder.Initialize(&stream, WICBitmapEncoderNoCache)? };
-    let mut frame = None;
-    let mut options = None;
-    unsafe { encoder.CreateNewFrame(&mut frame, &mut options)? };
-    let frame = frame.ok_or(windows::core::Error::from(E_POINTER))?;
-    unsafe { frame.Initialize(options.as_ref())? };
-    unsafe { frame.SetSize(width, height)? };
-    let mut format = GUID_WICPixelFormat32bppBGRA;
-    unsafe { frame.SetPixelFormat(&mut format)? };
-    unsafe { frame.WriteSource(&straight, std::ptr::null())? };
-    unsafe { frame.Commit()? };
-    unsafe { encoder.Commit() }
+    Ok((icons.wic, straight))
 }
 
 /// The one drawing routine behind both `Painter::draw` and `render_png`. `origin` and `size` are in DIPs of the
