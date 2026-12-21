@@ -3,7 +3,7 @@
 
 use mochi_bits::resolve::resolve;
 use mochi_core::command::is_command;
-use mochi_core::config::{BLOB, BarConfig, BlobStyle, Config, Edge, PuffPosition, Rail, Surface, UpdateCheck};
+use mochi_core::config::{BLOB, BarConfig, BlobStyle, Config, Edge, PuffPosition, Rail, Screens, Surface, UpdateCheck};
 use mochi_core::edit;
 use mochi_core::events::PuffKind;
 use mochi_core::hotkey::Hotkey;
@@ -164,6 +164,7 @@ pub enum Choice {
     BlobStyle,
     Edge,
     BlobEdge,
+    Screens,
     MaxWidth,
     Thickness,
     Margin,
@@ -199,7 +200,7 @@ impl Choice {
     pub const GLOBAL_ONLY: [Self; 3] = [Self::PillRadius, Self::Gap, Self::FontSize];
 
     pub fn all() -> impl Iterator<Item = Self> {
-        Self::STYLE.into_iter().chain([Self::Rail]).chain(Self::TARGETED).chain(Self::GLOBAL_ONLY)
+        Self::STYLE.into_iter().chain([Self::Screens, Self::Rail]).chain(Self::TARGETED).chain(Self::GLOBAL_ONLY)
     }
 
     pub fn numeric(self) -> bool {
@@ -235,6 +236,7 @@ impl Choice {
             Self::BlobStyle => &["pill", "notch", "hidden"],
             Self::Edge => &["top", "bottom", "left", "right"],
             Self::BlobEdge => &["top", "bottom"],
+            Self::Screens => &["all", "main"],
             Self::MaxWidth => &["full", "1200", "1440", "1920"],
             Self::Thickness => &["32", "36", "44", "52"],
             Self::Margin => &["0", "4", "8", "12"],
@@ -295,6 +297,11 @@ impl Choice {
             }
             .into(),
             Self::BlobEdge => if *config.blob.edge.get_ref() == Edge::Bottom { "bottom" } else { "top" }.into(),
+            Self::Screens => match main_bar(config).map_or(Screens::All, |(_, bar)| bar.screens) {
+                Screens::All => "all",
+                Screens::Main => "main",
+            }
+            .into(),
             Self::Edge => match main_bar(config).map_or(Edge::Top, |(_, bar)| bar.edge) {
                 Edge::Top => "top",
                 Edge::Bottom => "bottom",
@@ -334,6 +341,7 @@ impl Choice {
             Self::Surface => ("glaze".into(), "surface"),
             Self::BlobStyle => ("blob".into(), "style"),
             Self::Edge => (main_table(config), "edge"),
+            Self::Screens => (main_table(config), "screens"),
             Self::BlobEdge => ("blob".into(), "edge"),
             Self::MaxWidth => (main_table(config), "max_width"),
             Self::Thickness => (main_table(config), "thickness"),
@@ -910,6 +918,19 @@ mod tests {
         let (_, c) = run(&out, Edit::Blob(true));
         assert!(blob_on(&c));
         assert_eq!(Choice::BlobEdge.current(&c), "bottom");
+    }
+
+    #[test]
+    fn monitor_choice_changes_only_the_main_bar() {
+        let text = "[bar.main]\nedge = \"left\"\n[bar.extra]\ncentre = []\n";
+        let (text, c) = run(text, Edit::Choice(Choice::Screens, "main".into()));
+        assert_eq!(c.bar["main"].screens, Screens::Main);
+        assert_eq!(c.bar["extra"].screens, Screens::All);
+        assert_eq!(c.bar["main"].edge, Edge::Left);
+        let (_, c) = run(&text, Edit::Choice(Choice::Screens, "all".into()));
+        assert_eq!(c.bar["main"].screens, Screens::All);
+        let (_, c) = run(&text, Edit::Reset(Setting::Choice(Choice::Screens)));
+        assert_eq!(c.bar["main"].screens, Screens::All);
     }
 
     #[test]

@@ -133,7 +133,7 @@ impl<'a> Page<'a> {
                 | Choice::Radius
                 | Choice::Rail => glyph::TRAY,
                 Choice::PuffPosition => glyph::BELL,
-                Choice::Colour => return None,
+                Choice::Colour | Choice::Screens => return None,
             };
             let columns = if choice == Choice::BorderColour { 2 } else { 4 };
             let height = 2.0 + 32.0 * choice.options().len().div_ceil(columns) as f32;

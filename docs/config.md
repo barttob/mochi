@@ -13,7 +13,7 @@ One table per Bar. Without any, there is one Bar called `main` with the defaults
 | Option | Default | Values |
 | --- | --- | --- |
 | `edge` | `"top"` | `top`, `bottom`, `left`, `right` |
-| `screens` | `"all"` | `all`, `main` |
+| `screens` | `"all"` | `all` shows the Bar on every monitor; `main` shows it only on the Windows primary monitor. In Tune, choose **Bar layout → Bar monitors → Main only**. |
 | `left`, `centre`, `right` | `["window"]`, `["blob"]`, `["system", "clock", "power"]` | Bit ids, and `blob` for the Blob's place |
 | `rail` | `"transparent"` | `transparent`, `solid`, `glass`: what is drawn behind the whole Bar |
 | `reserve` | `true` | `true` keeps maximised windows out of the Bar's space; `false` lets them go under it |
@@ -199,7 +199,7 @@ settings window in its own process. It has these sections:
 
 - **General:** start at sign-in, daily update checks, and Edit mochi.toml.
 - **Elements:** the Blob, its tabs, Puff, Pop and the Bar's Bits on or off.
-- **Bar layout:** the main Bar's zones with each Bit as it looks (sample data). Drag a Bit onto another to put it
+- **Bar layout:** choose which monitors show the main Bar and arrange its zones with sample data. Drag a Bit onto another to put it
   in front of it, or onto a zone's **+** to put it at the end; or select it and use the arrows or Remove; the
   buttons below add Bits that are not on the Bar.
 - **Style:** colour, surface, Blob style, Bar edge, Blob edge for side Bars, maximum width, height, margin and corner radius, Puff position, motion.

@@ -345,6 +345,7 @@ fn choice_id(choice: Choice) -> &'static str {
         Choice::FontSize => "font-size",
         Choice::BlobStyle => "blob-style",
         Choice::Edge => "edge",
+        Choice::Screens => "screens",
         Choice::BlobEdge => "blob-edge",
         Choice::MaxWidth => "max-width",
         Choice::Thickness => "thickness",
@@ -373,6 +374,7 @@ fn choice_label(choice: Choice) -> &'static str {
         Choice::FontSize => "Font size",
         Choice::BlobStyle => "Blob style",
         Choice::Edge => "Bar edge",
+        Choice::Screens => "Bar monitors",
         Choice::BlobEdge => "Blob edge",
         Choice::MaxWidth => "Max width",
         Choice::Thickness => "Bar height",
@@ -1043,11 +1045,29 @@ impl Settings {
             out.push(titled("Bar layout", Vec::new(), Some(&reset)));
         }
         let node = Node::Column { children: out, gap: Some(8.0), align: mochi_ui::Align::Start };
-        vec![Entry {
-            words: "bar layout zones left centre right drag move add remove bits preview order".into(),
-            node,
-            tall: Some("Bar layout"),
-        }]
+        let monitors = Choice::Screens;
+        let current = monitors.current(&self.config);
+        let mut row = vec![Node::text(choice_label(monitors)).bold().into()];
+        for &value in monitors.options() {
+            let label = if value == "main" { "Main only" } else { "All" };
+            row.push(labelled_button(
+                label,
+                format!("Bar monitors: {label}"),
+                set(&Edit::Choice(monitors, value.into())),
+                current == value,
+            ));
+        }
+        if let Some(reset) = self.reset(Setting::Choice(monitors)) {
+            row.push(button("Reset", set(&Edit::Reset(reset)), false));
+        }
+        vec![
+            Entry::new("bar monitors screens displays primary main only all", Node::row(row)),
+            Entry {
+                words: "bar layout zones left centre right drag move add remove bits preview order".into(),
+                node,
+                tall: Some("Bar layout"),
+            },
+        ]
     }
 
     fn effect_targets(&self, filter: &str) -> impl Iterator<Item = (EffectTarget, String)> {
