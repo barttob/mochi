@@ -53,9 +53,11 @@ impl KeyInput {
 pub enum Shortcut {
     /// Win pressed and released with no other key in between.
     WinTap,
-    /// Tab pressed while Alt is held; `reverse` when Shift is held too.
+    /// Tab pressed while Alt is held; `reverse` when Shift is held too, `sticky` when Ctrl is (Ctrl+Alt+Tab keeps
+    /// the switcher open after Alt is released).
     AltTab {
         reverse: bool,
+        sticky: bool,
     },
     /// Alt released after one or more `AltTab`: switch to the chosen window.
     AltTabCommit,
@@ -109,6 +111,8 @@ enum Switcher {
     Idle,
     Active,
     Cancelled,
+    /// Given to Windows' own switcher: Tab, Escape and Alt's release pass until Alt is released.
+    HandedOver,
 }
 
 /// Tracks modifier state across key events. Fed only from the hook thread.
@@ -147,6 +151,14 @@ impl KeyMachine {
         }
     }
 
+    /// Stops catching the Alt+Tab under way, so Windows' own switcher gets its keys until Alt is released. Does
+    /// nothing when no Alt+Tab is under way.
+    pub fn hand_over(&mut self) {
+        if self.switcher == Switcher::Active {
+            self.switcher = Switcher::HandedOver;
+        }
+    }
+
     pub fn feed(&mut self, key: KeyInput) -> (Verdict, Option<Shortcut>) {
         let KeyInput { vk: code, down } = key;
         let slot = usize::from(code & 0xFF);
@@ -179,9 +191,15 @@ impl KeyMachine {
                 let number = if code == vk::DIGIT_0 { 10 } else { (code - vk::DIGIT_0) as u8 };
                 (Verdict::Swallow, Some(Shortcut::WinNumber { number, shift: self.shift_down }))
             }
-            vk::TAB if down && self.alt_down && !self.win_down && self.policy.catch_alt_tab => {
+            vk::TAB
+                if down
+                    && self.alt_down
+                    && !self.win_down
+                    && self.policy.catch_alt_tab
+                    && self.switcher != Switcher::HandedOver =>
+            {
                 self.switcher = Switcher::Active;
-                (Verdict::Swallow, Some(Shortcut::AltTab { reverse: self.shift_down }))
+                (Verdict::Swallow, Some(Shortcut::AltTab { reverse: self.shift_down, sticky: self.ctrl_down }))
             }
             vk::ESCAPE if down && self.switcher == Switcher::Active => {
                 self.switcher = Switcher::Cancelled;
@@ -234,7 +252,7 @@ impl KeyMachine {
         }
         let switcher = std::mem::replace(&mut self.switcher, Switcher::Idle);
         match switcher {
-            Switcher::Idle => (Verdict::Pass, None),
+            Switcher::Idle | Switcher::HandedOver => (Verdict::Pass, None),
             Switcher::Active => (Verdict::MaskedRelease, Some(Shortcut::AltTabCommit)),
             Switcher::Cancelled => (Verdict::MaskedRelease, None),
         }
@@ -290,11 +308,11 @@ mod tests {
             out,
             [
                 (Pass, None),
-                (Swallow, Some(Shortcut::AltTab { reverse: false })),
+                (Swallow, Some(Shortcut::AltTab { reverse: false, sticky: false })),
                 (Swallow, None),
                 (Pass, None),
-                (Swallow, Some(Shortcut::AltTab { reverse: true })),
-                (Swallow, Some(Shortcut::AltTab { reverse: true })),
+                (Swallow, Some(Shortcut::AltTab { reverse: true, sticky: false })),
+                (Swallow, Some(Shortcut::AltTab { reverse: true, sticky: false })),
                 (Swallow, None),
                 (Pass, None),
                 (MaskedRelease, Some(Shortcut::AltTabCommit)),
@@ -319,6 +337,39 @@ mod tests {
         assert_eq!(out[3], (Swallow, Some(Shortcut::AltTabCancel)));
         assert_eq!(out[4], (Swallow, None));
         assert_eq!(out[5], (MaskedRelease, None));
+    }
+
+    #[test]
+    fn ctrl_alt_tab_is_sticky() {
+        let mut m = KeyMachine::new(KeyPolicy::SWITCHING);
+        let out = run(&mut m, &[K::down(vk::LCONTROL), K::down(vk::LMENU), K::down(vk::TAB)]);
+        assert_eq!(out[2], (Swallow, Some(Shortcut::AltTab { reverse: false, sticky: true })));
+    }
+
+    #[test]
+    fn handed_over_alt_tab_reaches_windows_until_alt_is_released() {
+        let mut m = KeyMachine::new(KeyPolicy::SWITCHING);
+        let out = run(&mut m, &[K::down(vk::LMENU), K::down(vk::TAB)]);
+        assert_eq!(out[1], (Swallow, Some(Shortcut::AltTab { reverse: false, sticky: false })));
+        m.hand_over();
+        let out = run(
+            &mut m,
+            &[
+                // The Tab whose press Mochi took: its release stays Mochi's.
+                K::up(vk::TAB),
+                K::down(vk::TAB),
+                K::up(vk::TAB),
+                K::down(vk::ESCAPE),
+                K::up(vk::ESCAPE),
+                K::up(vk::LMENU),
+            ],
+        );
+        assert_eq!(out, [(Swallow, None), (Pass, None), (Pass, None), (Pass, None), (Pass, None), (Pass, None)]);
+        // The next Alt+Tab is caught again; handing over with none under way changes nothing.
+        m.hand_over();
+        let out = run(&mut m, &[K::down(vk::LMENU), K::down(vk::TAB), K::up(vk::TAB), K::up(vk::LMENU)]);
+        assert_eq!(out[1].1, Some(Shortcut::AltTab { reverse: false, sticky: false }));
+        assert_eq!(out[3], (MaskedRelease, Some(Shortcut::AltTabCommit)));
     }
 
     #[test]

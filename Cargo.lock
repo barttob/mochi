@@ -32,6 +32,7 @@ dependencies = [
  "mochi-bits",
  "mochi-blob",
  "mochi-core",
+ "mochi-flip",
  "mochi-fresh",
  "mochi-glaze",
  "mochi-pop",
@@ -80,6 +81,16 @@ version = "0.0.1"
 dependencies = [
  "serde",
  "toml",
+]
+
+[[package]]
+name = "mochi-flip"
+version = "0.0.1"
+dependencies = [
+ "mochi-core",
+ "mochi-glaze",
+ "mochi-ui",
+ "mochi-windows",
 ]
 
 [[package]]

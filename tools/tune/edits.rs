@@ -60,6 +60,8 @@ pub enum Edit {
     Puff(bool),
     /// Pop, the launcher: `[pop] enabled`.
     Pop(bool),
+    /// Flip, the window switcher: `[flip] enabled`.
+    Flip(bool),
     /// One of `BAR_BITS` on the main Bar.
     BarBit(String, bool),
     Choice(Choice, String),
@@ -114,6 +116,7 @@ pub enum Setting {
     Tabs,
     Puff,
     Pop,
+    Flip,
     Choice(Choice),
     Motion,
     DailyCheck,
@@ -434,6 +437,7 @@ fn owned(config: &Config, scope: &Scope, target: &EffectTarget, setting: &Settin
         Setting::Tabs => ["bits", "priority", "mute"].iter().map(|k| (scope.table("blob"), k.to_string())).collect(),
         Setting::Puff => one("puff", "show"),
         Setting::Pop => one("pop", "enabled"),
+        Setting::Flip => one("flip", "enabled"),
         Setting::Choice(choice) => {
             let (table, key) = choice.place(config, target);
             one(&table, key)
@@ -633,6 +637,9 @@ fn edited(
         Edit::Pop(on) if config.pop.enabled == *on => text.to_string(),
         Edit::Pop(true) if everyday && base.flavour_name() == "mochi" => edit::remove(text, "pop", "enabled"),
         Edit::Pop(on) => edit::set(text, &scope.table("pop"), "enabled", if *on { "true" } else { "false" }),
+        Edit::Flip(on) if config.flip.enabled == *on => text.to_string(),
+        Edit::Flip(true) if everyday && base.flavour_name() == "mochi" => edit::remove(text, "flip", "enabled"),
+        Edit::Flip(on) => edit::set(text, &scope.table("flip"), "enabled", if *on { "true" } else { "false" }),
         Edit::BarBit(id, true) if bar_bit_on(config, id) => text.to_string(),
         Edit::BarBit(id, true) => {
             if id == "window" {
@@ -832,6 +839,10 @@ mod tests {
         assert!(!c.pop.enabled);
         let (_, c) = run(&text, Edit::Pop(true));
         assert_eq!(c.pop, Config::default().pop);
+        let (text, c) = run("", Edit::Flip(false));
+        assert!(!c.flip.enabled);
+        let (_, c) = run(&text, Edit::Flip(true));
+        assert_eq!(c.flip, Config::default().flip);
         let (_, c) = run("", Edit::BarBit("clock".into(), false));
         assert_eq!(zone(&c, "right"), ["system", "power"]);
         assert_eq!(zone(&c, "left"), ["window"], "other zones keep their defaults");

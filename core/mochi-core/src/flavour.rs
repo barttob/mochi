@@ -279,7 +279,7 @@ pub fn export(text: &str, name: &str, description: &str) -> Result<Flavour, Conf
             changes.insert(key.into(), Value::Table(own.clone()));
         }
     };
-    for key in ["glaze", "blob", "puff", "pop", "bit", "keys"] {
+    for key in ["glaze", "blob", "puff", "pop", "flip", "bit", "keys"] {
         if let Some(Value::Table(own)) = settings.get(key) {
             over(key, own);
         }

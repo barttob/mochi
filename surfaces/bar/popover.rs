@@ -14,8 +14,8 @@ use mochi_windows::paint::Surface;
 use mochi_windows::window::{MouseButton, Window, WindowEvent, WindowKind, WindowSpec};
 
 use crate::geometry;
-use crate::peek::Previews;
 use crate::{Env, Target};
+use mochi_windows::thumbnails::Previews;
 
 /// Space between the popover's edge and its content, DIPs.
 const PAD: f32 = 14.0;

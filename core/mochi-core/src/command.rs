@@ -55,6 +55,8 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("pop.open", "Open Pop, the launcher, or close it when open; argument: text to start with, such as `>`"),
     ("pop.close", "Close Pop"),
     ("pop.forget", "Stop suggesting a result Pop learned: argument is its key"),
+    ("flip.open", "Open Flip, the window switcher, staying open until a window is picked; or close it when open"),
+    ("flip.close", "Close Flip without switching"),
     ("ai.codex.login", "Sign in with Codex in the browser and enable background usage checks"),
     ("ai.codex.connect", "Enable background usage checks with the current Codex sign-in"),
     ("ai.codex.disconnect", "Stop background usage checks without signing out of Codex"),

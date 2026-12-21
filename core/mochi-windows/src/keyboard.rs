@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -58,6 +58,8 @@ pub enum HookEvent {
 struct Shared {
     callbacks: AtomicU64,
     stall_next_ms: AtomicU32,
+    /// `KeyboardHook::hand_over` asked to give the Alt+Tab under way to Windows; the next key event does.
+    hand_over: AtomicBool,
 }
 
 struct HookState {
@@ -96,6 +98,16 @@ impl KeyboardHook {
     /// Key events the hook has been called for, including ones it let through.
     pub fn callbacks(&self) -> u64 {
         self.shared.callbacks.load(Ordering::Relaxed)
+    }
+
+    /// Gives the Alt+Tab under way to Windows' own switcher: presses Tab for it (Alt is still held), and lets the
+    /// following Tab, Escape and Alt release through. Does nothing once Alt is up. Any thread may call it.
+    pub fn hand_over(&self) {
+        if !crate::window::key_down(vk::MENU) {
+            return;
+        }
+        self.shared.hand_over.store(true, Ordering::SeqCst);
+        send(&[key_input(vk::TAB, false, false, MARK), key_input(vk::TAB, true, false, MARK)]);
     }
 
     /// Makes the next callback block for `ms`, as a hung hook would. For recovery experiments only.
@@ -234,6 +246,9 @@ fn handle(info: &KBDLLHOOKSTRUCT, message: u32) -> bool {
             thread::sleep(Duration::from_millis(u64::from(stall)));
         }
 
+        if state.shared.hand_over.swap(false, Ordering::SeqCst) {
+            state.machine.hand_over();
+        }
         let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         let key = KeyInput { vk: info.vkCode as u16, down };
         let (verdict, shortcut) = state.machine.feed(key);

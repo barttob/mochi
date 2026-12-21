@@ -703,6 +703,46 @@ pub struct PopSettings {
     pub bits: Vec<String>,
 }
 
+/// A window Flip offers, as the Flip service lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlipWindow {
+    /// The window handle, as the argument of the `window.*` commands.
+    pub id: isize,
+    pub title: String,
+    /// What people call its app, e.g. `Visual Studio Code`; empty when unknown.
+    pub app: String,
+    pub icon: Option<IconRef>,
+    pub minimised: bool,
+    /// Kept above other windows (`window.pin`).
+    pub topmost: bool,
+    /// On another virtual desktop; switching to it moves to that desktop.
+    pub elsewhere: bool,
+}
+
+/// What the Flip service tells Flip: the keyboard hook's Alt+Tab, and the windows to show. News, not state.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FlipNews {
+    /// Alt+Tab was pressed (or `flip.open` asked): the windows, the most recently used first. `reverse` starts at
+    /// the last window instead of the second; `sticky` stays open after Alt is released (Ctrl+Alt+Tab,
+    /// `flip.open`). `at` is when the key was pressed.
+    Open { windows: Vec<FlipWindow>, reverse: bool, sticky: bool, at: std::time::Instant },
+    /// Tab again (`reverse` with Shift) while Alt is held.
+    Step { reverse: bool },
+    /// Alt was released: switch to the window chosen.
+    Commit,
+    /// Escape while Alt is held, or the switch went to Windows: close without switching.
+    Cancel,
+}
+
+/// What the Flip service lists, from `[flip]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FlipSettings {
+    /// Windows on every virtual desktop, not only the one shown.
+    pub all_desktops: bool,
+    /// Only windows on the screen of the window in front.
+    pub this_screen: bool,
+}
+
 /// Where a Custom Bit's text comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -809,6 +849,9 @@ pub enum Need {
     Display,
     /// `Event::Pop` for each `ServiceCommand::PopQuery`: Pop's app, browser and file index and its answers.
     Pop(PopSettings),
+    /// `Event::Flip` for each Alt+Tab, which the keyboard hook takes from Windows, and for each
+    /// `ServiceCommand::FlipList`. Follows which window was used last.
+    Flip(FlipSettings),
     /// `Event::Pings` at start and whenever a notification arrives or goes, or a rule changes. Keeps the newest
     /// `keep` past notifications as history; `save` keeps it on disk, encrypted for the user, between runs (rules
     /// are always kept).
@@ -941,6 +984,12 @@ pub enum ServiceCommand {
     },
     /// Forget the picks of a result.
     PopForget(String),
+    /// List the windows for Flip, staying open (`flip.open`).
+    FlipList,
+    /// Flip received the windows of an Alt+Tab; without this soon after, the service gives the Alt+Tab to Windows.
+    FlipAck,
+    /// Flip cannot show: give the Alt+Tab under way to Windows' own switcher.
+    FlipHandOver,
     /// Remove a notification from Windows' notification centre; it stays in the history.
     PingDismiss(u64),
     /// Remove every notification from Windows' notification centre; they stay in the history.
@@ -1006,6 +1055,8 @@ pub enum Event {
     Display(DisplayState),
     /// Pop's results for a query; answers, not state.
     Pop(PopResults),
+    /// Alt+Tab and the windows Flip shows; news, not state.
+    Flip(FlipNews),
     Pings(PingsState),
     /// A focus session (the Timers Bit) is in its focus phase (true) or not; the controller sends it on change.
     Focus(bool),
@@ -1034,7 +1085,12 @@ impl Event {
             Event::Display(_) => "display".into(),
             Event::Pings(_) => "pings".into(),
             Event::Focus(_) => "focus".into(),
-            Event::JumpList(_) | Event::Puff(_) | Event::Pop(_) | Event::Config(_) | Event::Command(_) => {
+            Event::JumpList(_)
+            | Event::Puff(_)
+            | Event::Pop(_)
+            | Event::Flip(_)
+            | Event::Config(_)
+            | Event::Command(_) => {
                 return None;
             }
         })

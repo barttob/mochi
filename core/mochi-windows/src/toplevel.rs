@@ -104,6 +104,12 @@ pub fn foreground() -> Option<WindowId> {
     (!hwnd.is_invalid()).then(|| WindowId::from_hwnd(hwnd))
 }
 
+/// The window at the top of `id`'s chain of owners: the app window a dialog belongs to; `id` itself when unowned.
+pub fn root_owner(id: WindowId) -> WindowId {
+    let root = unsafe { GetAncestor(id.hwnd(), GA_ROOTOWNER) };
+    if root.is_invalid() { id } else { WindowId::from_hwnd(root) }
+}
+
 /// Brings a window to the front. Windows may refuse; returns whether it agreed.
 pub fn activate(id: WindowId) -> bool {
     unsafe { SetForegroundWindow(id.hwnd()) }.as_bool()

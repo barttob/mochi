@@ -14,6 +14,7 @@ mod clock;
 mod commands;
 mod config;
 mod display;
+mod flip;
 mod foreground;
 mod media;
 mod network;
@@ -128,6 +129,7 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Bluetooth => Box::new(bluetooth::start(sink)),
         Need::Display => Box::new(display::start(sink)),
         Need::Pop(settings) => Box::new(pop::start(settings, sink)),
+        Need::Flip(settings) => Box::new(flip::start(*settings, sink)),
         Need::Pings { keep, save } => Box::new(pings::start(*keep, *save, sink)),
     }
 }

@@ -2,8 +2,8 @@
 
 A small, fast desktop shell for Windows 11, written in native Rust. Mochi adds a Bar along a screen edge and the
 Blob, an island at the top of the screen that grows into media controls, a calendar, timers, clipboard history and
-Pocket, a shelf for files, and Pop, a launcher. Optional Bits add running apps, tray icons, quick settings
-and notifications. Start and Alt+Tab still belong to Windows.
+Pocket, a shelf for files, Pop, a launcher, and Flip, a window switcher on Alt+Tab. Optional Bits add running apps,
+tray icons, quick settings and notifications. Start still belongs to Windows.
 
 > **Alpha.** Mochi hides the Windows taskbar by default and restores it on exit.
 > Run `mochi --show-taskbar` to keep the Windows taskbar alongside Mochi. Expect rough edges, and
@@ -37,6 +37,9 @@ and notifications. Start and Alt+Tab still belong to Windows.
 - **Pop**: a launcher on Alt+Space for apps, files (through Everything or Windows' index), bookmarks and history,
   settings pages, windows and Mochi commands, with a calculator, units, dates, time zones, colours, web shortcuts
   (`gh mochi`), snippets and scripts. It learns what you pick.
+- **Flip**: Alt+Tab with live previews of every window in order of last use, across screens and virtual desktops, in
+  a grid, a strip, a list or icons. A quick Alt+Tab switches without drawing; typing filters; close, minimise or pin
+  a window from it.
 - **Tune**: a settings window; everything is also in one text file, `mochi.toml`, reloaded as you save it.
 - One native executable, no extra runtime. See [footprint measurements](docs/footprint.md) for tested builds.
 
@@ -54,6 +57,7 @@ ask.
 | Keys | Does |
 | --- | --- |
 | Alt+Space | Open Pop; type, then Enter. Ctrl+K lists what a result can do, `?` the prefixes |
+| Alt+Tab | Flip between windows; keep Alt held to see them all and type to filter. Ctrl+Alt+Tab keeps Flip open |
 | Win+Alt+O | Open or close the Blob |
 | Win+Alt+Z | Move keyboard focus to the Bar; arrows move, Enter opens, Escape leaves |
 

@@ -12,6 +12,7 @@ members = [
     "surfaces/blob",
     "surfaces/puff",
     "surfaces/pop",
+    "surfaces/flip",
     "tools/fresh",
     "tools/tune",
 ]
@@ -34,6 +35,7 @@ mochi-bar = { path = "surfaces/bar" }
 mochi-blob = { path = "surfaces/blob" }
 mochi-puff = { path = "surfaces/puff" }
 mochi-pop = { path = "surfaces/pop" }
+mochi-flip = { path = "surfaces/flip" }
 mochi-fresh = { path = "tools/fresh" }
 mochi-tune = { path = "tools/tune" }
 # Microsoft's own bindings for every system call (docs/decisions/0001-workspace-and-dependencies.md).

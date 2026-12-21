@@ -2,9 +2,9 @@
 
 Mochi is a native Rust desktop shell for Windows 11. This file says what to build, in which order, and how to tell that each phase is finished.
 
-**Current status: alpha.** The Bar, Blob, Pop and Phase 4 taskbar features are implemented, along with
-Tune profiles and Flavours. Earlier testing and release gates are still open. Poke and the Phase 5 surfaces
-are not built yet.
+**Current status: alpha.** The Bar, Blob, Pop, Phase 4 taskbar features and Flip are implemented, along with
+Tune profiles and Flavours. Earlier testing and release gates are still open. Poke, Box, Spread and Snap are not
+built yet.
 
 ## Overview
 
@@ -247,11 +247,12 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 **Goal:** replace the remaining parts of the Windows shell. Build them in this order.
 
 ### 1. Flip
-- [ ] Windows in order of last use, across screens and desktops
-- [ ] Grid, strip, list and icon layouts
-- [ ] Quick tap that swaps windows without drawing anything
-- [ ] Type to filter, close, minimise and pin
-- [ ] Hand over to Windows' Alt+Tab when Mochi cannot act
+- [x] Windows in order of last use, across screens and desktops (other desktops and two screens not yet checked
+  by hand, see `docs/decisions/0023-flip.md`)
+- [x] Grid, strip, list and icon layouts
+- [x] Quick tap that swaps windows without drawing anything
+- [x] Type to filter, close, minimise and pin
+- [x] Hand over to Windows' Alt+Tab when Mochi cannot act
 
 ### 2. Box
 - [ ] Pinned groups and folders, and a list of all apps
@@ -270,7 +271,7 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 
 ### Done when
 - [ ] Alt+Tab never misses a key press in a week of use
-- [ ] Flip appears within 30 ms with 30 windows open
+- [x] Flip appears within 30 ms with 30 windows open (5 to 9 ms, debug build, `docs/decisions/0023-flip.md`)
 - [ ] Fullscreen games run with the keyboard hook paused
 
 ---

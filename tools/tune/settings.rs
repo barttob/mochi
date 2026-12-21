@@ -219,6 +219,7 @@ fn encode(edit: &Edit) -> String {
         Edit::Tab(id, v) => format!("tab:{id}:{}", on(v)),
         Edit::Puff(v) => format!("puff:{}", on(v)),
         Edit::Pop(v) => format!("pop:{}", on(v)),
+        Edit::Flip(v) => format!("flip:{}", on(v)),
         Edit::BarBit(id, v) => format!("bar:{id}:{}", on(v)),
         Edit::Choice(choice, value) => format!("choice:{}:{value}", choice_id(*choice)),
         Edit::Motion(v) => format!("motion:{}", on(v)),
@@ -253,6 +254,7 @@ fn decode(text: &str) -> Option<Edit> {
         "blob" => Edit::Blob(on(rest)?),
         "puff" => Edit::Puff(on(rest)?),
         "pop" => Edit::Pop(on(rest)?),
+        "flip" => Edit::Flip(on(rest)?),
         "motion" => Edit::Motion(on(rest)?),
         "daily" => Edit::DailyCheck(on(rest)?),
         "unkey" => Edit::RemoveShortcut(rest.into()),
@@ -305,6 +307,7 @@ fn setting_id(setting: &Setting) -> String {
         Setting::Tabs => "tabs".into(),
         Setting::Puff => "puff".into(),
         Setting::Pop => "pop".into(),
+        Setting::Flip => "flip".into(),
         Setting::Choice(choice) => format!("choice:{}", choice_id(*choice)),
         Setting::Motion => "motion".into(),
         Setting::DailyCheck => "daily".into(),
@@ -319,6 +322,7 @@ fn setting_by_id(id: &str) -> Option<Setting> {
         "tabs" => Setting::Tabs,
         "puff" => Setting::Puff,
         "pop" => Setting::Pop,
+        "flip" => Setting::Flip,
         "motion" => Setting::Motion,
         "daily" => Setting::DailyCheck,
         "keys" => Setting::Shortcuts,
@@ -392,6 +396,7 @@ fn describe(edit: &Edit) -> String {
         Edit::Tab(id, v) => format!("{} tab {}", capital(id), on(v)),
         Edit::Puff(v) => format!("Puff {}", on(v)),
         Edit::Pop(v) => format!("Pop {}", on(v)),
+        Edit::Flip(v) => format!("Flip {}", on(v)),
         Edit::BarBit(id, v) => format!("{} {}", capital(id), on(v)),
         Edit::Choice(choice, value) => format!("{}: {value}", choice_label(*choice)),
         Edit::Motion(v) => format!("Motion {}", on(v)),
@@ -417,6 +422,7 @@ fn setting_name(setting: &Setting) -> String {
         Setting::Tabs => "the Blob's tabs".into(),
         Setting::Puff => "Puff".into(),
         Setting::Pop => "Pop".into(),
+        Setting::Flip => "Flip".into(),
         Setting::Choice(choice) => choice_label(*choice).to_lowercase(),
         Setting::Motion => "motion".into(),
         Setting::DailyCheck => "update checks".into(),
@@ -964,6 +970,14 @@ impl Settings {
                     "Pop: the launcher",
                     on_off("Pop", c.pop.enabled, |v| set(&Edit::Pop(v))),
                     self.reset(Setting::Pop).as_ref(),
+                ),
+            ),
+            Entry::new(
+                "flip alt tab switcher windows",
+                titled(
+                    "Flip: the window switcher on Alt+Tab",
+                    on_off("Flip", c.flip.enabled, |v| set(&Edit::Flip(v))),
+                    self.reset(Setting::Flip).as_ref(),
                 ),
             ),
             Entry::new(
@@ -2164,6 +2178,7 @@ mod tests {
             Edit::Blob(false),
             Edit::Tab("clipboard".into(), false),
             Edit::Puff(true),
+            Edit::Flip(false),
             Edit::BarBit("clock".into(), false),
             Edit::Motion(false),
             Edit::DailyCheck(true),
@@ -2180,7 +2195,7 @@ mod tests {
             },
             Edit::RemoveProfile("work".into()),
         ];
-        for setting in [Setting::Zones, Setting::Tabs, Setting::Puff, Setting::Pop, Setting::Motion] {
+        for setting in [Setting::Zones, Setting::Tabs, Setting::Puff, Setting::Pop, Setting::Flip, Setting::Motion] {
             all.push(Edit::Reset(setting));
         }
         all.extend([Setting::DailyCheck, Setting::Shortcuts, Setting::Shortcut("blob.open".into())].map(Edit::Reset));

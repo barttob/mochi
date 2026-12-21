@@ -17,16 +17,18 @@ use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToBSTR};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ};
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
 use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    IExtractIconW, IShellFolder, IShellItem, IShellLinkW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHBindToParent,
-    SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHParseDisplayName, SIGDN_NORMALDISPLAY, ShellExecuteExW,
-    ShellLink,
+    IExtractIconW, IShellFolder, IShellItem, IShellLinkW, IVirtualDesktopManager, SEE_MASK_FLAG_NO_UI,
+    SEE_MASK_NOASYNC, SHBindToParent, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHParseDisplayName,
+    SIGDN_NORMALDISPLAY, ShellExecuteExW, ShellLink, VirtualDesktopManager,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, CHILDID_SELF, CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow,
@@ -34,9 +36,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GA_ROOT, GW_OWNER, GetAncestor, GetWindow, HWND_MESSAGE, IsIconic, IsWindowVisible,
     OBJID_WINDOW, RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW, SW_SHOWNORMAL, WINDOW_EX_STYLE,
     WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
-use windows::core::{BOOL, HSTRING, Interface, Owned, PCWSTR, PWSTR, w};
+use windows::core::{BOOL, GUID, HSTRING, Interface, Owned, PCWSTR, PWSTR, w};
 
 use crate::com::Com;
 use crate::icons;
@@ -241,24 +243,94 @@ unsafe extern "system" fn collect(hwnd: HWND, found: LPARAM) -> BOOL {
     BOOL(1)
 }
 
+/// A window Flip offers: one with a taskbar button, or one that would have it on another virtual desktop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwitchCandidate {
+    pub id: WindowId,
+    pub title: String,
+    pub minimised: bool,
+    pub topmost: bool,
+    /// On another virtual desktop.
+    pub elsewhere: bool,
+}
+
+/// Tells which virtual desktop windows are on (`IVirtualDesktopManager`). Keeps COM on this thread while it lives.
+pub struct VirtualDesktops {
+    /// None when Windows does not offer it; then no window counts as on another desktop.
+    manager: Option<IVirtualDesktopManager>,
+    /// Declared last: dropped after the manager.
+    _com: Com,
+}
+
+impl VirtualDesktops {
+    pub fn new() -> Self {
+        let com = Com::init_single_threaded();
+        let manager = unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) }.ok();
+        Self { manager, _com: com }
+    }
+
+    /// Whether a window belongs to a virtual desktop other than the one shown. Suspended Store apps and frames
+    /// whose app has not shown belong to none.
+    fn elsewhere(&self, hwnd: HWND) -> bool {
+        let Some(manager) = &self.manager else { return false };
+        match unsafe { manager.GetWindowDesktopId(hwnd) } {
+            Ok(desktop) if desktop != GUID::zeroed() => {
+                !unsafe { manager.IsWindowOnCurrentVirtualDesktop(hwnd) }.is_ok_and(|current| current.as_bool())
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Default for VirtualDesktops {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Every window Flip offers, front to back as Windows stacks them: those with a taskbar button, and with
+/// `desktops` those on other virtual desktops too. Never Mochi's own. Reads nothing that can wait on a hung window.
+pub fn switch_windows(desktops: Option<&VirtualDesktops>) -> Vec<SwitchCandidate> {
+    let mut all: Vec<HWND> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM((&raw mut all) as isize)) };
+    let own_pid = unsafe { GetCurrentProcessId() };
+    all.into_iter()
+        .filter(|&hwnd| takes_button(hwnd) && !is_skipped(hwnd, Some(own_pid)))
+        .filter_map(|hwnd| {
+            let elsewhere = is_cloaked(hwnd);
+            if elsewhere && !desktops.is_some_and(|desktops| desktops.elsewhere(hwnd)) {
+                return None;
+            }
+            let title = toplevel::title(hwnd);
+            (!title.is_empty()).then(|| SwitchCandidate {
+                id: WindowId::from_hwnd(hwnd),
+                title,
+                minimised: unsafe { IsIconic(hwnd) }.as_bool(),
+                topmost: toplevel::ex_style(hwnd) & WS_EX_TOPMOST.0 != 0,
+                elsewhere,
+            })
+        })
+        .collect()
+}
+
 /// The taskbar's rule for a top-level window, apart from its title and its process's name.
 fn has_button(hwnd: HWND, skip_pid: Option<u32>) -> bool {
+    takes_button(hwnd) && !is_cloaked(hwnd) && !is_skipped(hwnd, skip_pid)
+}
+
+/// Visible, and unowned or `WS_EX_APPWINDOW`, and no tool or no-activate window unless `WS_EX_APPWINDOW`.
+fn takes_button(hwnd: HWND) -> bool {
     if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
         return false;
     }
     let ex_style = toplevel::ex_style(hwnd);
-    if ex_style & WS_EX_APPWINDOW.0 == 0
-        && (ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 || unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok())
-    {
-        return false;
-    }
-    if is_cloaked(hwnd) {
-        return false;
-    }
-    if skip_pid.is_some_and(|pid| toplevel::pid(hwnd) == pid) {
-        return false;
-    }
-    !SHELL_CLASSES.contains(&toplevel::class(hwnd).as_str())
+    ex_style & WS_EX_APPWINDOW.0 != 0
+        || (ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0 && unsafe { GetWindow(hwnd, GW_OWNER) }.is_err())
+}
+
+/// A window of the process `skip_pid`, or one of the shell's own (desktop, taskbars).
+fn is_skipped(hwnd: HWND, skip_pid: Option<u32>) -> bool {
+    skip_pid.is_some_and(|pid| toplevel::pid(hwnd) == pid) || SHELL_CLASSES.contains(&toplevel::class(hwnd).as_str())
 }
 
 /// Cloaked windows are on another virtual desktop, suspended Store apps, or frames whose app has not shown yet.

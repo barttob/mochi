@@ -1,5 +1,5 @@
-//! The render role: draws Bits, the Blob's looks, Puff's pop-ups and Pop with sample data into PNG files, for visual
-//! checks and tests.
+//! The render role: draws Bits, the Blob's looks, Puff's pop-ups, Pop and Flip with sample data into PNG files, for
+//! visual checks and tests.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -50,11 +50,16 @@ pub fn run(options: RenderOptions) -> crate::Result {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    if options.bit.as_deref() == Some("flip") {
+        for path in render_flip(&theme, &measure, scale, &out)? {
+            println!("{}", path.display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let kinds: Vec<&Kind> = match &options.bit {
-        Some(name) => vec![
-            mochi_bits::resolve::kind(name)
-                .ok_or_else(|| format!("there is no Bit kind '{name}' (or 'blob', 'puff' or 'pop' for their looks)"))?,
-        ],
+        Some(name) => vec![mochi_bits::resolve::kind(name).ok_or_else(|| {
+            format!("there is no Bit kind '{name}' (or 'blob', 'puff', 'pop' or 'flip' for their looks)")
+        })?],
         None => KINDS.iter().collect(),
     };
     for kind in kinds {
@@ -258,6 +263,43 @@ fn render_pop(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> c
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("pop-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, width, look.height, scale, None, &path)?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+/// Flip's sample looks, named, as Flip's window on `work` at `scale` would show them.
+pub fn flip_looks(
+    theme: &Theme,
+    measure: &dyn Measure,
+    work: Rect,
+    scale: f32,
+) -> Vec<(&'static str, mochi_flip::view::Look)> {
+    let room = mochi_flip::geometry::room(work, scale);
+    mochi_flip::view::samples()
+        .into_iter()
+        .map(|(name, s)| (name, mochi_flip::view::look(&s.state, s.layout, s.hover, room, theme, measure)))
+        .collect()
+}
+
+/// Live previews are DWM's; here each preview box gets a stand-in so the PNG shows where it goes.
+fn render_flip(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let work = Rect::new(0, 0, (1920.0 * scale) as i32, (1032.0 * scale) as i32);
+    for (name, look) in flip_looks(theme, measure, work, scale) {
+        let bounds = RectF::new(0.0, 0.0, look.width, look.height);
+        let p = &theme.palette;
+        let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
+        for op in look.ops {
+            if let DrawOp::Thumbnail { rect, .. } = op {
+                ops.push(DrawOp::Fill { rect: rect.inset(10.0), radius: 4.0, colour: p.text_muted.with_alpha(60) });
+            } else {
+                ops.push(op);
+            }
+        }
+        ops.extend(DrawOp::border(bounds, theme.radius, theme));
+        let path = out.join(format!("flip-{name}@{}.png", (scale * 100.0).round()));
+        render_png(&ops, look.width, look.height, scale, None, &path)?;
         paths.push(path);
     }
     Ok(paths)
@@ -549,6 +591,48 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for scale in [1.0, 1.5, 2.0] {
             for path in render_pop(&theme, &measure, scale, &dir).unwrap() {
+                let bytes = std::fs::read(&path).unwrap();
+                assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() > 200, "{}", path.display());
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn flip_looks_fit_small_screens_and_render() {
+        let measure = TextMeasurer::new().unwrap();
+        // A small screen (1280 × 720 pixels) and a full HD one, at every scale.
+        for work in [Rect::new(0, 0, 1280, 680), Rect::new(-1920, 0, 1920, 1032)] {
+            for scheme in [Scheme::Dark, Scheme::Light] {
+                let theme = sample_theme(scheme);
+                for scale in [1.0, 1.5, 2.0] {
+                    for (name, look) in flip_looks(&theme, &measure, work, scale) {
+                        let rect = mochi_flip::geometry::place(work, scale, look.width, look.height);
+                        assert!(
+                            rect.x >= work.x && rect.right() <= work.right() && rect.bottom() <= work.bottom(),
+                            "{name} at {scale}: {rect:?} outside {work:?}"
+                        );
+                        for op in &look.ops {
+                            let r = match op {
+                                DrawOp::Fill { rect, .. } | DrawOp::Stroke { rect, .. } | DrawOp::Text { rect, .. } => {
+                                    rect
+                                }
+                                DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
+                            };
+                            let inside = r.x >= 0.0
+                                && r.y >= 0.0
+                                && r.right() <= look.width + 0.5
+                                && r.bottom() <= look.height + 0.5;
+                            assert!(inside, "{name} at {scale}: {op:?} sticks out");
+                        }
+                    }
+                }
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("mochi-render-flip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for scale in [1.0, 1.5, 2.0] {
+            for path in render_flip(&sample_theme(Scheme::Dark), &measure, scale, &dir).unwrap() {
                 let bytes = std::fs::read(&path).unwrap();
                 assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() > 200, "{}", path.display());
             }

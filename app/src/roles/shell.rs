@@ -25,6 +25,7 @@ use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
 use mochi_core::profile::{self, Profile, Situation};
 use mochi_core::time::LocaleNames;
+use mochi_flip::Flip;
 use mochi_glaze::{Rgba, Theme, dominant};
 use mochi_pop::Pop;
 use mochi_puff::Puff;
@@ -59,6 +60,7 @@ struct Controller {
     blob: Blob,
     puff: Puff,
     pop: Pop,
+    flip: Flip,
     /// Where the Blob was last put.
     slot: Option<Slot>,
     services: Services,
@@ -146,6 +148,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         blob: Blob::new(compositor.clone(), painter.clone(), window.waker()),
         puff: Puff::new(compositor.clone(), painter.clone()),
         pop: Pop::new(compositor.clone(), painter.clone(), window.waker()),
+        flip: Flip::new(compositor.clone(), painter.clone(), window.waker()),
         slot: None,
         services: Services::new(sink.clone()),
         sink,
@@ -177,6 +180,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
 
     window::run_message_loop();
     if let Some(mut controller) = slot.borrow_mut().take() {
+        controller.flip.close();
         controller.pop.close();
         controller.puff.close();
         controller.blob.close();
@@ -243,6 +247,7 @@ impl Controller {
                     Event::Command(invocation) => self.command(invocation),
                     Event::Puff(news) => self.show_puff(&news),
                     Event::Pop(results) => self.pop.results(results),
+                    Event::Flip(news) => self.flip.news(news),
                     other => {
                         if let Event::Foreground(summary) = &other {
                             self.foreground(summary.as_ref().map(|s| s.app.as_str()));
@@ -259,6 +264,7 @@ impl Controller {
             let mut outgoing = self.host.take_outgoing();
             outgoing.extend(self.blob.take_outgoing());
             outgoing.extend(self.pop.take_outgoing());
+            outgoing.extend(self.flip.take_outgoing());
             for item in outgoing {
                 busy = true;
                 match item {
@@ -267,6 +273,9 @@ impl Controller {
                         self.to_service(|n| *n == Need::Pocket, ServiceCommand::PocketAdd(items))
                     }
                     Outgoing::Rearranged => self.place_blob(false),
+                    Outgoing::Request(
+                        command @ (ServiceCommand::FlipList | ServiceCommand::FlipAck | ServiceCommand::FlipHandOver),
+                    ) => self.to_service(|n| matches!(n, Need::Flip(_)), command),
                     Outgoing::Request(command) => self.to_service(|n| matches!(n, Need::Pop(_)), command),
                 }
             }
@@ -289,6 +298,7 @@ impl Controller {
             .chain(self.blob.needs())
             .chain(self.puff.needs())
             .chain(self.pop.needs())
+            .chain(self.flip.needs())
             .chain(self.profiles().iter().any(|p| !p.apps.is_empty()).then_some(Need::Foreground))
             .collect();
         if needs != self.needs {
@@ -470,6 +480,7 @@ impl Controller {
         self.blob.apply(&config, &specs, self.theme.with_effects(&config.glaze.blob), self.locale.clone());
         self.puff.apply(&config, self.theme.with_effects(&config.glaze.puff));
         self.pop.apply(&config, self.theme.with_effects(&config.glaze.pop));
+        self.flip.apply(&config, self.theme.clone());
         self.host.apply(config.clone(), specs, self.theme.clone(), self.locale.clone());
         self.config = Some(config);
         self.place_blob(true);
@@ -540,6 +551,7 @@ impl Controller {
             self.blob.set_theme(self.theme.with_effects(&config.glaze.blob));
             self.puff.set_theme(self.theme.with_effects(&config.glaze.puff));
             self.pop.set_theme(self.theme.with_effects(&config.glaze.pop));
+            self.flip.set_theme(self.theme.clone());
             self.place_blob(true);
         }
     }
@@ -622,6 +634,12 @@ impl Controller {
             "pop.open" | "pop.close" => {
                 if !self.pop.command(&invocation) {
                     eprintln!("mochi: Pop is off ([pop] enabled = false)");
+                }
+                Ok(())
+            }
+            "flip.open" | "flip.close" => {
+                if !self.flip.command(&invocation) {
+                    eprintln!("mochi: Flip is off ([flip] enabled = false)");
                 }
                 Ok(())
             }

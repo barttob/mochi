@@ -11,8 +11,8 @@
 - Input Mochi injects carries a marker in `dwExtraInfo`, and the hook ignores it.
 - Recovery: the hook thread installs a fresh hook and then removes the old one (no gap) after any callback that
   arrived or finished more than 300 ms late, when its 5 s timer fires late, and every 30 s regardless.
-- The shell catches only Win for now. Alt+Tab is caught only by `mochi keys` and `mochi elevated --watch-seconds`,
-  since nothing replaces Windows' switcher until Flip exists.
+- The shell catches Alt+Tab for Flip (0023), which can hand an Alt+Tab under way back to Windows' switcher
+  (`KeyboardHook::hand_over`). Win alone is caught only by `mochi keys` and `mochi elevated --watch-seconds`.
 
 ## Results
 

@@ -178,6 +178,51 @@ the newest visits a browser has not yet written there show up later.
 **Online:** nothing on its own. Web shortcuts and the web search open your browser at the address, with what you
 typed, only when you pick them.
 
+## `[flip]`
+
+Flip is the window switcher on Alt+Tab. It lists the windows in the order you last used them, on every screen and
+(by default) every virtual desktop. Hold Alt and press Tab to move on, Shift+Tab to move back, and let go of Alt to
+switch. A quick Alt+Tab, let go before `delay`, switches to the window you used before without drawing anything.
+Ctrl+Alt+Tab (or `flip.open`) opens Flip and keeps it open after Alt is released.
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `enabled` | `true` | `false` leaves Alt+Tab to Windows: no keyboard hook for it, no window, and `flip.open` does nothing |
+| `layout` | `"grid"` | `grid` (live previews in rows), `strip` (live previews in one row), `list` (one line per window, with its app), `icons` (icons only, the chosen window's title underneath) |
+| `delay` | `"100ms"` | `0ms` to `1s`: how long Alt+Tab is held before Flip shows |
+| `desktops` | `"all"` | `all`: windows of every virtual desktop (switching to one moves to its desktop); `current`: only the desktop shown |
+| `screens` | `"all"` | `all`: windows on every screen; `current`: only those on the screen of the window in front |
+
+While Flip shows:
+
+| Keys | Do |
+| --- | --- |
+| Tab, Shift+Tab, Left, Right | the next or previous window, going round at the ends |
+| Up, Down, Home, End | a row up or down, the first or the last window |
+| Letters and digits | filter by title and app name (also with Alt held); Backspace deletes, Escape clears the filter |
+| Alt released, Enter, a click | switch to the chosen window |
+| Escape | close without switching, giving the keyboard back to the window that had it |
+| Delete, middle click | close the chosen window |
+| Ctrl+M | minimise the chosen window |
+| Ctrl+P | keep the chosen window above others, or stop |
+
+The chosen window and the one under the pointer also show pin, minimise and close buttons. Minimised windows show
+their icon in place of a live preview; windows of another desktop say so. `flip.close` closes Flip.
+
+Windows keeps Alt+Tab for itself in some places, and then its own switcher shows: while a program running as
+administrator is in front (its keys never reach Mochi), while a game runs in Direct3D's exclusive fullscreen,
+and whenever Flip cannot show within a quarter of a second (Mochi's window could not be made, or Mochi is busy).
+Flip hands the Alt+Tab under way to Windows' switcher then, so the key press is never lost.
+
+```toml
+[flip]
+layout = "list"
+delay = "0ms"
+desktops = "current"
+```
+
+**Online:** nothing.
+
 ## `[fresh]`
 
 | Option | Default | Values |
@@ -339,7 +384,7 @@ Settings are laid in this order, each over the one before: the defaults, the fla
 profiles that apply. So anything you write yourself wins over the flavour: with `flavour = "kuro"` and
 `radius = 12` in `[glaze]`, pills are dark and solid with a radius of 12.
 
-A flavour changes the same tables as a profile (`glaze`, `bar`, `blob`, `puff`, `pop`, `bit`, `keys`), with two
+A flavour changes the same tables as a profile (`glaze`, `bar`, `blob`, `puff`, `pop`, `flip`, `bit`, `keys`), with two
 differences:
 
 - Its `[bar]` holds Bar options (`edge`, `rail`, `thickness`, `margin`, `left` …), not Bars: they go under every Bar
@@ -378,7 +423,7 @@ colour = "#1e2a44"
 ```
 
 Tune's Flavours section chooses a flavour, exports the current look (the chosen flavour with your `glaze`, `blob`,
-`puff`, `pop`, `bit` and `keys` over it, and your main Bar's options as `[bar]`; profiles stay out) and imports a
+`puff`, `pop`, `flip`, `bit` and `keys` over it, and your main Bar's options as `[bar]`; profiles stay out) and imports a
 file. A flavour can carry commands, such as a Bit's `source`, a click's command, a shortcut or a Pop script, and
 addresses it opens or fetches: before importing, Tune lists every one of them in plain words and asks first. It also
 writes colour schemes for Windows Terminal and VS Code from the current look.
@@ -394,8 +439,8 @@ front. Its name may hold letters, digits, `_` and `-`.
 | `time` | the time of day is in `"HH:MM-HH:MM"`, start included, end not; `"22:00-07:00"` crosses midnight |
 | `apps` | one of these apps is in front, by executable name, in any case, `.exe` optional: `["code", "Teams.exe"]` |
 
-A profile needs at least one condition. Its changes are the tables `bar`, `bit`, `blob`, `puff`, `pop`, `glaze` and
-`keys` inside it, written as `[profile.<name>.<table>]`:
+A profile needs at least one condition. Its changes are the tables `bar`, `bit`, `blob`, `puff`, `pop`, `flip`,
+`glaze` and `keys` inside it, written as `[profile.<name>.<table>]`:
 
 ```toml
 [profile.laptop]

@@ -141,6 +141,13 @@ pub fn busy() -> bool {
     matches!(state, Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE))
 }
 
+/// Whether a game or other program runs fullscreen with Direct3D's exclusive mode in front.
+pub fn exclusive_fullscreen() -> bool {
+    // SAFETY: no arguments; the result comes back by value.
+    let state = unsafe { SHQueryUserNotificationState() };
+    matches!(state, Ok(QUNS_RUNNING_D3D_FULL_SCREEN))
+}
+
 fn toast(notification: &UserNotification) -> crate::Result<Toast> {
     let id = notification.Id()?;
     let created = notification.CreationTime().map_or(0, |t| t.UniversalTime.div_euclid(10_000_000) - SECONDS_TO_1970);

@@ -23,6 +23,7 @@ mochi-bar.workspace = true
 mochi-blob.workspace = true
 mochi-puff.workspace = true
 mochi-pop.workspace = true
+mochi-flip.workspace = true
 mochi-fresh.workspace = true
 mochi-tune.workspace = true
 

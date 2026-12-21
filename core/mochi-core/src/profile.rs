@@ -17,7 +17,7 @@ use crate::flavour;
 use crate::pings::QuietHours;
 
 /// The tables a profile may change.
-pub const CHANGES: [&str; 7] = ["bar", "bit", "blob", "puff", "pop", "glaze", "keys"];
+pub const CHANGES: [&str; 8] = ["bar", "bit", "blob", "puff", "pop", "flip", "glaze", "keys"];
 
 /// The conditions a profile may hold besides its changes.
 const CONDITIONS: [&str; 3] = ["screens", "time", "apps"];

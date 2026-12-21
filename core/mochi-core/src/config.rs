@@ -375,6 +375,58 @@ impl PopConfig {
     }
 }
 
+/// Mochi Flip, the window switcher on Alt+Tab.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FlipConfig {
+    /// False leaves Alt+Tab to Windows: no hook, no window, and `flip.open` does nothing.
+    pub enabled: bool,
+    /// `grid`, `strip`, `list` or `icons`.
+    pub layout: Spanned<String>,
+    /// How long Alt+Tab is held before Flip shows, e.g. `"100ms"`; a quicker Alt+Tab switches without showing.
+    pub delay: Spanned<String>,
+    /// Windows of `all` virtual desktops or only the `current` one.
+    pub desktops: Spanned<String>,
+    /// Windows on `all` screens or only the `current` one (that of the window in front).
+    pub screens: Spanned<String>,
+}
+
+impl Default for FlipConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            layout: spanned("grid".into()),
+            delay: spanned("100ms".into()),
+            desktops: spanned("all".into()),
+            screens: spanned("all".into()),
+        }
+    }
+}
+
+impl FlipConfig {
+    pub const SCOPES: [&'static str; 2] = ["all", "current"];
+    /// The longest `delay`.
+    pub const MAX_DELAY_MS: u32 = 1000;
+
+    /// `Config::parse` has checked the name.
+    pub fn layout(&self) -> crate::flip::Layout {
+        crate::flip::Layout::parse(self.layout.get_ref()).unwrap_or_default()
+    }
+
+    /// In milliseconds; `Config::parse` has checked the range.
+    pub fn delay_ms(&self) -> u32 {
+        crate::time::parse_duration(self.delay.get_ref()).map_or(100, |d| d.as_millis() as u32)
+    }
+
+    /// What the Flip service lists.
+    pub fn settings(&self) -> crate::events::FlipSettings {
+        crate::events::FlipSettings {
+            all_desktops: self.desktops.get_ref() == "all",
+            this_screen: self.screens.get_ref() == "current",
+        }
+    }
+}
+
 /// When Mochi Fresh looks for a newer Mochi.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -477,6 +529,7 @@ pub struct Config {
     pub blob: BlobConfig,
     pub puff: PuffConfig,
     pub pop: PopConfig,
+    pub flip: FlipConfig,
     pub fresh: FreshConfig,
     pub glaze: GlazeConfig,
     /// Command name to shortcut, e.g. `"bar.focus" = "Win+Alt+Z"`; `""` for none.
@@ -499,6 +552,7 @@ impl Default for Config {
             blob: BlobConfig::default(),
             puff: PuffConfig::default(),
             pop: PopConfig::default(),
+            flip: FlipConfig::default(),
             fresh: FreshConfig::default(),
             glaze: GlazeConfig::default(),
             keys,
@@ -543,6 +597,7 @@ impl Config {
         self.check_blob(text)?;
         self.check_puff(text)?;
         self.check_pop(text)?;
+        self.check_flip(text)?;
         let glaze = &self.glaze;
         range(&glaze.radius, "radius", 0.0, 48.0)?;
         range(&glaze.gap, "gap", 0.0, 32.0)?;
@@ -621,6 +676,8 @@ impl Config {
     pub fn shortcut_active(&self, command: &str) -> bool {
         if command.starts_with("pop.") {
             self.pop.enabled
+        } else if command.starts_with("flip.") {
+            self.flip.enabled
         } else if command.starts_with("blob.") {
             self.has_blob()
         } else {
@@ -720,6 +777,29 @@ impl Config {
         let rows = *pop.rows.get_ref();
         if !(4..=12).contains(&rows) {
             return Err(ConfigError::at(text, pop.rows.span().start, format!("rows must be from 4 to 12, not {rows}")));
+        }
+        Ok(())
+    }
+
+    fn check_flip(&self, text: &str) -> Result<(), ConfigError> {
+        let at = |value: &Spanned<String>, message: String| ConfigError::at(text, value.span().start, message);
+        let flip = &self.flip;
+        let layout = flip.layout.get_ref();
+        if crate::flip::Layout::parse(layout).is_none() {
+            let names = crate::flip::Layout::NAMES.join(", ");
+            return Err(at(&flip.layout, format!("layout must be one of {names}, not \"{layout}\"")));
+        }
+        let delay = crate::time::parse_duration(flip.delay.get_ref());
+        if !delay.is_some_and(|d| d.as_millis() <= u128::from(FlipConfig::MAX_DELAY_MS)) {
+            return Err(at(
+                &flip.delay,
+                format!("delay must be from \"0ms\" to \"1s\", not \"{}\"", flip.delay.get_ref()),
+            ));
+        }
+        for (value, key) in [(&flip.desktops, "desktops"), (&flip.screens, "screens")] {
+            if !FlipConfig::SCOPES.contains(&value.get_ref().as_str()) {
+                return Err(at(value, format!("{key} must be all or current, not \"{}\"", value.get_ref())));
+            }
         }
         Ok(())
     }
@@ -873,6 +953,13 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # [pop.snippets]                # name = text, pasted into the window in front
 # [pop.scripts]                 # keyword = command line; {args} is what you type after the keyword
 
+# [flip]                        # the window switcher on Alt+Tab (Ctrl+Alt+Tab stays open)
+# enabled = true                # false leaves Alt+Tab to Windows
+# layout = "grid"               # grid | strip | list | icons
+# delay = "100ms"               # 0ms to 1s; a quicker Alt+Tab switches without showing Flip
+# desktops = "all"              # all | current: windows of every virtual desktop, or only this one
+# screens = "all"               # all | current: windows on every screen, or only the one in front
+
 # [fresh]
 # check = "manual"              # manual | daily: look for a newer Mochi on GitHub once a day
 
@@ -909,7 +996,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # screens = 1                   # exactly this many screens
 # time = "09:00-17:00"          # may cross midnight
 # apps = ["code", "Teams.exe"]  # one of these apps in front
-# [profile.laptop.bar.main]     # any of [bar.*], [bit.*], [blob], [puff], [pop], [glaze], [keys]
+# [profile.laptop.bar.main]     # any of [bar.*], [bit.*], [blob], [puff], [pop], [flip], [glaze], [keys]
 # edge = "bottom"
 
 # [bit.ai]                      # add "ai" to a Bar zone; Claude Code needs mochi claude-status (docs/config.md)
@@ -1193,6 +1280,41 @@ radius = 14
         ] {
             let error = Config::parse(text).unwrap_err();
             assert_eq!(error.line, line, "{text}");
+            assert!(error.message.contains(message), "{text}: {}", error.message);
+        }
+    }
+
+    #[test]
+    fn flip_options() {
+        use crate::flip::Layout;
+        let config = Config::default();
+        assert!(config.flip.enabled);
+        assert_eq!(config.flip.layout(), Layout::Grid);
+        assert_eq!(config.flip.delay_ms(), 100);
+        assert_eq!(config.flip.settings(), crate::events::FlipSettings { all_desktops: true, this_screen: false });
+
+        let config = Config::parse(concat!(
+            "[flip]\nlayout = \"icons\"\ndelay = \"0ms\"\ndesktops = \"current\"\nscreens = \"current\"\n",
+            "[keys]\n\"flip.open\" = \"Win+Alt+F\"\n",
+        ))
+        .unwrap();
+        assert_eq!(config.flip.layout(), Layout::Icons);
+        assert_eq!(config.flip.delay_ms(), 0);
+        assert_eq!(config.flip.settings(), crate::events::FlipSettings { all_desktops: false, this_screen: true });
+        assert!(config.shortcut_active("flip.open"));
+        let off = Config::parse("[flip]\nenabled = false\n[keys]\n\"flip.open\" = \"Win+Alt+F\"\n").unwrap();
+        assert!(!off.shortcut_active("flip.open"));
+
+        for (text, message) in [
+            ("[flip]\nlayout = \"carousel\"\n", "layout must be one of grid, strip, list, icons"),
+            ("[flip]\ndelay = \"2s\"\n", "delay must be from"),
+            ("[flip]\ndelay = \"soon\"\n", "delay must be from"),
+            ("[flip]\ndesktops = \"other\"\n", "desktops must be all or current"),
+            ("[flip]\nscreens = \"main\"\n", "screens must be all or current"),
+            ("[flip]\nfast = true\n", "unknown field"),
+        ] {
+            let error = Config::parse(text).unwrap_err();
+            assert_eq!(error.line, 2, "{text}");
             assert!(error.message.contains(message), "{text}: {}", error.message);
         }
     }

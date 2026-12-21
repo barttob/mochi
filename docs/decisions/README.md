@@ -27,6 +27,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0020](0020-full-tune.md) | Full Tune: Bar layout with live looks, search, undo and reset, profiles laid over the everyday settings | Accepted |
 | [0021](0021-flavours.md) | Flavours: looks laid under the user's settings, kept in mochi.toml, every command shown before import | Accepted |
 | [0022](0022-ai.md) | AI usage: provider-owned sign-in and opt-in subscription checks | Accepted |
+| [0023](0023-flip.md) | Flip: Alt+Tab taken by the keyboard hook, windows by last use, a hand-over to Windows' switcher | Accepted |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.
