@@ -2,7 +2,7 @@
 //! and where a dragged item lands. Pure and tested.
 
 use mochi_core::config::Edge;
-use mochi_core::geometry::Rect;
+use mochi_core::geometry::{Rect, Slot};
 
 /// Padding inside a pill along the Bar, DIPs.
 pub const PILL_PAD: f32 = 10.0;
@@ -21,6 +21,17 @@ pub fn strip(area: Rect, edge: Edge, depth: i32) -> Rect {
         Edge::Left => Rect::new(area.x, area.y, depth, area.height),
         Edge::Right => Rect::new(area.right() - depth, area.y, depth, area.height),
     }
+}
+
+/// A side Bar's Blob uses the same dimensions as a centred horizontal gap, without reserving screen space.
+pub(crate) fn detached_blob(screen: Rect, work: Rect, scale: f32, edge: Edge, thickness: f32, width: f32) -> Slot {
+    // Stay centred on the physical screen, but don't put the notch or its input strip behind the taskbar.
+    let screen = Rect::new(screen.x, work.y, screen.width, work.height);
+    let bar = strip(screen, edge, (thickness * scale).round() as i32);
+    let inset = (PILL_INSET * scale).round() as i32;
+    let width = (width * scale).round() as i32;
+    let gap = Rect::new(screen.x + screen.width / 2 - width / 2, bar.y + inset, width, bar.height - 2 * inset);
+    Slot { screen, bar, gap, edge, scale }
 }
 
 /// The Bar window inside its strip, flush with the inner side. Horizontal Bars are centred between
@@ -161,6 +172,38 @@ mod tests {
         assert_eq!(strip(SCREEN, Edge::Right, 48), Rect::new(3392, 0, 48, 1440));
         let left = Rect::new(-1440, -634, 1440, 2560);
         assert_eq!(strip(left, Edge::Left, 48), Rect::new(-1440, -634, 48, 2560));
+    }
+
+    #[test]
+    fn detached_blob_centres_on_the_screen_at_either_edge() {
+        let screen = Rect::new(-1440, -634, 1440, 2560);
+        for scale in [1.0, 1.5, 2.0] {
+            for edge in [Edge::Top, Edge::Bottom] {
+                let slot = detached_blob(screen, screen, scale, edge, 36.0, 160.0);
+                assert_eq!(slot.gap.x + slot.gap.width / 2, -720);
+                assert_eq!(slot.gap.height, (28.0 * scale) as i32);
+                if edge == Edge::Top {
+                    assert_eq!(slot.bar.y, screen.y);
+                    assert_eq!(slot.gap.y, screen.y + (4.0 * scale) as i32);
+                } else {
+                    assert_eq!(slot.bar.bottom(), screen.bottom());
+                    assert_eq!(slot.gap.bottom(), screen.bottom() - (4.0 * scale) as i32);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn detached_notch_avoids_reserved_edges_without_shifting_sideways() {
+        let work = Rect::new(44, 30, 3396, 1370);
+        let top = detached_blob(SCREEN, work, 1.0, Edge::Top, 36.0, 160.0);
+        let bottom = detached_blob(SCREEN, work, 1.0, Edge::Bottom, 36.0, 160.0);
+        assert_eq!(top.screen.y, 30);
+        assert_eq!(top.bar.bottom(), 66);
+        assert_eq!(bottom.screen.bottom(), 1400);
+        assert_eq!(bottom.bar.y, 1364);
+        assert_eq!(top.gap.x, 1640);
+        assert_eq!(bottom.gap.x, 1640);
     }
 
     #[test]

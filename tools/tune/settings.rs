@@ -345,6 +345,7 @@ fn choice_id(choice: Choice) -> &'static str {
         Choice::FontSize => "font-size",
         Choice::BlobStyle => "blob-style",
         Choice::Edge => "edge",
+        Choice::BlobEdge => "blob-edge",
         Choice::MaxWidth => "max-width",
         Choice::Thickness => "thickness",
         Choice::Margin => "margin",
@@ -372,6 +373,7 @@ fn choice_label(choice: Choice) -> &'static str {
         Choice::FontSize => "Font size",
         Choice::BlobStyle => "Blob style",
         Choice::Edge => "Bar edge",
+        Choice::BlobEdge => "Blob edge",
         Choice::MaxWidth => "Max width",
         Choice::Thickness => "Bar height",
         Choice::Margin => "Bar margin",
@@ -1137,9 +1139,16 @@ impl Settings {
         Some(Node::Row { children: vec![input, apply], gap: Some(4.0) })
     }
 
+    fn shows_choice(&self, choice: Choice) -> bool {
+        choice != Choice::BlobEdge || self.config.bar.values().any(|bar| bar.has_blob() && bar.edge.is_vertical())
+    }
+
     fn choices(&self, choices: &[Choice]) -> Vec<Entry> {
         let mut out = Vec::new();
         for &choice in choices {
+            if !self.shows_choice(choice) {
+                continue;
+            }
             let current = choice.current_for(&self.config, &self.effect);
             let buttons: Vec<Node> = choice
                 .options()
@@ -2204,7 +2213,7 @@ mod tests {
         assert!(s.undo.is_empty() && s.message.as_deref().is_some_and(|m| m.contains("outside Tune")));
 
         // A refused change is not a step.
-        s.change(&Edit::Choice(Choice::Edge, "left".into()));
+        s.change(&Edit::Choice(Choice::BlobEdge, "left".into()));
         assert!(s.message.is_some() && s.undo.is_empty());
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
     }

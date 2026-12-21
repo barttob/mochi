@@ -558,7 +558,7 @@ impl Inner {
         let arg = invocation.arg.as_deref();
         let name = invocation.name.as_str();
         if name.starts_with("blob.") && self.island.is_none() {
-            eprintln!("mochi: {name}: the Blob is not on screen; put \"blob\" in a zone of a top or bottom Bar");
+            eprintln!("mochi: {name}: the Blob is not on screen; put \"blob\" in a Bar zone");
             return true;
         }
         match name {

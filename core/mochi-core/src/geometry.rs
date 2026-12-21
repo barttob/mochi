@@ -23,12 +23,12 @@ impl Rect {
     }
 }
 
-/// The gap a Bar keeps for the Blob, which the Blob grows out of. Physical pixels.
+/// The Blob's horizontal anchor, in a Bar or at a screen edge. Physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slot {
-    /// The whole screen the Bar is on.
+    /// Bounds for the Blob, excluding reserved top and bottom strips when detached.
     pub screen: Rect,
-    /// The Bar's window.
+    /// The Bar's window, or an equivalent horizontal strip when the Bar is vertical.
     pub bar: Rect,
     /// The gap itself, as tall as a pill.
     pub gap: Rect,

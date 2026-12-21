@@ -116,6 +116,8 @@ pub enum BlobStyle {
 #[serde(deny_unknown_fields, default)]
 pub struct BlobConfig {
     pub style: BlobStyle,
+    /// Screen edge used when the Bar holding the Blob is vertical.
+    pub edge: Spanned<Edge>,
     /// Bits shown as tabs when the Blob is open, in order; their activities and peeks show too.
     pub bits: Vec<Spanned<String>>,
     /// What shows at rest: `line`, or the id of a Bit whose Bar look the Blob shows.
@@ -136,6 +138,7 @@ impl Default for BlobConfig {
     fn default() -> Self {
         Self {
             style: BlobStyle::Pill,
+            edge: spanned(Edge::Top),
             bits: ["media", "calendar", "timers", "clipboard", "pocket"]
                 .into_iter()
                 .map(|id| spanned(id.to_string()))
@@ -762,9 +765,6 @@ impl Config {
                 if placed > 1 {
                     return Err(at(id, "the Blob can be on only one Bar, once".into()));
                 }
-                if bar.edge.is_vertical() {
-                    return Err(at(id, "the Blob can only be on a top or bottom Bar".into()));
-                }
             }
         }
         if let Some(table) = self.bit.get(BLOB) {
@@ -775,6 +775,9 @@ impl Config {
             ));
         }
         let blob = &self.blob;
+        if blob.edge.get_ref().is_vertical() {
+            return Err(ConfigError::at(text, blob.edge.span().start, "[blob] edge must be top or bottom"));
+        }
         let width = *blob.width.get_ref();
         if !(60.0..=400.0).contains(&width) {
             return Err(ConfigError::at(
@@ -827,7 +830,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # edge = "top"                  # top | bottom | left | right
 # screens = "all"               # all | main
 # left = ["window"]
-# centre = ["blob"]             # "blob" keeps the Blob's place; any zone of one top or bottom Bar
+# centre = ["blob"]             # "blob" enables the Blob; any zone of one Bar
 # right = ["system", "clock", "power"]
 # rail = "transparent"          # transparent | solid | glass
 # reserve = true                # keep maximised windows out of the Bar's space
@@ -838,6 +841,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 
 # [blob]
 # style = "pill"                # pill | notch | hidden
+# edge = "top"                  # top | bottom when the Bar is on the left or right
 # bits = ["media", "calendar", "timers", "clipboard", "pocket"]   # tabs, in order; their activities and peeks show too
 # rest = "line"                 # line | a Bit id, shown at rest
 # width = 160                   # at rest, and the gap the Bar keeps
@@ -1069,6 +1073,19 @@ radius = 14
     }
 
     #[test]
+    fn side_bars_can_host_a_horizontal_blob() {
+        for side in ["left", "right"] {
+            let text = format!("[bar.main]\nedge = \"{side}\"\n[blob]\nstyle = \"notch\"\n");
+            let config = Config::parse(&text).unwrap();
+            assert!(config.has_blob());
+            assert_eq!(*config.blob.edge.get_ref(), Edge::Top);
+            let bottom = Config::parse(&(text + "edge = \"bottom\"\n")).unwrap();
+            assert_eq!(*bottom.blob.edge.get_ref(), Edge::Bottom);
+            assert!(bottom.shortcut_active("blob.open"));
+        }
+    }
+
+    #[test]
     fn fresh_options() {
         assert_eq!(Config::default().fresh.check, UpdateCheck::Manual);
         assert_eq!(Config::parse("[fresh]\ncheck = \"daily\"\n").unwrap().fresh.check, UpdateCheck::Daily);
@@ -1112,7 +1129,8 @@ radius = 14
     #[test]
     fn blob_errors_name_the_line() {
         let cases = [
-            ("[bar.main]\nedge = \"left\"\n", 0, "only be on a top or bottom Bar"),
+            ("[blob]\nedge = \"left\"\n", 2, "edge must be top or bottom"),
+            ("[blob]\nedge = \"right\"\n", 2, "edge must be top or bottom"),
             ("[bar.a]\n[bar.b]\nleft = [\"blob\"]\n", 3, "only one Bar"),
             ("[bit.blob]\ntype = \"clock\"\n", 1, "the Blob's place"),
             ("[blob]\nwidth = 20\n", 2, "width must be from 60"),

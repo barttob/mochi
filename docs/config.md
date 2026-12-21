@@ -32,14 +32,18 @@ On a left or right Bar, a pill's content is stacked instead of laid out in a row
 
 ## `[blob]`
 
-The Blob is the shape in the gap a Bar keeps where one of its zones says `"blob"`. It can be on one top or bottom
-Bar, on the main screen; leave `blob` out of every zone to switch it off. It rests (the line, or a Bit's Bar look),
+Put `"blob"` in any zone of one Bar to enable the Blob on the main screen. On a top or bottom Bar it sits in that
+zone. With a left or right Bar it stays horizontal, centred at the top or bottom of the screen without leaving a gap
+in the Bar. If the taskbar occupies that edge, the Blob sits just inside it. Choose **Style → Blob edge** in
+Tune or set `edge` under `[blob]`. Leave `"blob"` out of every zone
+to switch it off. It rests (the line, or a Bit's Bar look),
 shows up to two activities side by side while something runs (a song playing, a Custom Bit with `live`), peeks for a
 moment when something happens, and opens into its Bits as tabs.
 
 | Option | Default | Values |
 | --- | --- | --- |
 | `style` | `"pill"` | `pill` floats in the gap; `notch` hangs from the screen edge; `hidden` stays out of sight until the pointer touches the edge, a peek arrives or it is opened |
+| `edge` | `"top"` | `top` or `bottom` when the Bar is on the left or right. A horizontal Bar always sets the Blob's edge. |
 | `bits` | `["media", "calendar", "timers", "clipboard", "pocket"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
 | `rest` | `"line"` | `line` marks the tab that will reopen with its icon and an elongated dot when space allows. Set a Bit id instead to show its Bar look. |
 | `width` | `160` | 60 to 400 DIPs: the Blob at rest, and the gap the Bar keeps |
@@ -198,7 +202,7 @@ settings window in its own process. It has these sections:
 - **Bar layout:** the main Bar's zones with each Bit as it looks (sample data). Drag a Bit onto another to put it
   in front of it, or onto a zone's **+** to put it at the end; or select it and use the arrows or Remove; the
   buttons below add Bits that are not on the Bar.
-- **Style:** colour, surface, Blob style, Bar edge, maximum width, height, margin and corner radius, Puff position, motion.
+- **Style:** colour, surface, Blob style, Bar edge, Blob edge for side Bars, maximum width, height, margin and corner radius, Puff position, motion.
   Pick a size preset or type a custom value in DIPs and press Enter or click **Apply**. Esc cancels an edit.
 - **Effects:** Bar rail, glass blur and tint, border width, opacity and colour, pill radius, gap and font size.
   Choose the target first: global defaults, a Bar rail, a Bit on the Bar, the Blob, Pop or Puff. Pick a preset

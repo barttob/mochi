@@ -116,9 +116,14 @@ impl<'a> Page<'a> {
         let p = self.theme.palette;
         let vertical = super::edits::main_bar(&settings.config).is_some_and(|(_, bar)| bar.edge.is_vertical());
         let rows = choices.iter().copied().filter_map(|choice| {
+            if !settings.shows_choice(choice) {
+                return None;
+            }
             let icon = match choice {
                 Choice::Surface | Choice::Blur | Choice::TintOpacity => glyph::RESTORE,
-                Choice::BlobStyle | Choice::PillRadius | Choice::Gap | Choice::FontSize => glyph::APP,
+                Choice::BlobStyle | Choice::BlobEdge | Choice::PillRadius | Choice::Gap | Choice::FontSize => {
+                    glyph::APP
+                }
                 Choice::BorderWidth | Choice::BorderOpacity | Choice::BorderColour => glyph::COLOUR,
                 Choice::MaxWidth if vertical => return None,
                 Choice::Edge

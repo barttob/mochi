@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use mochi_bits::resolve::{Overrides, Spec};
 use mochi_bits::{Bit, Click};
 use mochi_core::command::{Action, Outgoing};
-use mochi_core::config::{BLOB, BarConfig, EffectOverrides, GlazeConfig, Rail};
+use mochi_core::config::{BLOB, BarConfig, BlobConfig, BlobStyle, EffectOverrides, GlazeConfig, Rail};
 use mochi_core::events::{Event, Need};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::time::LocaleNames;
@@ -293,11 +293,12 @@ pub(crate) struct Bar {
     hidden: bool,
     /// Where the Blob's gap was last laid out, to tell the app when it moves.
     blob_gap: Option<Rect>,
+    /// A side Bar anchors the Blob at a horizontal screen edge instead of leaving a gap.
+    detached_blob: Option<Slot>,
 }
 
 impl Bar {
-    /// A Bar on `monitor`; `blob` is the length of the gap to keep where its zones say `blob`, or None to leave
-    /// the Blob out on this Bar.
+    /// A Bar on `monitor`; only the main screen receives the Blob settings.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         env: &Env,
@@ -306,16 +307,28 @@ impl Bar {
         config: BarConfig,
         name: &str,
         glaze: &GlazeConfig,
-        blob: Option<f32>,
+        blob: Option<&BlobConfig>,
         specs: &BTreeMap<String, Spec>,
         theme: &Theme,
         locale: &LocaleNames,
     ) -> mochi_windows::Result<Self> {
         let mut pills = Vec::new();
+        let mut detached_blob = None;
         for (zone, ids) in [&config.left, &config.centre, &config.right].into_iter().enumerate() {
             for id in ids {
                 if id.get_ref() == BLOB {
-                    if let Some(length) = blob {
+                    let Some(blob) = blob else { continue };
+                    if config.edge.is_vertical() {
+                        detached_blob = Some(geometry::detached_blob(
+                            monitor.rect,
+                            monitor.work,
+                            monitor.scale(),
+                            *blob.edge.get_ref(),
+                            *config.thickness.get_ref(),
+                            *blob.width.get_ref(),
+                        ));
+                    } else {
+                        let length = if blob.style == BlobStyle::Hidden { 0.0 } else { *blob.width.get_ref() };
                         pills.push(Pill {
                             kind: PillKind::Blob { length },
                             zone,
@@ -362,6 +375,7 @@ impl Bar {
             previous: None,
             hidden: false,
             blob_gap: None,
+            detached_blob,
         };
         bar.place()?;
         bar.layout(env, theme);
@@ -426,9 +440,15 @@ impl Bar {
         self.pills.iter().position(|p| matches!(&p.kind, PillKind::Bit { id: bit_id, .. } if bit_id == id))
     }
 
-    /// The Blob's gap, while this Bar keeps one and is shown.
+    /// The Blob follows its Bar's visibility even when anchored separately.
     pub fn blob_slot(&self) -> Option<Slot> {
-        let gap = self.blob_gap.filter(|_| !self.hidden)?;
+        if self.hidden {
+            return None;
+        }
+        if let Some(slot) = self.detached_blob {
+            return Some(slot);
+        }
+        let gap = self.blob_gap?;
         let edge = self.config.edge;
         Some(Slot { screen: self.monitor.rect, bar: self.window.rect(), gap, edge, scale: self.scale() })
     }

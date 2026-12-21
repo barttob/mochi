@@ -163,6 +163,7 @@ pub enum Choice {
     Surface,
     BlobStyle,
     Edge,
+    BlobEdge,
     MaxWidth,
     Thickness,
     Margin,
@@ -180,11 +181,12 @@ pub enum Choice {
 }
 
 impl Choice {
-    pub const STYLE: [Self; 9] = [
+    pub const STYLE: [Self; 10] = [
         Self::Colour,
         Self::Surface,
         Self::BlobStyle,
         Self::Edge,
+        Self::BlobEdge,
         Self::MaxWidth,
         Self::Thickness,
         Self::Margin,
@@ -232,6 +234,7 @@ impl Choice {
             Self::FontSize => &["11", "13", "16", "20"],
             Self::BlobStyle => &["pill", "notch", "hidden"],
             Self::Edge => &["top", "bottom", "left", "right"],
+            Self::BlobEdge => &["top", "bottom"],
             Self::MaxWidth => &["full", "1200", "1440", "1920"],
             Self::Thickness => &["32", "36", "44", "52"],
             Self::Margin => &["0", "4", "8", "12"],
@@ -291,6 +294,7 @@ impl Choice {
                 BlobStyle::Hidden => "hidden",
             }
             .into(),
+            Self::BlobEdge => if *config.blob.edge.get_ref() == Edge::Bottom { "bottom" } else { "top" }.into(),
             Self::Edge => match main_bar(config).map_or(Edge::Top, |(_, bar)| bar.edge) {
                 Edge::Top => "top",
                 Edge::Bottom => "bottom",
@@ -330,6 +334,7 @@ impl Choice {
             Self::Surface => ("glaze".into(), "surface"),
             Self::BlobStyle => ("blob".into(), "style"),
             Self::Edge => (main_table(config), "edge"),
+            Self::BlobEdge => ("blob".into(), "edge"),
             Self::MaxWidth => (main_table(config), "max_width"),
             Self::Thickness => (main_table(config), "thickness"),
             Self::Margin => (main_table(config), "margin"),
@@ -894,8 +899,17 @@ mod tests {
         assert!(!out.contains("[bar.main]") && out.contains("# just one Bar") && out.contains("# the time"), "{out}");
         assert_eq!(Choice::Edge.current(&c), "bottom");
 
-        let refused = apply(&out, &Scope::Everyday, &Global, &Edit::Choice(Choice::Edge, "left".into())).unwrap_err();
-        assert!(refused.contains("top or bottom"), "{refused}");
+        let (out, c) = run(&out, Edit::Choice(Choice::Edge, "left".into()));
+        assert!(blob_on(&c));
+        assert_eq!(Choice::BlobEdge.current(&c), "top");
+        let (out, c) = run(&out, Edit::Choice(Choice::BlobEdge, "bottom".into()));
+        assert_eq!(Choice::Edge.current(&c), "left");
+        assert_eq!(Choice::BlobEdge.current(&c), "bottom");
+        let (out, c) = run(&out, Edit::Blob(false));
+        assert!(!blob_on(&c));
+        let (_, c) = run(&out, Edit::Blob(true));
+        assert!(blob_on(&c));
+        assert_eq!(Choice::BlobEdge.current(&c), "bottom");
     }
 
     #[test]

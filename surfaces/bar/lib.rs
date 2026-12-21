@@ -20,7 +20,7 @@ use std::rc::{Rc, Weak};
 use mochi_bits::resolve::Spec;
 use mochi_bits::{Click, Response};
 use mochi_core::command::{Action, Invocation, Outgoing};
-use mochi_core::config::{BlobStyle, Config};
+use mochi_core::config::Config;
 use mochi_core::events::{Event, Need};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::time::LocaleNames;
@@ -286,11 +286,6 @@ impl Inner {
         self.bars.clear();
         let Some(config) = &self.config else { return };
         let monitors = monitors::all();
-        // The Blob's gap: on the main screen only, and as good as none when the Blob hides at rest.
-        let gap = match config.blob.style {
-            BlobStyle::Hidden => 0.0,
-            BlobStyle::Pill | BlobStyle::Notch => *config.blob.width.get_ref(),
-        };
         for (name, bar_config) in &config.bar {
             let screens: Vec<_> = match bar_config.screens {
                 mochi_core::config::Screens::All => monitors.iter().collect(),
@@ -298,7 +293,7 @@ impl Inner {
             };
             for (index, monitor) in screens.into_iter().enumerate() {
                 let id = Self::fresh_id(&mut self.next_id);
-                let blob = (index == 0).then_some(gap);
+                let blob = (index == 0).then_some(&config.blob);
                 match Bar::new(
                     &self.env,
                     id,

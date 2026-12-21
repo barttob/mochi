@@ -627,11 +627,7 @@ style = \"hidden\"
             ("[flavours.x.bar]\nthickness = 4\n", 2, "thickness must be"),
             ("[flavours.x.keys]\n\"bar.dance\" = \"Win+D\"\n", 2, "not a command"),
             ("[flavours.x.glaze]\nshadow = true\n", 2, "shadow"),
-            (
-                "flavour = \"x\"\n[bar.main]\nright = [\"blob\"]\ncentre = []\n[flavours.x.bar]\nedge = \"left\"\n",
-                5,
-                "flavour \"x\": the Blob can only be on a top or bottom Bar",
-            ),
+            ("[flavours.x.blob]\nedge = \"left\"\n", 2, "edge must be top or bottom"),
         ];
         for (text, line, words) in cases {
             let error = Config::parse(text).unwrap_err();
