@@ -8,9 +8,12 @@
 //! Apps find the taskbar with `FindWindow("Shell_TrayWnd")`, which returns the first such window in Z order, so the
 //! window is topmost and raised again whenever Explorer's gets above it (after `TaskbarCreated`, a change of the
 //! window in front, and once a second while Explorer's taskbar exists). Messages sent while Explorer's was briefly
-//! first reach only Explorer. `ITaskbarList3` reads the `TaskbandHWND` property of that window to find where to
-//! send button updates; Mochi's points at a child window of its own. Mochi's window carries the `MochiTaskband`
-//! property so every Mochi process can tell it from Explorer's (`explorer_tray`).
+//! first reach only Explorer. A change to an icon Mochi never saw added is refused, as Windows does, so its app adds
+//! it again with what clicks need (callback message, version).
+//!
+//! `ITaskbarList3` reads the `TaskbandHWND` property of that window to find where to send button updates; Mochi's
+//! points at a child window of its own. Mochi's window carries the `MochiTaskband` property so every Mochi process
+//! can tell it from Explorer's (`explorer_tray`).
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+use crate::tray::IconAction;
 use crate::{icons, tray, window};
 
 /// What apps sent to the taskbar.
@@ -65,8 +69,11 @@ const TASKBAND_PROPERTY: PCWSTR = w!("TaskbandHWND");
 /// The property that marks Mochi's taskbar window, in any process.
 const MOCHI_PROPERTY: PCWSTR = w!("MochiTaskband");
 
-/// `WM_COPYDATA` from `Shell_NotifyIcon` (0 is `SHAppBarMessage`, 3 asks where an icon is).
+/// `WM_COPYDATA` from `Shell_NotifyIcon` (0 is `SHAppBarMessage`).
 const NOTIFY_ICON_DATA: usize = 1;
+/// `WM_COPYDATA` from `Shell_NotifyIconGetRect`, sent for the icon's size, then its corner. Explorer answers 0 or -1
+/// when it does not show the icon.
+const ICON_RECT_DATA: usize = 3;
 
 /// `ITaskbarList3` messages to the taskband, as offsets from `WM_USER`.
 const SET_PROGRESS_VALUE: u32 = 64;
@@ -94,11 +101,45 @@ struct Hub {
 static HUB: Mutex<Hub> = Mutex::new(Hub { next: 0, enabled: true, band: None });
 /// Locked after `HUB` when both are needed; the taskband thread takes only this one.
 static HOLDERS: Mutex<Vec<(u64, Holder)>> = Mutex::new(Vec::new());
+/// The icons added since the window was made or the last holder joined. Changes to others are refused.
+static KNOWN: Mutex<Vec<IconName>> = Mutex::new(Vec::new());
 /// Tests never ask the desktop's apps to add their icons again.
 static BROADCAST: AtomicBool = AtomicBool::new(!cfg!(test));
 /// Tests that create the real taskbar window take turns.
 #[cfg(test)]
 pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// What names an icon: its GUID, else its window and id.
+#[derive(PartialEq, Eq)]
+enum IconName {
+    Guid(String),
+    Window(isize, u32),
+}
+
+/// Whether the taskbar accepts an icon message. False for a change to an icon it never saw added.
+fn accept(known: &mut Vec<IconName>, message: &tray::IconMessage) -> bool {
+    let name = match &message.guid {
+        Some(guid) => IconName::Guid(guid.clone()),
+        None => IconName::Window(message.owner, message.id),
+    };
+    let at = known.iter().position(|icon| *icon == name);
+    match message.action {
+        IconAction::Add => {
+            if at.is_none() {
+                known.push(name);
+            }
+            true
+        }
+        IconAction::Modify | IconAction::SetVersion => at.is_some(),
+        IconAction::Delete => {
+            if let Some(at) = at {
+                known.swap_remove(at);
+            }
+            true
+        }
+        IconAction::SetFocus => true,
+    }
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -117,6 +158,8 @@ impl Taskband {
         let id = hub.next;
         hub.next += 1;
         lock(&HOLDERS).push((id, Arc::new(news)));
+        // The new holder has seen none of the icons, so their next change must bring them whole.
+        lock(&KNOWN).clear();
         if hub.enabled && hub.band.is_none() {
             match Band::start() {
                 Ok(band) => hub.band = Some(band),
@@ -222,6 +265,7 @@ thread_local! {
 }
 
 fn run(started: &mpsc::Sender<crate::Result<u32>>) {
+    lock(&KNOWN).clear();
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     let tray = match create() {
         Ok(tray) => tray,
@@ -458,11 +502,16 @@ fn copy_data(wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if !(cfg!(test) && is_own(message.owner)) {
             forward(explorer(), WM_COPYDATA, wparam, lparam);
         }
+        let accepted = accept(&mut lock(&KNOWN), &message);
         fan_out(|| TaskbandNews::Icon(message.owned_copy()));
-        return LRESULT(1);
+        return LRESULT(accepted.into());
     }
     // App bars (Mochi's own Bars too), icon positions and anything else are Explorer's to answer.
-    forward(explorer(), WM_COPYDATA, wparam, lparam).unwrap_or_default()
+    let answer = forward(explorer(), WM_COPYDATA, wparam, lparam).unwrap_or_default();
+    if copy.dwData == ICON_RECT_DATA && matches!(answer.0 as i32, 0 | -1) {
+        return LRESULT(tray::locate(data).unwrap_or_default());
+    }
+    answer
 }
 
 fn is_own(window: isize) -> bool {
@@ -539,6 +588,8 @@ fn overlay_text(window: isize, lparam: LPARAM) -> String {
 
 fn explorer_restarted() {
     EXPLORER.set(HWND::default());
+    // The new Explorer has no icons either: apps must add theirs, not change them.
+    lock(&KNOWN).clear();
     // Apps that heard Explorer's broadcast before Mochi raised its window gave their icons to Explorer.
     if keep_on_top() {
         broadcast();

@@ -8,6 +8,8 @@
 //! posted messages from reaching apps running as administrator unless they allow their callback message, so their
 //! icons may not answer clicks.
 
+use std::sync::Mutex;
+
 use mochi_core::events::{IconRef, TrayClick};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
@@ -296,6 +298,8 @@ fn post(target: &Callback, messages: &[u32]) -> bool {
     let _ = unsafe { AllowSetForegroundWindow(pid) };
     let mut point = POINT::default();
     let _ = unsafe { GetPhysicalCursorPos(&mut point) };
+    // Before the messages: the app may ask where its icon is as soon as it gets one.
+    *POINTED.lock().unwrap_or_else(|e| e.into_inner()) = Some((*target, (point.x, point.y)));
     for &message in messages {
         let (wparam, lparam) = encode(target, message, (point.x, point.y));
         // Fails for apps running as administrator that do not allow the message (UIPI); nothing else to do.
@@ -306,6 +310,33 @@ fn post(target: &Callback, messages: &[u32]) -> bool {
 
 fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut _)
+}
+
+/// The icon last clicked or pointed at in Mochi, and where the pointer was (screen pixels).
+static POINTED: Mutex<Option<(Callback, (i32, i32))>> = Mutex::new(None);
+/// How far an icon reaches from the pointer on it, in pixels.
+const REACH: i32 = 12;
+
+/// Answers `Shell_NotifyIconGetRect` (`WM_COPYDATA` with `dwData` 3) for an icon Explorer does not show: around the
+/// pointer when the icon was last clicked or pointed at in Mochi. Some apps open no menu without an answer. None
+/// for any other icon.
+pub(crate) fn locate(data: &[u8]) -> Option<isize> {
+    let at = |offset: usize| data.get(offset..offset + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let (part, owner, id) = (at(4)?, at(16)? as i32 as isize, at(20)?);
+    let (icon, pointer) = (*POINTED.lock().unwrap_or_else(|e| e.into_inner()))?;
+    // Apps may name an icon by its GUID alone.
+    if owner != 0 && (owner, id) != (icon.owner, icon.id) {
+        return None;
+    }
+    // 1 asks for the top left corner, 2 for the size.
+    let (x, y) = match part {
+        1 => (pointer.0 - REACH, pointer.1 - REACH),
+        2 => (2 * REACH, 2 * REACH),
+        _ => return None,
+    };
+    let packed = (x as u16 as u32) | ((y as u16 as u32) << 16);
+    // 0 would mean "not found".
+    Some(packed.max(1) as isize)
 }
 
 /// The app behind an icon's window: its executable's full path and a name for people (the file description, else
@@ -366,7 +397,8 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
     use windows::Win32::UI::Shell::{
-        self as shell, NIM_ADD, NIM_DELETE, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
+        self as shell, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICONDATAW_0,
+        Shell_NotifyIconW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, IDI_APPLICATION, LoadIconW, WINDOW_EX_STYLE, WS_OVERLAPPED,
@@ -541,6 +573,9 @@ mod tests {
         for (i, unit) in "Mochi test".encode_utf16().enumerate() {
             data.szTip[i] = unit;
         }
+        // Added before Mochi came: refusing the change makes the app add its icon with its callback.
+        assert!(!unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool());
+        assert_eq!(next().action, IconAction::Modify);
         assert!(unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool());
         let mut added = next();
         assert_eq!((added.action, added.id, added.callback), (IconAction::Add, 7, Some(0x8001)));
@@ -553,8 +588,23 @@ mod tests {
         data.Anonymous = NOTIFYICONDATAW_0 { uVersion: 4 };
         assert!(unsafe { Shell_NotifyIconW(NIM_SETVERSION, &data) }.as_bool());
         assert_eq!(next().version, Some(4));
+
+        // Explorer does not have this icon; after a click in Mochi, Mochi says where it is.
+        let name = shell::NOTIFYICONIDENTIFIER {
+            cbSize: size_of::<shell::NOTIFYICONIDENTIFIER>() as u32,
+            hWnd: window,
+            uID: 7,
+            ..Default::default()
+        };
+        assert!(click(&Callback { owner, id: 7, message: 0x8001, version: 4 }, TrayClick::Right));
+        let rect = unsafe { shell::Shell_NotifyIconGetRect(&name) }.expect("the icon's place");
+        assert_eq!((rect.right - rect.left, rect.bottom - rect.top), (2 * REACH, 2 * REACH));
+
+        assert!(unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool());
+        assert_eq!(next().action, IconAction::Modify);
         assert!(unsafe { Shell_NotifyIconW(NIM_DELETE, &data) }.as_bool());
         assert_eq!(next().action, IconAction::Delete);
+        assert!(!unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool());
 
         unsafe { DestroyWindow(window).unwrap() };
         drop(band);

@@ -94,6 +94,8 @@ impl Icons {
                     key = format!("{base}|{n}");
                     n += 1;
                 }
+                // Only version 4 has `NIF_SHOWTIP`. An icon first met in a change set its version before Mochi came.
+                let version = if message.action == IconAction::Modify && message.show_tip { 4 } else { 0 };
                 let learned = saved.remember(&key, |key| self.live.iter().any(|live| live.key == key));
                 self.live.push(Live {
                     key,
@@ -101,7 +103,7 @@ impl Icons {
                     id: message.id,
                     guid: message.guid.clone(),
                     callback: 0,
-                    version: 0,
+                    version,
                     show_tip: false,
                     hidden: false,
                     icon: None,
@@ -321,6 +323,28 @@ mod tests {
         );
         assert_eq!(keys(&icons.state(&saved, later).0), [r"c:\apps\app1.exe|1"]);
         assert_eq!(saved.order.len(), 2, "a gone icon keeps its place");
+    }
+
+    #[test]
+    fn an_icon_first_met_in_a_change_gets_its_menu_message() {
+        let mut saved = Saved::default();
+        let mut icons = Icons::default();
+        let now = Instant::now();
+        for (id, show_tip) in [(1, true), (2, false)] {
+            let mut change = add(1, id, "Network");
+            change.action = IconAction::Modify;
+            change.icon_source = Some(0);
+            change.show_tip = show_tip;
+            icons.receive(change, &mut saved, now, &resolve);
+        }
+        assert_eq!(icons.target(r"c:\apps\app1.exe|1").unwrap().0.version, 4);
+        assert_eq!(icons.target(r"c:\apps\app1.exe|2").unwrap().0.version, 0);
+        // Its app adds it again after the refused change.
+        icons.receive(add(1, 2, "Network"), &mut saved, now, &resolve);
+        let mut version = IconMessage::new(IconAction::SetVersion, 1, 2);
+        version.version = Some(4);
+        icons.receive(version, &mut saved, now, &resolve);
+        assert_eq!(icons.target(r"c:\apps\app1.exe|2").unwrap().0.version, 4);
     }
 
     #[test]

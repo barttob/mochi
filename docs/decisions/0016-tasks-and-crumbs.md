@@ -48,9 +48,14 @@
 
 - Messages apps send while Explorer's taskbar is briefly first in Z order (right after it is clicked, until the
   next check raises Mochi's window) reach only Explorer; a later change of the icon recovers it.
-- Apps that do not add their icons again on `TaskbarCreated` are missing until they change their icon.
+- Apps that do not add their icons again on `TaskbarCreated` are missing until they change their icon. Mochi refuses
+  that change, as Windows refuses one for an icon it does not have, so the app adds the icon again with its callback
+  message and version; without those, clicks reached nothing. Explorer's own volume icon changes without ever adding
+  itself again, so it does not answer clicks.
 - Apps running as administrator may ignore posted clicks (UIPI); none was tested.
-- Icon position queries return Explorer's rectangles, and apps that read the taskbar's rectangle get Mochi's
+- Icon position queries return Explorer's rectangles. When Explorer does not show the icon (its taskbar is hidden),
+  Mochi answers with the pointer's place at the icon's last click or hover; RustDesk and other apps built on the
+  `tray-icon` crate open no menu without an answer. Apps that read the taskbar's rectangle get Mochi's
   zero-size window.
 - Some apps' jump lists are empty: Visual Studio Code's showed nothing. An AppUserModelID set on one window only
   cannot be matched to its jump list file.
