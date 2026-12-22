@@ -14,8 +14,8 @@ With the default settings, Mochi goes online only when you click **Check for upd
 | Calendar feeds | The calendar Bit has `links`, each fetched every `every` (15 minutes by default) | A request for each address you listed, to the server in that address | No links |
 | Custom Bits | A custom Bit has `url`, fetched every `every` | A request for that address, to its server | None configured |
 | AI usage: sign-in | You choose Sign in (`ai.codex.login` or `ai.claude.login`) | The installed CLI opens its provider's browser sign-in and handles authorization with OpenAI or Anthropic | Off |
-| AI usage: Codex checks | After Codex sign-in or Use CLI (`ai.codex.connect`), then every five minutes while connected and active | Codex checks the signed-in account's subscription limits with OpenAI. Disconnect stops these checks | Off |
-| AI usage: Claude checks | After Claude Code sign-in, Set up or Auto refresh (`ai.claude.connect`), then every five minutes while connected and active | Claude Code requests the account's usage report from Anthropic via `/usage`, without a chat message. Pause stops these checks | Off |
+| AI usage: Codex checks | After Codex sign-in or Use CLI (`ai.codex.connect`), then every minute while connected and active | Codex checks the signed-in account's subscription limits with OpenAI. Disconnect stops these checks | Off |
+| AI usage: Claude checks | After Claude Code sign-in, Set up or Auto refresh (`ai.claude.connect`), then every minute while connected and active | Claude Code requests the account's usage report from Anthropic via `/usage`, without a chat message. Pause stops these checks | Off |
 
 Except for the provider CLIs, every request is a plain HTTPS (or HTTP, if you wrote `http://`) GET made through Windows' own web stack, so it uses
 your system proxy settings. Mochi adds only the header `User-Agent: MochiShell`: no version, no identifier, no

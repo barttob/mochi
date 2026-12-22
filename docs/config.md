@@ -774,11 +774,11 @@ A dash means no current reading, not 0%. These are subscription limits, not API 
 This changes the account in that CLI too. Finish within five minutes and reopen the Bit to see the result.
 
 - **Codex:** Sign in, or click **Use CLI** to reuse an existing ChatGPT login without opening the browser.
-  On a successful usage check, Mochi remembers to check through Codex every five minutes while the Bit is
+  On a successful usage check, Mochi remembers to check through Codex every minute while the Bit is
   active, including after restart. **Disconnect** returns to local snapshots without signing out of Codex.
   Commands: `ai.codex.login`, `ai.codex.connect`, `ai.codex.disconnect`.
 - **Claude Code:** Already signed in? Click **Auto refresh** (`ai.claude.connect`) to check usage now and
-  every five minutes while the Bit is active. No message, open session or status line is required. Mochi
+  every minute while the Bit is active. No message, open session or status line is required. Mochi
   runs Claude Code's built-in `/usage` command and remembers the choice after the first successful check.
   **Pause** (`ai.claude.disconnect`) stops these checks without signing out or changing your status line.
   **Sign in** (`ai.claude.login`) and **Set up** (`ai.claude.setup`) enable both automatic checks and the

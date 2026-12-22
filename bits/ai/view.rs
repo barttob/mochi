@@ -77,7 +77,7 @@ fn card(name: &str, sub: Shown, codex: bool) -> Node {
         }
         _ => {
             header.push(button("Sign in", "Sign in and set up Claude Code usage", "ai.claude.login"));
-            header.push(button("Auto refresh", "Check Claude usage every 5 minutes", "ai.claude.connect"));
+            header.push(button("Auto refresh", "Check Claude usage every minute", "ai.claude.connect"));
         }
     }
     let mut children = vec![Node::row(header)];
@@ -87,12 +87,12 @@ fn card(name: &str, sub: Shown, codex: bool) -> Node {
         Local if !codex && empty => "Auto refresh checks usage without a message.",
         Local => "Local usage snapshot",
         SigningIn => "Finish signing in in your browser…",
-        SignedIn => "Connected · checks every 5 minutes",
+        SignedIn => "Connected · checks every minute",
         MissingCli => "CLI not found. Install the provider’s CLI on PATH.",
         LoginFailed => "Sign-in failed or timed out. Try again.",
         Refreshing if !codex => "Checking Claude usage…",
         Refreshing => "Checking Codex usage…",
-        RefreshFailed if sub.online => "Check failed · retrying in 5 minutes",
+        RefreshFailed if sub.online => "Check failed · retrying in a minute",
         RefreshFailed if !codex => "Check your Claude Code version and sign-in.",
         RefreshFailed => "Usage unavailable. Retry with Use CLI or sign in.",
         StorageFailed => "Couldn’t save the connection setting.",

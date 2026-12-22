@@ -9,7 +9,7 @@ use mochi_core::events::{AiConnection, Subscription};
 use super::provider::{Check, Login};
 use crate::store;
 
-const INTERVAL: Duration = Duration::from_secs(300);
+const INTERVAL: Duration = Duration::from_secs(60);
 
 pub(super) struct Connection {
     pub state: AiConnection,

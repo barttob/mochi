@@ -115,7 +115,7 @@ mod tests {
         assert!(open.actions().contains(&Action::command("ai.claude.remove")));
         assert!(open.actions().contains(&Action::command("ai.claude.disconnect")));
         assert!(!open.actions().contains(&Action::command("ai.claude.connect")));
-        assert!(open.texts().contains(&"Connected · checks every 5 minutes"));
+        assert!(open.texts().contains(&"Connected · checks every minute"));
         assert!(!open.actions().contains(&Action::command("ai.claude.setup")));
     }
 
