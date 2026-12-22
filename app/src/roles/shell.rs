@@ -19,7 +19,7 @@ use mochi_bits::resolve::{Spec, resolve};
 use mochi_blob::Blob;
 use mochi_box::BoxMenu;
 use mochi_core::command::{Action, Invocation, Outgoing};
-use mochi_core::config::{Config, ConfigError, TEMPLATE, UpdateCheck, line_of};
+use mochi_core::config::{Config, ConfigError, UpdateCheck, line_of};
 use mochi_core::drag::{Carried, Effect};
 use mochi_core::events::{ConfigFile, Event, Need, PuffKind, PuffNews, ServiceCommand, SnapMove, TrayClick, TrayRule};
 use mochi_core::geometry::{Rect, Slot};
@@ -1060,14 +1060,9 @@ impl Controller {
 
     fn open_config(&self) {
         let path = &self.config_path;
-        if !path.exists() {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            if let Err(error) = std::fs::write(path, TEMPLATE) {
-                eprintln!("mochi: cannot create {}: {error}", path.display());
-                return;
-            }
+        if let Err(error) = mochi_fresh::install::create_config(path) {
+            eprintln!("mochi: cannot create {}: {error}", path.display());
+            return;
         }
         // .toml often has no program associated with it; Notepad always opens it.
         if shell::open(&path.to_string_lossy()).is_err()

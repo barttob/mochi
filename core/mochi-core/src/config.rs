@@ -1125,21 +1125,27 @@ pub fn parse_hex(text: &str) -> Option<[u8; 3]> {
 
 /// The file `config.open` writes when there is none yet: every option at its default, commented out.
 pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes apply at once.
-# Options you leave out keep the default shown here.
+# Lines starting with # are off: remove the # to use one, and the # before its [table] too.
+# Options left out keep their default, shown here. Sizes are DIPs (pixels at 100% scale).
+# Every option in full: https://github.com/barttob/mochi/blob/main/docs/config.md
 
 # flavour = "mochi"             # mochi | matcha | sakura | kuro | yuzu | an imported one; your settings go over it
 
+# Bits for left, centre and right:
+#   window  clock  system  power  status  tasks  tray  pings  launcher  desktops  snap  ai
+#   media  calendar  timers  clipboard  pocket   (also the Blob's tabs)
+#   and "blob", the Blob's place, in one zone. Add your own with type = "custom" (end of this file).
 # [bar.main]
 # edge = "top"                  # top | bottom | left | right
 # screens = "all"               # all | main
-# left = ["window"]
+# left = ["window"]             # Bit ids, in order (see the list above)
 # centre = ["blob"]             # "blob" enables the Blob; any zone of one Bar
 # right = ["system", "clock", "power"]
-# rail = "transparent"          # transparent | solid | glass
+# rail = "transparent"          # behind the whole Bar: transparent | solid | glass
 # reserve = true                # keep maximised windows out of the Bar's space
 # thickness = 36                # height on top/bottom, width on left/right (24 to 96 DIPs)
-# max_width = 0                 # top/bottom: 0 for full width, or e.g. 1440 to centre a narrower Bar
-# margin = 0
+# max_width = 0                 # top/bottom: 0 for full width, or 320 to 32768 to centre a narrower Bar
+# margin = 0                    # 0 to 48, between the Bar and the screen edge
 # radius = 12                   # optional Bar-only corner radius (0 to 48 DIPs); 0 for square corners
 
 # [blob]
@@ -1147,16 +1153,16 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # edge = "top"                  # top | bottom when the Bar is on the left or right
 # bits = ["media", "calendar", "timers", "clipboard", "pocket"]   # tabs, in order; their activities and peeks show too
 # rest = "line"                 # line | a Bit id, shown at rest
-# width = 160                   # at rest, and the gap the Bar keeps
+# width = 160                   # 60 to 400: at rest, and the gap the Bar keeps
 # priority = []                 # Bit ids whose activities win, first first
 # mute = []                     # Bit ids whose activities and peeks never show
-# peek = "4s"                   # how long a peek stays
-# open_on_hover = false
+# peek = "4s"                   # 1s to 60s: how long a peek stays
+# open_on_hover = false         # true opens the Blob when the pointer rests on it
 
 # [puff]
 # show = ["volume", "microphone", "brightness", "caps_lock", "battery", "devices"]   # [] switches Puff off
 # position = "blob"             # blob | bar | top-left | top | top-right | bottom-left | bottom | bottom-right
-# stay = "2s"
+# stay = "2s"                   # 500ms to 10s
 # hide_windows = true           # take the volume keys, so Windows' own volume pop-up stays hidden
 
 # [pop]                         # the launcher, on the pop.open shortcut (Alt+Space)
@@ -1165,9 +1171,9 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # browsers = true               # bookmarks, history and profiles of the browsers installed
 # learn = true                  # rank what you pick higher next time
 # search = "g"                  # the web shortcut offered when little matches; "" for none
-# width = 640
-# rows = 8
-# [pop.web]                     # keyword = address; `gh mochi` opens it with {query} = mochi
+# width = 640                   # 480 to 960
+# rows = 8                      # 4 to 12 results shown at once
+# [pop.web]                     # keyword = address; `gh mochi` searches for mochi. Turning this on replaces the defaults below
 # ddg = "https://duckduckgo.com/?q={query}"
 # g = "https://www.google.com/search?q={query}"
 # gh = "https://github.com/search?q={query}"
@@ -1188,8 +1194,8 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # win_key = true                # false: only the box.open shortcut and the launcher Bit open it
 # recent = true                 # the files opened last
 # position = "centre"           # centre | top-left | top | top-right | bottom-left | bottom | bottom-right
-# width = 720
-# height = 560
+# width = 720                   # 480 to 1200
+# height = 560                  # 360 to 1000
 
 # [spread]                      # every window at once, on Win+Tab
 # enabled = true                # false leaves Win+Tab to Windows' Task View
@@ -1220,11 +1226,11 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # border_width = 1              # 0 to 4 DIPs; 0 hides borders
 # border_opacity = 18           # 0 to 100 percent
 # border_colour = "auto"        # auto | accent | white | black | "#rrggbb"
-# radius = 10
-# gap = 6
-# font = "Segoe UI Variable Text"
-# font_size = 13
-# motion = true
+# radius = 10                   # 0 to 48
+# gap = 6                       # 0 to 32, between pills
+# font = "Segoe UI Variable Text" # any installed font
+# font_size = 13                # 9 to 24
+# motion = true                 # false switches animations off
 
 # Override just the effects you want. Others follow [glaze].
 # [glaze.bar.main]              # the rail on [bar.main]; set rail = "glass" there to see blur
@@ -1234,11 +1240,14 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # [glaze.blob]                  # also [glaze.pop] and [glaze.puff]
 # border_colour = "accent"
 
-# [keys]
+# [keys]                        # replaces every default shortcut: turn on the lines you want to keep too
 # "bar.focus" = "Win+Alt+Z"
 # "blob.open" = "Win+Alt+O"
 # "pop.open" = "Alt+Space"
-# "snap.left" = "Win+Ctrl+Alt+Left"   # also snap.right, snap.up and snap.down
+# "snap.left" = "Win+Ctrl+Alt+Left"
+# "snap.right" = "Win+Ctrl+Alt+Right"
+# "snap.up" = "Win+Ctrl+Alt+Up"
+# "snap.down" = "Win+Ctrl+Alt+Down"
 # "power.lock" = ""             # "" for no shortcut
 
 # A profile changes some settings while all its conditions hold (later profiles win):
@@ -1249,7 +1258,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # [profile.laptop.bar.main]     # any of [bar.*], [bit.*], [blob], [puff], [pop], [flip], [box], [spread], [snap] …
 # edge = "bottom"
 
-# [bit.ai]                      # add "ai" to a Bar zone; Claude Code needs mochi claude-status (docs/config.md)
+# [bit.ai]                      # add "ai" to a Bar zone; open it to sign in or turn on Auto refresh
 # period = "5h"                 # 5h | week
 
 # [bit.clock]
@@ -1282,8 +1291,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # quiet_in_fullscreen = true
 
 # [bit.status]                  # the Panel: quick settings
-# tiles = ["wifi", "bluetooth", "vpn", "hotspot", "airplane", "night_light", "dark", "projection",
-#          "power_mode", "keep_awake"]
+# tiles = ["wifi", "bluetooth", "vpn", "hotspot", "airplane", "night_light", "dark", "projection", "power_mode", "keep_awake"]
 # sliders = ["volume", "microphone", "brightness"]
 # custom = []                   # e.g. [{ name = "Work VPN", glyph = "shield", on = "…", off = "…", check = "…" }]
 
@@ -1291,6 +1299,15 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # numbers = true                # Win+1 … Win+0 bring up (or start) the first ten apps
 # progress = true               # badges and progress from apps, by posing as the taskbar
 # labels = false                # true shows each running app's window title beside its icon
+
+# [bit.system]
+# every = "2s"                  # at least 500ms
+# show = ["cpu", "memory"]      # any of cpu, memory, network
+
+# [bit.launcher]                # add "launcher" to a Bar zone
+# opens = "pop"                 # pop | box (the start menu)
+# text = "Search"               # words beside the icon; none by default
+# query = ">"                   # what Pop starts with, e.g. ">" commands or "/" files; none by default
 
 # A Bit of your own:
 # [bit.vpn]

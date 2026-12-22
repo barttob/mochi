@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use mochi_bits::resolve::resolve;
 use mochi_bits::{Bit, KINDS};
 use mochi_core::command::{Action, BUILT_IN, Invocation};
-use mochi_core::config::{BLOB, Config, GlazeConfig};
+use mochi_core::config::{BLOB, Config, GlazeConfig, TEMPLATE};
 use mochi_core::flavour::{self, Flavour};
 use mochi_core::profile::valid_name;
 use mochi_core::time::LocaleNames;
@@ -691,11 +691,11 @@ impl Settings {
         }
     }
 
-    /// mochi.toml's text; a missing file is an empty one.
+    /// mochi.toml's text; a missing file is the one an install would write.
     fn read(&self) -> Result<String, String> {
         match std::fs::read_to_string(&self.path) {
             Ok(text) => Ok(text),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(TEMPLATE.into()),
             Err(e) => Err(format!("Cannot read mochi.toml: {e}")),
         }
     }
@@ -2048,14 +2048,7 @@ impl App for Settings {
                 Err(e) => self.message = Some(e),
             },
             "edit-file" => {
-                let created = self.path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
-                    std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&self.path)
-                        .map(|_| ())
-                        .or_else(|e| if e.kind() == io::ErrorKind::AlreadyExists { Ok(()) } else { Err(e) })
-                });
+                let created = install::create_config(&self.path);
                 let opened = created
                     .map_err(|e| e.to_string())
                     .and_then(|()| shell::open(&self.path.to_string_lossy()).map_err(|e| e.to_string()));
@@ -2217,6 +2210,25 @@ mod tests {
 
     fn file(s: &Settings) -> String {
         std::fs::read_to_string(&s.path).unwrap()
+    }
+
+    #[test]
+    fn the_first_change_writes_a_commented_file() {
+        let mut s = on_file("first", "");
+        std::fs::remove_file(&s.path).unwrap();
+        s.reload(true);
+        s.change(&Edit::Motion(false));
+        s.change(&Edit::Shortcut { command: "tune.open".into(), shortcut: "Win+Alt+T".into() });
+        assert_eq!(s.message, None);
+        let text = file(&s);
+        assert!(text.contains("animations off\nmotion = false\n"), "{text}");
+        let config = Config::parse(&text).unwrap();
+        assert!(!config.glaze.motion);
+        assert_eq!(config.keys.len(), Config::default().keys.len() + 1, "the default shortcuts stay");
+        s.change(&Edit::Reset(Setting::Shortcuts));
+        assert_eq!(Config::parse(&file(&s)).unwrap().keys, Config::default().keys);
+        assert!(file(&s).contains("# [bit.pings]"));
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
     }
 
     #[test]

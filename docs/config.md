@@ -3,8 +3,9 @@
 Mochi reads `%APPDATA%\MochiShell\mochi.toml` (or the file given with `mochi --config PATH`). Saved changes apply
 at once. Options you leave out keep their default. If the file has a mistake, Mochi keeps the last settings that
 worked, shows a warning pill on the Bar, and names the line in its tooltip; clicking the pill opens the file.
-`mochi run config.open` creates the file with every option commented out. Options marked **Online** are the only
-ones that make Mochi go online; [privacy.md](privacy.md) lists them all.
+Installing Mochi creates the file, unless you have one, with every option described and commented out; so do
+`mochi run config.open` and Tune. Options marked **Online** are the only ones that make Mochi go online;
+[privacy.md](privacy.md) lists them all.
 
 ## `[bar.<name>]`
 
@@ -485,6 +486,8 @@ letter, digit, `F1`–`F24` or a key name (`Space`, `Enter`, `Tab`, `Escape`, `L
 "power.lock" = "Ctrl+Alt+L"
 "bit.clock.open" = "Win+Alt+C"
 ```
+
+A `[keys]` table replaces all the defaults, so write the ones you want to keep as well (Tune does this for you).
 
 A shortcut of `""` means none: `"pop.open" = ""` leaves Alt+Space to other programs, and a profile can drop a
 shortcut this way. Disabling Pop or Snap, or removing the Blob from every Bar, releases its shortcuts. Two active commands

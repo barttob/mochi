@@ -2,12 +2,13 @@
 //! HKEY_CURRENT_USER.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::Duration;
 
+use mochi_core::config::TEMPLATE;
 use mochi_windows::{process, registry, shortcut};
 
 use crate::identity::{self, Outcome};
@@ -82,8 +83,8 @@ pub struct Installed {
 }
 
 /// Installs (or updates) from this running executable: quits a running shell, copies `mochi.exe`, adds the Start
-/// menu shortcuts and the Apps entry, sets start at sign-in, and registers this build's signed identity package for
-/// the program folder (an update keeps the one already there).
+/// menu shortcuts and the Apps entry, sets start at sign-in, writes a commented mochi.toml when there is none, and
+/// registers this build's signed identity package for the program folder (an update keeps the one already there).
 pub fn install(start_at_sign_in: bool) -> Result<Installed, String> {
     let places = Places::real()?;
     let current = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
@@ -91,7 +92,22 @@ pub fn install(start_at_sign_in: bool) -> Result<Installed, String> {
     quit_shell(&places.exe(), copy)?;
     let exe = if copy { copy_exe(&current, &places.dir)? } else { places.exe() };
     register(&places, &exe, start_at_sign_in)?;
+    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
+    let config = PathBuf::from(appdata).join("MochiShell").join("mochi.toml");
+    create_config(&config).map_err(|e| format!("cannot create {}: {e}", config.display()))?;
     Ok(Installed { exe, identity: identity::register_signed(&places.dir) })
+}
+
+/// Writes mochi.toml with every option described and switched off, unless there is one already.
+pub fn create_config(path: &Path) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    match fs::File::create_new(path) {
+        Ok(mut file) => file.write_all(TEMPLATE.as_bytes()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Quits a running shell and removes everything `install` added, the identity package last; with `keep_data` false
@@ -418,6 +434,18 @@ mod tests {
         copy_exe(&source, &dir).unwrap();
         assert!(!dir.join(OLD_EXE).exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn never_replaces_the_users_settings() {
+        let root = temp_folder("config");
+        let path = root.join("MochiShell").join("mochi.toml");
+        create_config(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), TEMPLATE);
+        fs::write(&path, "[flip]\n").unwrap();
+        create_config(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[flip]\n");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

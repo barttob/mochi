@@ -4,12 +4,18 @@
 //! comments and every option left at its default. Values are given as TOML literals (`"notch"`, `true`,
 //! `["clock", "power"]`); keys are bare keys or quoted ones such as `"blob.open"`.
 
-/// `text` with `key = value` in `[table]`: replaces the key's line when the table has it, adds the line at the end
-/// of the table otherwise, and adds the table at the end of the file when there is none. A value that spans lines
-/// (an array written over several lines) is replaced whole. A replaced line keeps its indentation and its trailing
-/// comment, and the file keeps its line endings.
+/// `text` with `key = value` in `[table]`: replaces the key's line when the table has it, else adds the line below
+/// the commented-out one (`# key = …`) or at the end of the table. A table there only commented out (`# [table]`) is
+/// switched on; one not there at all is added at the end of the file. A value that spans lines (an array written over
+/// several lines) is replaced whole. A replaced line keeps its indentation and its trailing comment, and the file
+/// keeps its line endings.
 pub fn set(text: &str, table: &str, key: &str, value: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if table_range(&lines, table).is_none()
+        && let Some(at) = lines.iter().position(|line| commented_header(line).is_some_and(|n| same_table(n, table)))
+    {
+        lines[at] = commented(&lines[at]).unwrap_or_default().to_string();
+    }
     match table_range(&lines, table) {
         Some((start, end)) => match find_key(&lines, start, end, key) {
             Some((first, last)) => {
@@ -18,8 +24,12 @@ pub fn set(text: &str, table: &str, key: &str, value: &str) -> String {
                 lines.splice(first..=last, [line]);
             }
             None => {
-                // After the table's last non-blank line, so blank lines between tables stay where they are.
-                let at = (start + 1..end).rev().find(|&i| !lines[i].trim().is_empty()).map_or(start + 1, |i| i + 1);
+                let end = own_end(&lines, start, end);
+                // Else after the table's last non-blank line, so blank lines between tables stay where they are.
+                let at = commented_key(&lines[start + 1..end], key)
+                    .map(|i| start + 1 + i)
+                    .or_else(|| (start + 1..end).rev().find(|&i| !lines[i].trim().is_empty()));
+                let at = at.map_or(start + 1, |i| i + 1);
                 lines.insert(at, format!("{key} = {value}"));
             }
         },
@@ -126,14 +136,22 @@ pub fn remove_table(text: &str, table: &str) -> String {
             continue;
         }
         let next = (i + 1..lines.len()).find(|&j| header(&lines[j]).is_some()).unwrap_or(lines.len());
+        // Commented-out tables below stay, unless settings of this table follow them.
+        let own = own_end(&lines, i, next);
+        let only_comments = |line: &String| line.trim().is_empty() || line.trim_start().starts_with('#');
+        let next = if lines[own..next].iter().all(only_comments) { own } else { next };
         let mut end = next;
         if next < lines.len() && !inside(&lines[next]) {
             while end > i + 1 && lines[end - 1].trim_start().starts_with('#') {
                 end -= 1;
             }
         }
-        // Comment lines right above the header are about this table and go with it.
-        while i > 0 && lines[i - 1].trim_start().starts_with('#') {
+        // Comment lines right above the header are about this table and go with it; commented-out settings are not.
+        while i > 0
+            && lines[i - 1].trim_start().starts_with('#')
+            && commented_header(&lines[i - 1]).is_none()
+            && commented_name(&lines[i - 1]).is_none()
+        {
             i -= 1;
         }
         lines.drain(i..end);
@@ -154,7 +172,8 @@ pub fn remove_table(text: &str, table: &str) -> String {
 }
 
 /// `text` with `key = value` among the keys before the first table (such as `flavour`): replaces the key's line
-/// when there is one, keeping its comment, else adds the line after the file's opening comments.
+/// when there is one, keeping its comment, else adds the line below the commented-out one or after the file's opening
+/// comments.
 pub fn set_root(text: &str, key: &str, value: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let end = lines
@@ -165,6 +184,13 @@ pub fn set_root(text: &str, key: &str, value: &str) -> String {
         Some(at) => {
             let line = format!("{}{key} = {value}{}", indentation(&lines[at]), comment_tail(&lines[at]));
             lines[at] = line;
+        }
+        None if let Some(at) = commented_key(
+            &lines[..lines[..end].iter().position(|line| commented_header(line).is_some()).unwrap_or(end)],
+            key,
+        ) =>
+        {
+            lines.insert(at + 1, format!("{key} = {value}"));
         }
         None => {
             // After the comments that open the file and a blank line, so they stay a heading.
@@ -239,6 +265,38 @@ fn table_range(lines: &[String], table: &str) -> Option<(usize, usize)> {
     let start = lines.iter().position(|line| header(line).is_some_and(|name| same_table(name, table)))?;
     let end = (start + 1..lines.len()).find(|&i| header(&lines[i]).is_some()).unwrap_or(lines.len());
     Some((start, end))
+}
+
+/// Where the lines that are about the table at `start` end: before a commented-out table and the comments on top of
+/// it, or at `end`.
+fn own_end(lines: &[String], start: usize, end: usize) -> usize {
+    let Some(next) = (start + 1..end).find(|&i| commented_header(&lines[i]).is_some()) else { return end };
+    let above = (start + 1..next).rev().find(|&i| !lines[i].trim_start().starts_with('#'));
+    match above {
+        Some(i) if lines[i].trim().is_empty() => i + 1,
+        _ => next,
+    }
+}
+
+/// What a comment line holds after its `#`.
+fn commented(line: &str) -> Option<&str> {
+    line.trim_start().strip_prefix('#').map(str::trim_start)
+}
+
+/// The table a commented-out header (`# [table]`) names.
+fn commented_header(line: &str) -> Option<&str> {
+    commented(line).and_then(header)
+}
+
+/// The key a commented-out setting (`# key = value`) is for; None for prose and for a value that goes on below.
+fn commented_name(line: &str) -> Option<&str> {
+    let (name, value) = commented(line)?.split_once('=')?;
+    let name = name.trim();
+    (!name.contains(char::is_whitespace) && brackets(strip_comment(value)) == 0).then(|| name.trim_matches('"'))
+}
+
+fn commented_key(lines: &[String], key: &str) -> Option<usize> {
+    lines.iter().position(|line| commented_name(line) == Some(key.trim_matches('"')))
 }
 
 /// Whether table `found` is `table` or one inside it.
@@ -457,11 +515,52 @@ mod tests {
     fn comments_and_strings_do_not_confuse_it() {
         let text = "[blob]\n# style = \"hidden\"\nwidth = 160 # [not an array\nrest = \"a # b\"\n";
         let out = set(text, "blob", "style", &string("notch"));
-        assert!(out.contains("# style = \"hidden\"") && out.ends_with("rest = \"a # b\"\nstyle = \"notch\"\n"));
+        assert!(out.starts_with("[blob]\n# style = \"hidden\"\nstyle = \"notch\"\nwidth"), "{out}");
         let out = set(text, "blob", "width", "200");
         assert!(out.contains("width = 200 # [not an array\nrest"), "{out}");
         assert_eq!(remove(text, "puff", "stay"), text, "no such table: unchanged");
         assert_eq!(remove(text, "blob", "peek"), text, "no such key: unchanged");
+    }
+
+    #[test]
+    fn settings_go_beside_their_line_in_the_template() {
+        use crate::config::TEMPLATE;
+        for (table, key, value) in [
+            ("bar.main", "thickness", "40"),
+            ("blob", "style", "\"notch\""),
+            ("puff", "show", "[]"),
+            ("pop", "enabled", "false"),
+            ("snap", "gap", "4"),
+            ("snap.screens", "2", "\"thirds\""),
+            ("glaze", "motion", "false"),
+            ("glaze.blob", "blur", "4"),
+            ("keys", "\"pop.open\"", "\"Win+Space\""),
+            ("keys", "\"tune.open\"", "\"Win+Alt+T\""),
+            ("bit.status", "tiles", "[\"wifi\"]"),
+        ] {
+            let out = set(TEMPLATE, table, key, value);
+            assert_eq!(Config::parse(&out).unwrap(), Config::parse(&set("", table, key, value)).unwrap(), "{table}");
+            assert_ne!(Config::parse(&out).unwrap(), Config::default(), "{table}");
+            let kept = |line: &&str| out.contains(line.trim_start_matches("# "));
+            assert!(TEMPLATE.lines().all(|line| kept(&line)), "{table}: every comment stays");
+            assert_eq!(remove(&out, table, key), TEMPLATE.replacen(&format!("# [{table}]"), &format!("[{table}]"), 1));
+        }
+        let out = set(TEMPLATE, "glaze", "blur", "30");
+        assert!(out.contains("backdrop\nblur = 30\n# tint_opacity"), "{out}");
+        let out = set(TEMPLATE, "keys", "\"tune.open\"", "\"Win+Alt+T\"");
+        assert!(out.contains("for no shortcut\n\"tune.open\" = \"Win+Alt+T\"\n\n# A profile"), "{out}");
+        let out = remove_table(&out, "keys");
+        assert!(out.contains("\n# A profile changes") && out.contains("\n# [bit.ai]"), "{out}");
+        assert_eq!(Config::parse(&out).unwrap(), Config::default());
+        let out = set_root(TEMPLATE, "flavour", "\"kuro\"");
+        assert!(out.contains("go over it\nflavour = \"kuro\"\n\n"), "{out}");
+        assert_eq!(remove_root(&out, "flavour"), TEMPLATE);
+    }
+
+    #[test]
+    fn a_table_goes_with_settings_below_a_commented_out_one() {
+        let text = "[a]\nx = 1\n\n[glaze]\nblur = 2\n# [old]\nmotion = false\n\n[b]\ny = 1\n";
+        assert_eq!(remove_table(text, "glaze"), "[a]\nx = 1\n\n[b]\ny = 1\n");
     }
 
     #[test]
