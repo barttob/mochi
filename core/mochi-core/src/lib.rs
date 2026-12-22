@@ -2,6 +2,7 @@
 
 pub mod command;
 pub mod config;
+pub mod desktops;
 pub mod drag;
 pub mod edit;
 pub mod events;
@@ -16,6 +17,7 @@ pub mod pings;
 pub mod pins;
 pub mod pop;
 pub mod profile;
+pub mod snap;
 pub mod taskbar;
 pub mod time;
 pub mod when;

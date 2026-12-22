@@ -269,6 +269,12 @@ impl VirtualDesktops {
         Self { manager, _com: com }
     }
 
+    /// The id of the virtual desktop a window is on, as `Desktop::id` writes it; None for windows on none.
+    pub fn desktop_of(&self, id: WindowId) -> Option<String> {
+        let desktop = unsafe { self.manager.as_ref()?.GetWindowDesktopId(id.hwnd()) }.ok()?;
+        (desktop != GUID::zeroed()).then(|| format!("{desktop:?}"))
+    }
+
     /// Whether a window belongs to a virtual desktop other than the one shown. Suspended Store apps and frames
     /// whose app has not shown belong to none.
     fn elsewhere(&self, hwnd: HWND) -> bool {
@@ -339,6 +345,11 @@ fn is_cloaked(hwnd: HWND) -> bool {
     let size = size_of::<u32>() as u32;
     let read = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size) };
     read.is_ok() && cloaked != 0
+}
+
+/// Whether the window has a taskbar button and belongs to another program.
+pub fn is_app(id: WindowId) -> bool {
+    has_button(id.hwnd(), Some(unsafe { GetCurrentProcessId() }))
 }
 
 /// Whether a window is one of Mochi's own (this process's).
@@ -654,7 +665,7 @@ pub fn read_link(link: &Path) -> Option<PinnedLink> {
 }
 
 /// A binary value under HKEY_CURRENT_USER.
-fn registry_binary(key: &str, name: &str) -> Option<Vec<u8>> {
+pub(crate) fn registry_binary(key: &str, name: &str) -> Option<Vec<u8>> {
     let (key, name) = (HSTRING::from(key), HSTRING::from(name));
     let mut buffer = vec![0u8; 4096];
     loop {

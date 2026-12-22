@@ -268,6 +268,89 @@ recent = false
 
 **Online:** nothing.
 
+## `[spread]`
+
+Spread shows every window at once as live previews, over the monitor under the pointer, with your virtual desktops
+along one edge. Press Win+Tab to open and close it. Type to filter by title or app; if nothing matches, Enter looks
+for it with Pop.
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `enabled` | `true` | `false` leaves Win+Tab to Windows' Task View: no keyboard hook for it, no window, and `spread.open` does nothing |
+| `win_tab` | `true` | `false` leaves Win+Tab to Task View; the `spread.open` command and the desktops Bit still open Spread |
+| `edge` | `"top"` | `top`, `bottom`, `left`, `right`: where the virtual desktops are |
+| `desktops` | `"all"` | `all`, or `current` for only the windows of the desktop shown |
+| `move_windows` | `false` | **Experimental.** `true` lets you drag a window onto a desktop to move it there. Windows offers no supported way to do this, so a Windows update can stop it working; the window then stays where it is |
+
+| Keys and mouse | Do |
+| --- | --- |
+| Arrows, Tab, Home, End, wheel | choose a window |
+| Enter, click | switch to it |
+| Delete, middle click | close it |
+| Ctrl+M, Ctrl+P | minimise it; keep it on top |
+| Ctrl+1 to Ctrl+9, click a desktop | show that desktop |
+| click **+** | add a desktop and show it |
+| Escape | clear the filter, then close Spread |
+| click beside the windows | close Spread |
+
+`desktops.switch 2`, `desktops.next`, `desktops.previous`, `desktops.new` and `desktops.close` do the same without
+Spread. They press Windows' own shortcuts (Win+Ctrl with arrows, D or F4) for you.
+
+Win+Tab opens Task View instead while a program running as administrator is in front (its keys never reach Mochi) and
+while a game runs in Direct3D's exclusive fullscreen.
+
+```toml
+[spread]
+edge = "left"
+desktops = "current"
+```
+
+**Online:** nothing.
+
+## `[snap]`
+
+Snap puts windows into zones, and saves sets of windows. Drag a window with Shift held to see the zones of the screen
+under the pointer, and let go over one. Or use the keyboard: the window in front goes to the next zone in that
+direction, then on to the next screen. Mochi moves a window only when you ask.
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `enabled` | `true` | `false`: no service, no zones, and the `snap.*` commands and shortcuts do nothing |
+| `drag` | `true` | `false`: no zones while dragging; the commands still work |
+| `layout` | `"halves"` | `halves`, `thirds`, `quarters`, `focus` (a wide middle), `main` (one large, two small), or one of your own |
+| `gap` | `8` | 0 to 64 DIPs between and around zones |
+
+`[snap.screens]` gives a screen its own layout, by number; 1 is the main screen. `[snap.layouts.<name>]` is a layout of
+your own: a name for each zone and its place, `x y width height` in percent of the screen without the Bar.
+
+```toml
+[snap]
+layout = "coding"
+
+[snap.screens]
+2 = "thirds"
+
+[snap.layouts.coding]
+editor = "0 0 65 100"
+terminal = "65 0 35 100"
+```
+
+| Command | Does | Default shortcut |
+| --- | --- | --- |
+| `snap.left`, `snap.right`, `snap.up`, `snap.down` | the zone in that direction | Win+Ctrl+Alt+arrows |
+| `snap.next` | the next zone of its screen | |
+| `snap.zone 2`, `snap.zone editor` | that zone of its screen; numbers go in rows from the top left | |
+| `snap.restore` | back where it was before Snap moved it | |
+| `snap.save Work` | saves the open windows and their places as Work | |
+| `snap.open Work` | puts them back, and starts the apps that are missing | |
+| `snap.forget Work` | forgets the set | |
+
+The snap Bit does the last three with the mouse. A set holds the windows on the desktop shown: apps, titles and places,
+kept in `%LOCALAPPDATA%\MochiShell\snap.txt`. Files and tabs that were open are up to each app. Windows of programs
+running as administrator cannot be moved by Mochi.
+
+**Online:** nothing.
+
 ## `[fresh]`
 
 | Option | Default | Values |
@@ -288,7 +371,7 @@ size and SHA-256 the signed manifest gives before it runs.
 settings window in its own process. It has these sections:
 
 - **General:** start at sign-in, daily update checks, and Edit mochi.toml.
-- **Elements:** the Blob, its tabs, Puff, Pop, Flip, Box and the Bar's Bits on or off.
+- **Elements:** the Blob, its tabs, Puff, Pop, Flip, Box, Spread, Snap and the Bar's Bits on or off.
 - **Bar layout:** choose which monitors show the main Bar and arrange its zones with sample data. Drag a Bit onto another to put it
   in front of it, or onto a zone's **+** to put it at the end; or select it and use the arrows or Remove; the
   buttons below add Bits that are not on the Bar.
@@ -398,12 +481,13 @@ letter, digit, `F1`–`F24` or a key name (`Space`, `Enter`, `Tab`, `Escape`, `L
 "bar.focus" = "Win+Alt+Z"     # default
 "blob.open" = "Win+Alt+O"     # default
 "pop.open" = "Alt+Space"      # default
+"snap.left" = "Win+Ctrl+Alt+Left"   # default, and so for right, up and down
 "power.lock" = "Ctrl+Alt+L"
 "bit.clock.open" = "Win+Alt+C"
 ```
 
 A shortcut of `""` means none: `"pop.open" = ""` leaves Alt+Space to other programs, and a profile can drop a
-shortcut this way. Disabling Pop or removing the Blob from every Bar releases its shortcuts. Two active commands
+shortcut this way. Disabling Pop or Snap, or removing the Blob from every Bar, releases its shortcuts. Two active commands
 cannot share a shortcut, even if the modifiers are written in a different order.
 
 `mochi commands` lists every command. With the Bar focused, arrows (or Tab) move between pills, Enter or Space
@@ -429,8 +513,8 @@ Settings are laid in this order, each over the one before: the defaults, the fla
 profiles that apply. So anything you write yourself wins over the flavour: with `flavour = "kuro"` and
 `radius = 12` in `[glaze]`, pills are dark and solid with a radius of 12.
 
-A flavour changes the same tables as a profile (`glaze`, `bar`, `blob`, `puff`, `pop`, `flip`, `box`, `bit`, `keys`), with two
-differences:
+A flavour changes the same tables as a profile (`glaze`, `bar`, `blob`, `puff`, `pop`, `flip`, `box`, `spread`, `snap`,
+`bit`, `keys`), with two differences:
 
 - Its `[bar]` holds Bar options (`edge`, `rail`, `thickness`, `margin`, `left` …), not Bars: they go under every Bar
   you have, or under the default `[bar.main]` when you have none. A table inside a flavour's `[bar]` is a mistake.
@@ -468,7 +552,7 @@ colour = "#1e2a44"
 ```
 
 Tune's Flavours section chooses a flavour, exports the current look (the chosen flavour with your `glaze`, `blob`,
-`puff`, `pop`, `flip`, `box`, `bit` and `keys` over it, and your main Bar's options as `[bar]`; profiles stay out) and imports a
+`puff`, `pop`, `flip`, `box`, `spread`, `snap`, `bit` and `keys` over it, and your main Bar's options as `[bar]`; profiles stay out) and imports a
 file. A flavour can carry commands, such as a Bit's `source`, a click's command, a shortcut or a Pop script, and
 addresses it opens or fetches: before importing, Tune lists every one of them in plain words and asks first. It also
 writes colour schemes for Windows Terminal and VS Code from the current look.
@@ -485,7 +569,7 @@ front. Its name may hold letters, digits, `_` and `-`.
 | `apps` | one of these apps is in front, by executable name, in any case, `.exe` optional: `["code", "Teams.exe"]` |
 
 A profile needs at least one condition. Its changes are the tables `bar`, `bit`, `blob`, `puff`, `pop`, `flip`, `box`,
-`glaze` and `keys` inside it, written as `[profile.<name>.<table>]`:
+`spread`, `snap`, `glaze` and `keys` inside it, written as `[profile.<name>.<table>]`:
 
 ```toml
 [profile.laptop]
@@ -901,6 +985,22 @@ query = ">"
 [bit.start]
 type = "launcher"
 opens = "box"
+```
+
+### desktops
+
+A dot per virtual desktop, a longer one for the desktop shown. Click a dot to show its desktop, or the longer one to
+open Spread; a middle click adds a desktop, and the wheel goes to the next one. No options.
+
+### snap
+
+An icon that opens your saved sets of windows (see [`[snap]`](#snap)): type a name and press Enter to save the open
+ones, **Open** to put a set back, **×** to forget it. No options.
+
+```toml
+[bar.main]
+left = ["desktops", "window"]
+right = ["snap", "system", "clock", "power"]
 ```
 
 ### custom

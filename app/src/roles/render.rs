@@ -1,5 +1,5 @@
-//! The render role: draws Bits, the Blob's looks, Puff's pop-ups, Pop, Flip and Box with sample data into PNG files,
-//! for visual checks and tests.
+//! The render role: draws Bits, the Blob's looks, Puff's pop-ups, Pop, Flip, Box, Spread and Snap's zones with
+//! sample data into PNG files, for visual checks and tests.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -62,9 +62,23 @@ pub fn run(options: RenderOptions) -> crate::Result {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    if options.bit.as_deref() == Some("spread") {
+        for path in render_spread(&theme, &measure, scale, &out)? {
+            println!("{}", path.display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    // Snap is also a Bit, drawn below like the others.
+    if options.bit.as_deref() == Some("snap") {
+        for path in render_zones(&theme, scale, &out)? {
+            println!("{}", path.display());
+        }
+    }
     let kinds: Vec<&Kind> = match &options.bit {
         Some(name) => vec![mochi_bits::resolve::kind(name).ok_or_else(|| {
-            format!("there is no Bit kind '{name}' (or 'blob', 'puff', 'pop', 'flip' or 'box' for their looks)")
+            format!(
+                "there is no Bit kind '{name}' (or 'blob', 'puff', 'pop', 'flip', 'box' or 'spread' for their looks)"
+            )
         })?],
         None => KINDS.iter().collect(),
     };
@@ -289,6 +303,13 @@ pub fn flip_looks(
 }
 
 /// Live previews are DWM's; here each preview box gets a stand-in so the PNG shows where it goes.
+fn stand_ins(ops: Vec<DrawOp>, colour: Rgba) -> impl Iterator<Item = DrawOp> {
+    ops.into_iter().map(move |op| match op {
+        DrawOp::Thumbnail { rect, .. } => DrawOp::Fill { rect: rect.inset(10.0), radius: 4.0, colour },
+        op => op,
+    })
+}
+
 fn render_flip(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     let work = Rect::new(0, 0, (1920.0 * scale) as i32, (1032.0 * scale) as i32);
@@ -296,13 +317,7 @@ fn render_flip(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         let bounds = RectF::new(0.0, 0.0, look.width, look.height);
         let p = &theme.palette;
         let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
-        for op in look.ops {
-            if let DrawOp::Thumbnail { rect, .. } = op {
-                ops.push(DrawOp::Fill { rect: rect.inset(10.0), radius: 4.0, colour: p.text_muted.with_alpha(60) });
-            } else {
-                ops.push(op);
-            }
-        }
+        ops.extend(stand_ins(look.ops, p.text_muted.with_alpha(60)));
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("flip-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, look.width, look.height, scale, None, &path)?;
@@ -336,6 +351,48 @@ fn render_box(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> c
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("box-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, w, h, scale, None, &path)?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+/// Spread's sample looks, named, over `size` DIPs.
+pub fn spread_looks(
+    theme: &Theme,
+    measure: &dyn Measure,
+    size: (f32, f32),
+) -> Vec<(&'static str, mochi_spread::view::Look)> {
+    mochi_spread::view::samples()
+        .into_iter()
+        .map(|(name, state, edge)| {
+            (name, mochi_spread::view::look(&state, edge, Default::default(), size, theme, measure))
+        })
+        .collect()
+}
+
+fn render_spread(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let (w, h) = (1600.0, 860.0);
+    for (name, look) in spread_looks(theme, measure, (w, h)) {
+        let p = &theme.palette;
+        let rect = RectF::new(0.0, 0.0, w, h);
+        let colour = mochi_spread::view::backdrop(theme).with_alpha(255);
+        let mut ops = vec![DrawOp::Fill { rect, radius: 0.0, colour }];
+        ops.extend(stand_ins(look.ops, p.text_muted.with_alpha(60)));
+        let path = out.join(format!("spread-{name}@{}.png", (scale * 100.0).round()));
+        render_png(&ops, w, h, scale, None, &path)?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+/// Snap's zones, one picture per built-in layout.
+fn render_zones(theme: &Theme, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let (w, h) = (960.0, 516.0);
+    for (name, ops) in mochi_snap::view::samples(w, h, theme) {
+        let path = out.join(format!("zones-{name}@{}.png", (scale * 100.0).round()));
+        render_png(&ops, w, h, scale, Some(Rgba::rgb(90, 110, 140)), &path)?;
         paths.push(path);
     }
     Ok(paths)
@@ -671,6 +728,38 @@ mod tests {
             for path in render_flip(&sample_theme(Scheme::Dark), &measure, scale, &dir).unwrap() {
                 let bytes = std::fs::read(&path).unwrap();
                 assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() > 200, "{}", path.display());
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn spread_and_zones_render_at_every_scale() {
+        let measure = TextMeasurer::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("mochi-render-spread-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let theme = sample_theme(scheme);
+            for size in [(1280.0, 680.0), (2293.0, 912.0)] {
+                for (name, look) in spread_looks(&theme, &measure, size) {
+                    for op in &look.ops {
+                        let r = match op {
+                            DrawOp::Fill { rect, .. } | DrawOp::Stroke { rect, .. } | DrawOp::Text { rect, .. } => rect,
+                            DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
+                        };
+                        let inside =
+                            r.x >= 0.0 && r.y >= 0.0 && r.right() <= size.0 + 0.5 && r.bottom() <= size.1 + 0.5;
+                        assert!(inside, "{name}: {op:?} sticks out of {size:?}");
+                    }
+                }
+            }
+            for scale in [1.0, 1.5, 2.0] {
+                let mut paths = render_spread(&theme, &measure, scale, &dir).unwrap();
+                paths.extend(render_zones(&theme, scale, &dir).unwrap());
+                for path in paths {
+                    let bytes = std::fs::read(&path).unwrap();
+                    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() > 200, "{}", path.display());
+                }
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();

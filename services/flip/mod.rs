@@ -8,12 +8,11 @@
 //! (`FlipHandOver`), and when Flip has not answered within `ACK_MS` because the interface thread is stuck.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
-use mochi_core::events::{Event, FlipNews, FlipSettings, FlipWindow, IconRef, ServiceCommand};
+use mochi_core::events::{Event, FlipNews, FlipSettings, FlipWindow, ServiceCommand};
 use mochi_core::flip::{self, Recent};
 use mochi_core::geometry::Rect;
 use mochi_core::keys::{KeyPolicy, Shortcut};
@@ -21,8 +20,9 @@ use mochi_windows::keyboard::{HookEvent, KeyboardHook};
 use mochi_windows::tasks::{self, VirtualDesktops};
 use mochi_windows::toplevel::{self, ForegroundWatch, WindowId};
 use mochi_windows::window::{Waker, Window, WindowEvent, WindowKind, WindowSpec};
-use mochi_windows::{icons, monitors, notifications};
+use mochi_windows::{monitors, notifications};
 
+use crate::windows::Wardrobe;
 use crate::worker::Looper;
 use crate::{Service, Sink};
 
@@ -112,20 +112,6 @@ pub(crate) fn start(settings: FlipSettings, sink: Sink) -> Flip {
     }))
 }
 
-/// A window's app, looked up once.
-struct Dressed {
-    app: String,
-    icon: Option<IconRef>,
-    /// False for a Store app's frame that does not hold its app yet: looked up again next time.
-    settled: bool,
-}
-
-/// An app's name, and the icon Mochi made for it once one of its windows had none (None until then).
-struct App {
-    name: String,
-    icon: Option<Option<IconRef>>,
-}
-
 /// The service's state on its thread.
 struct Run {
     /// First, so no key arrives while the rest is dropped.
@@ -135,10 +121,7 @@ struct Run {
     notes: Receiver<Note>,
     desktops: Option<VirtualDesktops>,
     recent: Recent,
-    /// By window handle; None for the shell's own windows (Start, Search), which Flip never shows.
-    dressed: HashMap<isize, Option<Dressed>>,
-    /// By app key. The icons are destroyed with the service.
-    apps: HashMap<String, App>,
+    wardrobe: Wardrobe,
     /// An Alt+Tab is under way: Flip has had `Open`.
     session: bool,
     /// Flip has not yet said it received the windows.
@@ -156,14 +139,13 @@ impl Run {
             notes,
             recent: Recent::seeded(listed.iter().map(|candidate| candidate.id.raw())),
             desktops,
-            dressed: HashMap::new(),
-            apps: HashMap::new(),
+            wardrobe: Wardrobe::default(),
             session: false,
             waiting: false,
         };
         // Look every window up now, so the first Alt+Tab is quick.
         for candidate in listed {
-            run.dress(candidate.id);
+            run.wardrobe.prepare(candidate.id);
         }
         run
     }
@@ -176,7 +158,7 @@ impl Run {
                 Note::Front(id) if !tasks::is_mochi(id) => {
                     let id = toplevel::root_owner(id);
                     self.recent.touch(id.raw());
-                    self.dress(id);
+                    self.wardrobe.prepare(id);
                 }
                 Note::Front(_) => {}
             }
@@ -250,7 +232,7 @@ impl Run {
     /// The windows to show, the most recently used first.
     fn list(&mut self) -> Vec<FlipWindow> {
         let candidates = tasks::switch_windows(self.desktops.as_ref());
-        self.dressed.retain(|id, _| candidates.iter().any(|candidate| candidate.id.raw() == *id));
+        self.wardrobe.keep(&candidates);
         let screen = if self.settings.this_screen {
             toplevel::foreground().and_then(monitors::of_window).map(|monitor| monitor.name)
         } else {
@@ -263,53 +245,8 @@ impl Run {
             {
                 continue;
             }
-            let Some(dressed) = self.dress(candidate.id) else { continue };
-            windows.push(FlipWindow {
-                id: candidate.id.raw(),
-                title: candidate.title,
-                app: dressed.app.clone(),
-                icon: dressed.icon,
-                minimised: candidate.minimised,
-                topmost: candidate.topmost,
-                elsewhere: candidate.elsewhere,
-            });
+            windows.extend(self.wardrobe.describe(candidate));
         }
         flip::order(windows, |window| window.id, &self.recent)
-    }
-
-    /// The window's app name and icon, looked up the first time; None for the shell's own windows.
-    fn dress(&mut self, id: WindowId) -> Option<&Dressed> {
-        let raw = id.raw();
-        let look = match self.dressed.get(&raw) {
-            Some(Some(known)) => !known.settled,
-            Some(None) => false,
-            None => true,
-        };
-        if look {
-            let dressed = tasks::identity(id).map(|identity| {
-                let app = self
-                    .apps
-                    .entry(identity.key.clone())
-                    .or_insert_with(|| App { name: tasks::app_name(&identity), icon: None });
-                let icon = match tasks::window_icon(id) {
-                    Some(icon) => Some(icon),
-                    None if identity.settled => {
-                        *app.icon.get_or_insert_with(|| tasks::app_icon(&tasks::launch_target(&identity)))
-                    }
-                    None => None,
-                };
-                Dressed { app: app.name.clone(), icon, settled: identity.settled }
-            });
-            self.dressed.insert(raw, dressed);
-        }
-        self.dressed.get(&raw).and_then(Option::as_ref)
-    }
-}
-
-impl Drop for Run {
-    fn drop(&mut self) {
-        for icon in self.apps.values().filter_map(|app| app.icon.flatten()) {
-            icons::destroy(icon);
-        }
     }
 }

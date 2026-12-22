@@ -30,7 +30,8 @@ roles:
   claude-status      read Claude Code status-line JSON for the ai Bit; --passthrough forwards it unchanged
   render [BIT]       draw Bits with sample data into PNG files (all of them by default);
                      `render blob` draws the Blob's looks, `render puff` Puff's pop-ups,
-                     `render pop` Pop's looks, `render flip` Flip's, `render box` Box's
+                     `render pop` Pop's looks, `render flip` Flip's, `render box` Box's,
+                     `render spread` Spread's, `render snap` Snap's zones
       --open             draw the open look instead of the pill
       --out DIR          where to write (default target\\render)
       --scale PERCENT    100, 150, 200 ... (default 100)
@@ -126,21 +127,36 @@ pub enum IdentityCommand {
 pub enum Role {
     Shell(ShellOptions),
     Tune,
-    Install { update: bool },
+    Install {
+        update: bool,
+    },
     Uninstall,
     Release(ReleaseCommand),
     Identity(IdentityCommand),
     Run(String),
     Commands,
-    ClaudeStatus { passthrough: bool },
+    ClaudeStatus {
+        passthrough: bool,
+    },
     Render(RenderOptions),
     Keys(KeysOptions),
     Taskbar(TaskbarCommand),
-    CrashTest { runs: u32 },
+    CrashTest {
+        runs: u32,
+    },
     Previews(PreviewOptions),
     Elevated(ElevatedOptions),
-    Bounce { watch: u32 },
-    Dummy { index: u32 },
+    Bounce {
+        watch: u32,
+    },
+    Dummy {
+        index: u32,
+    },
+    /// Started by the shell, for `[spread] move_windows`.
+    MoveWindow {
+        window: isize,
+        desktop: String,
+    },
     Help,
 }
 
@@ -217,6 +233,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
                 "elevated" => "elevated",
                 "bounce" => "bounce",
                 "dummy" => "dummy",
+                "move-window" => "move-window",
                 "help" | "-h" | "--help" | "/?" => return Ok(Role::Help),
                 _ => return Err(ArgError::UnknownRole(first)),
             }
@@ -410,6 +427,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             }
             Ok(Role::Dummy { index })
         }
+        "move-window" => {
+            let value = o.text("move-window")?;
+            let window = value.parse().map_err(|_| ArgError::BadNumber { option: "move-window".into(), value })?;
+            let desktop = o.next().ok_or(ArgError::Missing("a desktop's id"))?;
+            Ok(Role::MoveWindow { window, desktop })
+        }
         _ => unreachable!("every role name above is handled"),
     }
 }
@@ -425,6 +448,12 @@ mod tests {
     #[test]
     fn no_arguments_runs_the_shell() {
         assert_eq!(parse_str(""), Ok(Role::Shell(ShellOptions::default())));
+    }
+
+    #[test]
+    fn move_window_names_a_window_and_a_desktop() {
+        assert_eq!(parse_str("move-window 42 AB"), Ok(Role::MoveWindow { window: 42, desktop: "AB".into() }));
+        assert!(parse_str("move-window 42").is_err() && parse_str("move-window x AB").is_err());
     }
 
     #[test]

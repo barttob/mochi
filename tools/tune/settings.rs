@@ -221,6 +221,8 @@ fn encode(edit: &Edit) -> String {
         Edit::Pop(v) => format!("pop:{}", on(v)),
         Edit::Flip(v) => format!("flip:{}", on(v)),
         Edit::Box(v) => format!("box:{}", on(v)),
+        Edit::Spread(v) => format!("spread:{}", on(v)),
+        Edit::Snap(v) => format!("snap:{}", on(v)),
         Edit::BarBit(id, v) => format!("bar:{id}:{}", on(v)),
         Edit::Choice(choice, value) => format!("choice:{}:{value}", choice_id(*choice)),
         Edit::Motion(v) => format!("motion:{}", on(v)),
@@ -257,6 +259,8 @@ fn decode(text: &str) -> Option<Edit> {
         "pop" => Edit::Pop(on(rest)?),
         "flip" => Edit::Flip(on(rest)?),
         "box" => Edit::Box(on(rest)?),
+        "spread" => Edit::Spread(on(rest)?),
+        "snap" => Edit::Snap(on(rest)?),
         "motion" => Edit::Motion(on(rest)?),
         "daily" => Edit::DailyCheck(on(rest)?),
         "unkey" => Edit::RemoveShortcut(rest.into()),
@@ -311,6 +315,8 @@ fn setting_id(setting: &Setting) -> String {
         Setting::Pop => "pop".into(),
         Setting::Flip => "flip".into(),
         Setting::Box => "box".into(),
+        Setting::Spread => "spread".into(),
+        Setting::Snap => "snap".into(),
         Setting::Choice(choice) => format!("choice:{}", choice_id(*choice)),
         Setting::Motion => "motion".into(),
         Setting::DailyCheck => "daily".into(),
@@ -327,6 +333,8 @@ fn setting_by_id(id: &str) -> Option<Setting> {
         "pop" => Setting::Pop,
         "flip" => Setting::Flip,
         "box" => Setting::Box,
+        "spread" => Setting::Spread,
+        "snap" => Setting::Snap,
         "motion" => Setting::Motion,
         "daily" => Setting::DailyCheck,
         "keys" => Setting::Shortcuts,
@@ -402,6 +410,8 @@ fn describe(edit: &Edit) -> String {
         Edit::Pop(v) => format!("Pop {}", on(v)),
         Edit::Flip(v) => format!("Flip {}", on(v)),
         Edit::Box(v) => format!("Box {}", on(v)),
+        Edit::Spread(v) => format!("Spread {}", on(v)),
+        Edit::Snap(v) => format!("Snap {}", on(v)),
         Edit::BarBit(id, v) => format!("{} {}", capital(id), on(v)),
         Edit::Choice(choice, value) => format!("{}: {value}", choice_label(*choice)),
         Edit::Motion(v) => format!("Motion {}", on(v)),
@@ -429,6 +439,8 @@ fn setting_name(setting: &Setting) -> String {
         Setting::Pop => "Pop".into(),
         Setting::Flip => "Flip".into(),
         Setting::Box => "Box".into(),
+        Setting::Spread => "Spread".into(),
+        Setting::Snap => "Snap".into(),
         Setting::Choice(choice) => choice_label(*choice).to_lowercase(),
         Setting::Motion => "motion".into(),
         Setting::DailyCheck => "update checks".into(),
@@ -508,6 +520,14 @@ fn titled(name: &str, controls: Vec<Node>, reset: Option<&Setting>) -> Node {
         children.push(Node::Wrap { children: controls, gap: Some(4.0) });
     }
     Node::Column { children, gap: Some(3.0), align: Align::Start }
+}
+
+/// Two settings side by side.
+fn pair(left: Node, right: Node) -> Node {
+    // An empty row as wide as half a line keeps the right one in its column.
+    let strut = Node::Row { children: vec![Node::Spacer(0.0), Node::Spacer(0.0)], gap: Some(LINE / 2.0) };
+    let left = Node::Column { children: vec![strut, left], gap: Some(0.0), align: Align::Start };
+    Node::Row { children: vec![left, right], gap: Some(0.0) }
 }
 
 /// On and Off buttons, the current one filled.
@@ -979,19 +999,33 @@ impl Settings {
                 ),
             ),
             Entry::new(
-                "flip alt tab switcher windows",
-                titled(
-                    "Flip: the window switcher on Alt+Tab",
-                    on_off("Flip", c.flip.enabled, |v| set(&Edit::Flip(v))),
-                    self.reset(Setting::Flip).as_ref(),
+                "flip alt tab switcher windows box start menu win key pinned apps recent files",
+                pair(
+                    titled(
+                        "Flip: switcher on Alt+Tab",
+                        on_off("Flip", c.flip.enabled, |v| set(&Edit::Flip(v))),
+                        self.reset(Setting::Flip).as_ref(),
+                    ),
+                    titled(
+                        "Box: start menu on Win",
+                        on_off("Box", c.start.enabled, |v| set(&Edit::Box(v))),
+                        self.reset(Setting::Box).as_ref(),
+                    ),
                 ),
             ),
             Entry::new(
-                "box start menu win key pinned apps recent files",
-                titled(
-                    "Box: the start menu on the Win key",
-                    on_off("Box", c.start.enabled, |v| set(&Edit::Box(v))),
-                    self.reset(Setting::Box).as_ref(),
+                "spread overview task view virtual desktops win tab snap zones layout tile windows sets shift drag",
+                pair(
+                    titled(
+                        "Spread: overview on Win+Tab",
+                        on_off("Spread", c.spread.enabled, |v| set(&Edit::Spread(v))),
+                        self.reset(Setting::Spread).as_ref(),
+                    ),
+                    titled(
+                        "Snap: zones for windows",
+                        on_off("Snap", c.snap.enabled, |v| set(&Edit::Snap(v))),
+                        self.reset(Setting::Snap).as_ref(),
+                    ),
                 ),
             ),
             Entry::new(
@@ -2194,6 +2228,8 @@ mod tests {
             Edit::Puff(true),
             Edit::Flip(false),
             Edit::Box(false),
+            Edit::Spread(false),
+            Edit::Snap(true),
             Edit::BarBit("clock".into(), false),
             Edit::Motion(false),
             Edit::DailyCheck(true),
@@ -2210,7 +2246,7 @@ mod tests {
             },
             Edit::RemoveProfile("work".into()),
         ];
-        let features = [Setting::Puff, Setting::Pop, Setting::Flip, Setting::Box];
+        let features = [Setting::Puff, Setting::Pop, Setting::Flip, Setting::Box, Setting::Spread, Setting::Snap];
         for setting in features.into_iter().chain([Setting::Zones, Setting::Tabs, Setting::Motion]) {
             all.push(Edit::Reset(setting));
         }

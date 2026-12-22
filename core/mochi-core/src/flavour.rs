@@ -279,7 +279,7 @@ pub fn export(text: &str, name: &str, description: &str) -> Result<Flavour, Conf
             changes.insert(key.into(), Value::Table(own.clone()));
         }
     };
-    for key in ["glaze", "blob", "puff", "pop", "flip", "box", "bit", "keys"] {
+    for key in ["glaze", "blob", "puff", "pop", "flip", "box", "spread", "snap", "bit", "keys"] {
         if let Some(Value::Table(own)) = settings.get(key) {
             over(key, own);
         }
@@ -573,7 +573,7 @@ colour = "light"
             "[flavours.mine]\n[flavours.mine.keys]\n\"power.lock\" = \"Ctrl+Alt+L\"\n\"pop.open\" = \"Win+Space\"\n";
         let config = effective(&format!("flavour = \"mine\"\n{flavour}"));
         assert_eq!(
-            keys(&config),
+            keys(&config).into_iter().filter(|(command, _)| !command.starts_with("snap.")).collect::<Vec<_>>(),
             [
                 ("bar.focus", "Win+Alt+Z"),
                 ("blob.open", "Win+Alt+O"),

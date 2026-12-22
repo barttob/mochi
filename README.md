@@ -2,7 +2,8 @@
 
 A small, fast desktop shell for Windows 11, written in native Rust. Mochi adds a Bar along a screen edge and the
 Blob, an island at the top of the screen that grows into media controls, a calendar, timers, clipboard history and
-Pocket, a shelf for files, Pop, a launcher, Flip, a window switcher on Alt+Tab, and Box, a start menu on the Win key.
+Pocket, a shelf for files, Pop, a launcher, Flip, a window switcher on Alt+Tab, Box, a start menu on the Win key,
+Spread, every window and desktop at once on Win+Tab, and Snap, zones for windows.
 Optional Bits add running apps, tray icons, quick settings and notifications.
 
 > **Alpha.** Mochi hides the Windows taskbar by default and restores it on exit.
@@ -42,6 +43,10 @@ Optional Bits add running apps, tray icons, quick settings and notifications.
   a window from it.
 - **Box**: the start menu. Pin apps and files in groups and folders, browse every app, and reach recent files, your
   account and power. Start typing and Pop takes over. Windows' own Start stays on Ctrl+Esc.
+- **Spread**: every window at once with live previews on Win+Tab, with your virtual desktops along an edge. Type to
+  find a window. The Desktops Bit shows a dot per desktop.
+- **Snap**: hold Shift while dragging a window to drop it into a zone, or use Win+Ctrl+Alt with the arrows. Set zones
+  per screen, and save a set of windows to open again in place.
 - **Tune**: a settings window; everything is also in one text file, `mochi.toml`, reloaded as you save it.
 - One native executable, no extra runtime. See [footprint measurements](docs/footprint.md) for tested builds.
 
@@ -61,6 +66,8 @@ ask.
 | Alt+Space | Open Pop; type, then Enter. Ctrl+K lists what a result can do, `?` the prefixes |
 | Alt+Tab | Flip between windows; keep Alt held to see them all and type to filter. Ctrl+Alt+Tab keeps Flip open |
 | Win | Open or close Box; arrows and Enter pick, typing searches, the Menu key or a right-click lists what an item can do |
+| Win+Tab | Open or close Spread; type to filter, Enter switches, Ctrl+1 to 9 show a desktop |
+| Win+Ctrl+Alt+arrows | Move the window in front to the next zone; or drag it with Shift held |
 | Win+Alt+O | Open or close the Blob |
 | Win+Alt+Z | Move keyboard focus to the Bar; arrows move, Enter opens, Escape leaves |
 

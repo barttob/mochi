@@ -63,6 +63,7 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%LOCALAPPDATA%\MochiShell\pings.bin` | With the pings Bit and `save = true`: the notifications in its history (app, title, text, time), encrypted for your Windows user |
 | `%LOCALAPPDATA%\MochiShell\pop.txt` | What you picked in Pop, how often and after typing what, so it ranks higher next time (with `[pop] learn = true`, the default) |
 | `%LOCALAPPDATA%\MochiShell\box.txt` | What you pinned to Box: app ids and paths, and the names of your groups and folders |
+| `%LOCALAPPDATA%\MochiShell\snap.txt` | The sets of windows you saved with Snap: each window's app, title (which can name a file or a web page) and place |
 | `%LOCALAPPDATA%\MochiShell\crashes\` | Crash reports: Mochi's version, which part was running, the time, the error and where in Mochi's code it happened. An error message can include a file name or text Mochi was handling, so read a report before you send it |
 | `%LOCALAPPDATA%\MochiShell\update\` | A downloaded update, until it is installed |
 | `%LOCALAPPDATA%\MochiShell\taskbar.state`, `bounce.log`, `fresh-check.txt` | How to put the taskbar back, a log of doing so, and when updates were last checked |

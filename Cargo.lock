@@ -39,6 +39,8 @@ dependencies = [
  "mochi-pop",
  "mochi-puff",
  "mochi-services",
+ "mochi-snap",
+ "mochi-spread",
  "mochi-tune",
  "mochi-ui",
  "mochi-windows",
@@ -145,6 +147,28 @@ name = "mochi-services"
 version = "0.0.1"
 dependencies = [
  "mochi-core",
+ "mochi-windows",
+]
+
+[[package]]
+name = "mochi-snap"
+version = "0.0.1"
+dependencies = [
+ "mochi-core",
+ "mochi-glaze",
+ "mochi-ui",
+ "mochi-windows",
+ "toml",
+]
+
+[[package]]
+name = "mochi-spread"
+version = "0.0.1"
+dependencies = [
+ "mochi-core",
+ "mochi-flip",
+ "mochi-glaze",
+ "mochi-ui",
  "mochi-windows",
 ]
 

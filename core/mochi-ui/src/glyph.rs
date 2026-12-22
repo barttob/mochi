@@ -63,6 +63,7 @@ pub const HIDE: char = '\u{ED1A}';
 pub const TRAY: char = '\u{E7F4}';
 pub const SEARCH: char = '\u{E721}';
 pub const ALL_APPS: char = '\u{E71D}';
+pub const ZONES: char = '\u{F0E2}';
 pub const BOOKMARK: char = '\u{E734}';
 pub const HISTORY: char = '\u{E81C}';
 pub const PERSON: char = '\u{E77B}';

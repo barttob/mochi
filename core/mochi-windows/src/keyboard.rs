@@ -221,6 +221,43 @@ pub fn open_start() {
     ]);
 }
 
+/// Presses Tab for Windows, with Win still held down by the user: its Task View, for a Win+Tab Mochi took but cannot
+/// act on.
+pub fn open_task_view() {
+    send(&[key_input(vk::TAB, false, false, MARK), key_input(vk::TAB, true, false, MARK)]);
+}
+
+/// Presses Win+Ctrl+`key` `times` times. Keys the user is still holding from the shortcut that asked for it stay
+/// as they are, except Alt and Shift, which would make it another shortcut: those are let go.
+pub fn win_ctrl(key: u16, times: usize) {
+    let held = crate::window::key_down;
+    let mut keys = Vec::new();
+    for other in [vk::LMENU, vk::RMENU, vk::LSHIFT, vk::RSHIFT] {
+        if held(other) {
+            keys.push(key_input(other, true, other == vk::RMENU, MARK));
+        }
+    }
+    let win = !held(vk::LWIN) && !held(vk::RWIN);
+    let ctrl = !held(vk::CONTROL);
+    if win {
+        keys.push(key_input(vk::LWIN, false, true, MARK));
+    }
+    if ctrl {
+        keys.push(key_input(vk::LCONTROL, false, false, MARK));
+    }
+    let arrow = (0x25..=0x28).contains(&key);
+    for _ in 0..times {
+        keys.extend([key_input(key, false, arrow, MARK), key_input(key, true, arrow, MARK)]);
+    }
+    if ctrl {
+        keys.push(key_input(vk::LCONTROL, true, false, MARK));
+    }
+    if win {
+        keys.push(key_input(vk::LWIN, true, true, MARK));
+    }
+    send(&keys);
+}
+
 /// Presses and releases a key as if typed, without Mochi's mark. For experiments only.
 pub fn tap(key: u16) {
     send(&[key_input(key, false, false, 0), key_input(key, true, false, 0)]);

@@ -76,6 +76,8 @@ pub enum Shortcut {
         number: u8,
         shift: bool,
     },
+    /// Tab pressed while Win is held; kept from Windows, whose Task View would open.
+    WinTab,
 }
 
 /// What the hook does with the key it was given.
@@ -98,12 +100,20 @@ pub struct KeyPolicy {
     pub watch_caps_lock: bool,
     /// Take Win+1 to Win+0 (with or without Shift) from Windows and report them.
     pub win_numbers: bool,
+    /// Take Win+Tab from Windows and report it.
+    pub win_tab: bool,
 }
 
 impl KeyPolicy {
     /// Win taps and Alt+Tab, for the switcher experiments.
-    pub const SWITCHING: Self =
-        Self { catch_win: true, catch_alt_tab: true, take_volume: false, watch_caps_lock: false, win_numbers: false };
+    pub const SWITCHING: Self = Self {
+        catch_win: true,
+        catch_alt_tab: true,
+        take_volume: false,
+        watch_caps_lock: false,
+        win_numbers: false,
+        win_tab: false,
+    };
 
     /// What either policy takes or watches.
     pub fn union(self, other: Self) -> Self {
@@ -113,6 +123,7 @@ impl KeyPolicy {
             take_volume: self.take_volume || other.take_volume,
             watch_caps_lock: self.watch_caps_lock || other.watch_caps_lock,
             win_numbers: self.win_numbers || other.win_numbers,
+            win_tab: self.win_tab || other.win_tab,
         }
     }
 
@@ -124,6 +135,7 @@ impl KeyPolicy {
             Shortcut::VolumeUp | Shortcut::VolumeDown | Shortcut::VolumeMute => self.take_volume,
             Shortcut::CapsLock => self.watch_caps_lock,
             Shortcut::WinNumber { .. } => self.win_numbers,
+            Shortcut::WinTab => self.win_tab,
         }
     }
 }
@@ -229,6 +241,11 @@ impl KeyMachine {
                 self.win_mask = true;
                 let number = if code == vk::DIGIT_0 { 10 } else { (code - vk::DIGIT_0) as u8 };
                 (Verdict::Swallow, Some(Shortcut::WinNumber { number, shift: self.shift_down }))
+            }
+            vk::TAB if down && self.win_down && !self.alt_down && !self.ctrl_down && self.policy.win_tab => {
+                self.win_mask = true;
+                // Held down, Tab repeats; that is still one press.
+                (Verdict::Swallow, (!self.swallowed[slot]).then_some(Shortcut::WinTab))
             }
             vk::TAB
                 if down
@@ -516,6 +533,19 @@ mod tests {
         m.feed(K::down(vk::LWIN));
         m.set_policy(numbers);
         assert_eq!(m.feed(K::up(vk::LWIN)), (Pass, None));
+    }
+
+    #[test]
+    fn win_tab_is_taken_once_per_press() {
+        let mut m = KeyMachine::new(KeyPolicy { win_tab: true, ..KeyPolicy::SWITCHING });
+        let win_tab = [K::down(vk::LWIN), K::down(vk::TAB), K::down(vk::TAB), K::up(vk::TAB), K::up(vk::LWIN)];
+        let out = run(&mut m, &win_tab);
+        assert_eq!(out[1..3], [(Swallow, Some(Shortcut::WinTab)), (Swallow, None)]);
+        assert_eq!(out[3..], [(Swallow, None), (MaskedRelease, None)], "Start stays shut, and it is no tap");
+        // Alt+Tab is still Flip's, and without the policy Win+Tab is Windows'.
+        assert!(matches!(run(&mut m, &[K::down(vk::LMENU), K::down(vk::TAB)])[1].1, Some(Shortcut::AltTab { .. })));
+        let mut plain = KeyMachine::new(KeyPolicy::SWITCHING);
+        assert!(run(&mut plain, &win_tab).iter().all(|o| *o == (Pass, None)));
     }
 
     #[test]

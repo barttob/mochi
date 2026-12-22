@@ -21,22 +21,27 @@ use mochi_box::BoxMenu;
 use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{Config, ConfigError, TEMPLATE, UpdateCheck, line_of};
 use mochi_core::drag::{Carried, Effect};
-use mochi_core::events::{ConfigFile, Event, Need, PuffKind, PuffNews, ServiceCommand, TrayClick, TrayRule};
+use mochi_core::events::{ConfigFile, Event, Need, PuffKind, PuffNews, ServiceCommand, SnapMove, TrayClick, TrayRule};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
 use mochi_core::pins::PinEdit;
 use mochi_core::profile::{self, Profile, Situation};
+use mochi_core::snap::Dir;
 use mochi_core::time::LocaleNames;
 use mochi_flip::Flip;
 use mochi_glaze::{Rgba, Theme, dominant};
 use mochi_pop::Pop;
 use mochi_puff::Puff;
 use mochi_services::Services;
+use mochi_snap::Snap;
+use mochi_spread::Spread;
 use mochi_windows::composition::{self, Compositor};
 use mochi_windows::paint::Painter;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{self, Waker, Window, WindowEvent, WindowKind, WindowSpec};
-use mochi_windows::{clipboard, colours, hotkey, keyboard, locale, monitors, power, process, shell, system, tasks};
+use mochi_windows::{
+    clipboard, colours, desktops, hotkey, keyboard, locale, monitors, power, process, shell, system, tasks,
+};
 
 use crate::args::ShellOptions;
 use crate::paths;
@@ -64,6 +69,8 @@ struct Controller {
     pop: Pop,
     flip: Flip,
     box_menu: BoxMenu,
+    spread: Spread,
+    snap: Snap,
     /// Where the Blob was last put.
     slot: Option<Slot>,
     services: Services,
@@ -153,6 +160,8 @@ pub fn run(options: ShellOptions) -> crate::Result {
         pop: Pop::new(compositor.clone(), painter.clone(), window.waker()),
         flip: Flip::new(compositor.clone(), painter.clone(), window.waker()),
         box_menu: BoxMenu::new(compositor.clone(), painter.clone(), window.waker()),
+        spread: Spread::new(compositor.clone(), painter.clone(), window.waker()),
+        snap: Snap::new(compositor.clone(), painter.clone()),
         slot: None,
         services: Services::new(sink.clone()),
         sink,
@@ -184,6 +193,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
 
     window::run_message_loop();
     if let Some(mut controller) = slot.borrow_mut().take() {
+        controller.spread.close();
         controller.box_menu.close();
         controller.flip.close();
         controller.pop.close();
@@ -254,6 +264,8 @@ impl Controller {
                     Event::Pop(results) => self.pop.results(results),
                     Event::Flip(news) => self.flip.news(news),
                     Event::Box(news) => self.box_menu.news(news),
+                    Event::Spread(news) => self.spread.news(news),
+                    Event::Snap(news) => self.snap.news(news),
                     other => {
                         if let Event::Foreground(summary) = &other {
                             self.foreground(summary.as_ref().map(|s| s.app.as_str()));
@@ -272,6 +284,7 @@ impl Controller {
             outgoing.extend(self.pop.take_outgoing());
             outgoing.extend(self.flip.take_outgoing());
             outgoing.extend(self.box_menu.take_outgoing());
+            outgoing.extend(self.spread.take_outgoing());
             for item in outgoing {
                 busy = true;
                 match item {
@@ -289,6 +302,9 @@ impl Controller {
                         | ServiceCommand::BoxEdit(_)
                         | ServiceCommand::BoxHandOver),
                     ) => self.to_service(|n| matches!(n, Need::Box(_)), command),
+                    Outgoing::Request(command @ (ServiceCommand::SpreadList | ServiceCommand::SpreadMove { .. })) => {
+                        self.to_service(|n| matches!(n, Need::Spread(_)), command)
+                    }
                     Outgoing::Request(command) => self.to_service(|n| matches!(n, Need::Pop(_)), command),
                 }
             }
@@ -313,6 +329,8 @@ impl Controller {
             .chain(self.pop.needs())
             .chain(self.flip.needs())
             .chain(self.box_menu.needs())
+            .chain(self.spread.needs())
+            .chain(self.snap.needs())
             .chain(self.profiles().iter().any(|p| !p.apps.is_empty()).then_some(Need::Foreground))
             .collect();
         if needs != self.needs {
@@ -496,6 +514,8 @@ impl Controller {
         self.pop.apply(&config, self.theme.with_effects(&config.glaze.pop));
         self.flip.apply(&config, self.theme.clone());
         self.box_menu.apply(&config, self.theme.clone());
+        self.spread.apply(&config, self.theme.clone());
+        self.snap.apply(&config, self.theme.clone());
         self.host.apply(config.clone(), specs, self.theme.clone(), self.locale.clone());
         self.config = Some(config);
         self.place_blob(true);
@@ -568,6 +588,8 @@ impl Controller {
             self.pop.set_theme(self.theme.with_effects(&config.glaze.pop));
             self.flip.set_theme(self.theme.clone());
             self.box_menu.set_theme(self.theme.clone());
+            self.spread.set_theme(self.theme.clone());
+            self.snap.set_theme(self.theme.clone());
             self.place_blob(true);
         }
     }
@@ -648,8 +670,8 @@ impl Controller {
                 Ok(())
             }
             "pop.open" | "pop.close" => {
-                // Pop and Box take over from each other; what was in front of the first gets the keyboard back.
-                let before = self.box_menu.previous();
+                // Pop, Box and Spread take over from each other; what was in front of the first gets the keyboard back.
+                let before = self.box_menu.previous().or_else(|| self.spread.previous());
                 if !self.pop.command(&invocation) {
                     eprintln!("mochi: Pop is off ([pop] enabled = false)");
                 } else if let Some(window) = before {
@@ -658,7 +680,7 @@ impl Controller {
                 Ok(())
             }
             "box.open" | "box.close" => {
-                let before = self.pop.previous();
+                let before = self.pop.previous().or_else(|| self.spread.previous());
                 if !self.box_menu.command(&invocation) {
                     eprintln!("mochi: Box is off ([box] enabled = false)");
                 } else if let Some(window) = before {
@@ -673,6 +695,45 @@ impl Controller {
                         self.to_service(|n| matches!(n, Need::Box(_)), ServiceCommand::BoxEdit(edit(key.into())));
                     }
                     None => eprintln!("mochi: {} needs an app's id or a full path", invocation.name),
+                }
+                Ok(())
+            }
+            "spread.open" | "spread.close" => {
+                let before = self.pop.previous().or_else(|| self.box_menu.previous());
+                if !self.spread.command(&invocation) {
+                    eprintln!("mochi: Spread is off ([spread] enabled = false)");
+                } else if let Some(window) = before {
+                    self.spread.returns_to(window);
+                }
+                Ok(())
+            }
+            "desktops.switch" => {
+                match arg.and_then(|a| a.trim().parse().ok()).and_then(|number| desktops::read().steps_to(number)) {
+                    Some(steps) => desktops::step(steps),
+                    None => eprintln!("mochi: desktops.switch needs the number of a desktop there is"),
+                }
+                Ok(())
+            }
+            "desktops.next" => {
+                desktops::step(1);
+                Ok(())
+            }
+            "desktops.previous" => {
+                desktops::step(-1);
+                Ok(())
+            }
+            "desktops.new" => {
+                desktops::add();
+                Ok(())
+            }
+            "desktops.close" => {
+                desktops::close();
+                Ok(())
+            }
+            name if name.starts_with("snap.") => {
+                match snap_command(name, arg) {
+                    Some(command) => self.to_service(|n| matches!(n, Need::Snap(_)), command),
+                    None => eprintln!("mochi: {name} needs a name"),
                 }
                 Ok(())
             }
@@ -1014,6 +1075,25 @@ impl Controller {
         {
             eprintln!("mochi: cannot open {}: {error}", path.display());
         }
+    }
+}
+
+/// What a `snap.*` command asks of the Snap service; None when it lacks the name it needs.
+fn snap_command(name: &str, arg: Option<&str>) -> Option<ServiceCommand> {
+    let named = || arg.map(str::trim).filter(|name| !name.is_empty()).map(str::to_string);
+    let to = |to| Some(ServiceCommand::SnapMove(to));
+    match name {
+        "snap.left" => to(SnapMove::To(Dir::Left)),
+        "snap.right" => to(SnapMove::To(Dir::Right)),
+        "snap.up" => to(SnapMove::To(Dir::Up)),
+        "snap.down" => to(SnapMove::To(Dir::Down)),
+        "snap.next" => to(SnapMove::Next),
+        "snap.restore" => to(SnapMove::Restore),
+        "snap.zone" => named().and_then(|name| to(SnapMove::Zone(name))),
+        "snap.save" => named().map(ServiceCommand::SnapSave),
+        "snap.open" => named().map(ServiceCommand::SnapOpen),
+        "snap.forget" => named().map(ServiceCommand::SnapForget),
+        _ => None,
     }
 }
 

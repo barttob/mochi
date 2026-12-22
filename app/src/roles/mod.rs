@@ -7,6 +7,7 @@ pub mod elevated;
 pub mod fresh;
 pub mod identity;
 pub mod keys;
+pub mod move_window;
 pub mod previews;
 pub mod render;
 pub mod run;

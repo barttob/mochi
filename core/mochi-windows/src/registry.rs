@@ -4,12 +4,75 @@
 //! Keys are paths under HKEY_CURRENT_USER, e.g. `Software\Microsoft\Windows\CurrentVersion\Run`; missing keys are
 //! created when writing.
 
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR};
-use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_ROUTINE_FLAGS, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_SZ,
-    RRF_SUBKEY_WOW6432KEY, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use windows::Win32::Foundation::{
+    E_FAIL, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS, HANDLE, WAIT_OBJECT_0, WIN32_ERROR,
 };
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, REG_DWORD, REG_NOTIFY_CHANGE_LAST_SET,
+    REG_NOTIFY_CHANGE_NAME, REG_ROUTINE_FLAGS, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
+    RegCloseKey, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
+    RegSetKeyValueW,
+};
+use windows::Win32::System::Threading::{INFINITE, ResetEvent, SetEvent, WaitForMultipleObjects};
 use windows::core::HSTRING;
+
+use crate::pipe::event;
+
+/// Calls back after a value of a key, or of one below it, changes. Dropping it stops the watch and its thread.
+pub struct KeyWatch {
+    stop: Arc<OwnedHandle>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl KeyWatch {
+    /// Watches `key`, which must exist. `on_change` runs on the watch thread.
+    pub fn start(key: &str, on_change: impl Fn() + Send + 'static) -> crate::Result<Self> {
+        let mut opened = HKEY::default();
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(key), None, KEY_NOTIFY, &mut opened) }.ok()?;
+        // The raw handle goes to the thread, which closes it.
+        let raw = opened.0 as isize;
+        let (stop, changed) = (Arc::new(event()?), event()?);
+        let stopping = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("mochi-registry-watch".into())
+            .spawn(move || {
+                let key = HKEY(raw as _);
+                let (stop, changed) = (HANDLE(stopping.as_raw_handle()), HANDLE(changed.as_raw_handle()));
+                let mut armed = false;
+                loop {
+                    let _ = unsafe { ResetEvent(changed) };
+                    let what = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET;
+                    if unsafe { RegNotifyChangeKeyValue(key, true, what, Some(changed), true) }.is_err() {
+                        break;
+                    }
+                    // Only once armed again, so a change made while it reads is not missed.
+                    if std::mem::replace(&mut armed, true) {
+                        on_change();
+                    }
+                    let woke = unsafe { WaitForMultipleObjects(&[stop, changed], false, INFINITE) };
+                    if woke.0 != WAIT_OBJECT_0.0 + 1 {
+                        break;
+                    }
+                }
+                let _ = unsafe { RegCloseKey(key) };
+            })
+            .map_err(|error| crate::Error::new(E_FAIL, error.to_string()))?;
+        Ok(Self { stop, thread: Some(thread) })
+    }
+}
+
+impl Drop for KeyWatch {
+    fn drop(&mut self) {
+        let _ = unsafe { SetEvent(HANDLE(self.stop.as_raw_handle())) };
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 pub fn set_string(key: &str, name: &str, value: &str) -> crate::Result<()> {
     let data: Vec<u16> = value.encode_utf16().chain([0]).collect();
@@ -152,6 +215,27 @@ mod tests {
         assert_eq!(get_string(&nested, "Long"), None);
         delete_tree(&key.0).unwrap();
         assert!(delete_tree("").is_err());
+    }
+
+    #[test]
+    fn a_watch_hears_changes_below_its_key() {
+        let key = TestKey::new();
+        set_dword(&key.0, "Number", 1).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let watch = KeyWatch::start(&key.0, move || {
+            let _ = tx.send(());
+        })
+        .unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        // The watch arms itself on its thread a moment after it starts.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        set_dword(&key.0, "Number", 2).unwrap();
+        rx.recv_timeout(wait).expect("a changed value");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        set_string(&format!(r"{}\Below", key.0), "Name", "x").unwrap();
+        rx.recv_timeout(wait).expect("a new key below");
+        drop(watch);
+        assert!(KeyWatch::start(&format!(r"{}\Missing", key.0), || {}).is_err());
     }
 
     #[test]

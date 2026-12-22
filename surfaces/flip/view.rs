@@ -125,7 +125,7 @@ pub fn look(
     let width = (grid_width + 2.0 * PAD).max(MIN_WIDTH).min(room.0.max(MIN_WIDTH));
     let body = if shown.is_empty() { EMPTY } else { rows as f32 * cell.1 + (rows - 1) as f32 * GAP };
     let height = 2.0 * PAD + header + body + footer;
-    let mut draw = Draw { theme, measure, ops: Vec::new(), buttons: Vec::new() };
+    let mut draw = Draw::new(theme, measure);
     if header > 0.0 {
         draw.header(state, RectF::new(PAD, PAD, width - 2.0 * PAD, HEADER - GAP));
     }
@@ -166,15 +166,22 @@ pub fn look(
     Look { ops: draw.ops, tiles, buttons: draw.buttons, width, height, columns }
 }
 
-struct Draw<'a> {
+/// Draws the filter line and the windows, for Flip and for Spread.
+pub struct Draw<'a> {
     theme: &'a Theme,
     measure: &'a dyn Measure,
-    ops: Vec<DrawOp>,
-    buttons: Vec<ButtonHit>,
+    pub ops: Vec<DrawOp>,
+    pub buttons: Vec<ButtonHit>,
+    /// What the next window says when it is on another virtual desktop.
+    pub elsewhere: &'a str,
 }
 
-impl Draw<'_> {
-    fn font(&self, size: TextSize, bold: bool) -> Font {
+impl<'a> Draw<'a> {
+    pub fn new(theme: &'a Theme, measure: &'a dyn Measure) -> Self {
+        Self { theme, measure, ops: Vec::new(), buttons: Vec::new(), elsewhere: "Other desktop" }
+    }
+
+    pub fn font(&self, size: TextSize, bold: bool) -> Font {
         Font { family: self.theme.font.clone(), size: self.theme.text_size(size), bold }
     }
 
@@ -182,19 +189,19 @@ impl Draw<'_> {
         Font { family: self.theme.icon_font.clone(), size: (self.theme.text_size(size) * 1.15).round(), bold: false }
     }
 
-    fn text(&mut self, rect: RectF, text: &str, font: Font, colour: Rgba) {
+    pub fn text(&mut self, rect: RectF, text: &str, font: Font, colour: Rgba) {
         if rect.w > 4.0 && !text.is_empty() {
             self.ops.push(DrawOp::Text { rect, text: text.to_string(), font, colour, centre: false });
         }
     }
 
-    fn glyph(&mut self, rect: RectF, glyph: char, size: TextSize, colour: Rgba) {
+    pub fn glyph(&mut self, rect: RectF, glyph: char, size: TextSize, colour: Rgba) {
         let font = self.icon_font(size);
         self.ops.push(DrawOp::Text { rect, text: glyph.to_string(), font, colour, centre: true });
     }
 
     /// The window's own icon, or a plain app glyph when it has none.
-    fn icon(&mut self, rect: RectF, icon: Option<IconRef>, size: TextSize) {
+    pub fn icon(&mut self, rect: RectF, icon: Option<IconRef>, size: TextSize) {
         match icon {
             Some(icon) => self.ops.push(DrawOp::AppIcon { rect, icon }),
             None => self.glyph(rect, glyph::APP, size, self.theme.palette.text_muted),
@@ -202,7 +209,7 @@ impl Draw<'_> {
     }
 
     /// The filter line: what is typed, or a hint while nothing is.
-    fn header(&mut self, state: &State, rect: RectF) {
+    pub fn header(&mut self, state: &State, rect: RectF) {
         let p = &self.theme.palette;
         self.glyph(RectF::new(rect.x, rect.y, 24.0, rect.h), glyph::SEARCH, TextSize::Body, p.focus);
         let font = self.font(TextSize::Body, false);
@@ -219,7 +226,7 @@ impl Draw<'_> {
     }
 
     /// Marks the chosen window strongly and the one under the pointer lightly.
-    fn back(&mut self, rect: RectF, chosen: bool, pointed: bool) {
+    pub fn back(&mut self, rect: RectF, chosen: bool, pointed: bool) {
         let p = &self.theme.palette;
         let radius = (self.theme.radius * 0.8).round();
         if chosen {
@@ -275,7 +282,7 @@ impl Draw<'_> {
         if buttons {
             right = self.buttons(right, centre, window, index, hovered) - 4.0;
         } else if window.elsewhere {
-            right = self.note_left_of(right, centre, "Other desktop");
+            right = self.note_left_of(right, centre, self.elsewhere);
         }
         self.text(RectF::new(x, line.y, right - x, line.h), &window.title, self.font(TextSize::Body, false), p.text);
     }
@@ -299,7 +306,7 @@ impl Draw<'_> {
     }
 
     /// A tile: the title line over a live preview, or over the app's icon while the window is minimised.
-    fn tile(&mut self, rect: RectF, window: &FlipWindow, index: usize, buttons: bool, hovered: Option<Button>) {
+    pub fn tile(&mut self, rect: RectF, window: &FlipWindow, index: usize, buttons: bool, hovered: Option<Button>) {
         let inner = rect.inset(TILE_INSET);
         self.title_line(RectF::new(inner.x, inner.y, inner.w, TITLE_HEIGHT), window, index, buttons, hovered);
         let top = inner.y + TITLE_HEIGHT + 6.0;

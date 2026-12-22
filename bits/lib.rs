@@ -12,11 +12,13 @@ pub mod calendar;
 pub mod clipboard;
 pub mod clock;
 pub mod custom;
+pub mod desktops;
 pub mod launcher;
 pub mod media;
 pub mod pings;
 pub mod pocket;
 pub mod power;
+pub mod snap;
 pub mod status;
 pub mod system;
 pub mod tasks;
@@ -51,4 +53,6 @@ pub const KINDS: &[Kind] = &[
     status::KIND,
     launcher::KIND,
     pings::KIND,
+    desktops::KIND,
+    snap::KIND,
 ];

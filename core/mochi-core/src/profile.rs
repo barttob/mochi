@@ -17,7 +17,7 @@ use crate::flavour;
 use crate::pings::QuietHours;
 
 /// The tables a profile may change.
-pub const CHANGES: [&str; 9] = ["bar", "bit", "blob", "puff", "pop", "flip", "box", "glaze", "keys"];
+pub const CHANGES: [&str; 11] = ["bar", "bit", "blob", "puff", "pop", "flip", "box", "spread", "snap", "glaze", "keys"];
 
 /// The conditions a profile may hold besides its changes.
 const CONDITIONS: [&str; 3] = ["screens", "time", "apps"];
@@ -444,7 +444,13 @@ centre = []
         let (config, _) = Config::with_profiles(text, &["p"]).unwrap();
         assert_eq!(config.bar.keys().map(String::as_str).collect::<Vec<_>>(), ["main", "side"]);
         assert_eq!(config.bar["main"], crate::config::BarConfig::default());
-        let keys: Vec<(&str, &str)> = config.keys.iter().map(|(c, k)| (c.as_str(), k.get_ref().as_str())).collect();
+        assert!(config.keys.contains_key("snap.left"), "default shortcuts stay");
+        let keys: Vec<(&str, &str)> = config
+            .keys
+            .iter()
+            .map(|(c, k)| (c.as_str(), k.get_ref().as_str()))
+            .filter(|(command, _)| !command.starts_with("snap."))
+            .collect();
         assert_eq!(
             keys,
             [("bar.focus", "Win+Alt+Z"), ("blob.open", "Win+Alt+O"), ("pop.open", ""), ("power.lock", "Ctrl+Alt+L")]

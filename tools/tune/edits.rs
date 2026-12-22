@@ -64,6 +64,10 @@ pub enum Edit {
     Flip(bool),
     /// Box, the start menu: `[box] enabled`.
     Box(bool),
+    /// Spread, the window overview: `[spread] enabled`.
+    Spread(bool),
+    /// Snap, the zones: `[snap] enabled`.
+    Snap(bool),
     /// One of `BAR_BITS` on the main Bar.
     BarBit(String, bool),
     Choice(Choice, String),
@@ -120,6 +124,8 @@ pub enum Setting {
     Pop,
     Flip,
     Box,
+    Spread,
+    Snap,
     Choice(Choice),
     Motion,
     DailyCheck,
@@ -442,6 +448,8 @@ fn owned(config: &Config, scope: &Scope, target: &EffectTarget, setting: &Settin
         Setting::Pop => one("pop", "enabled"),
         Setting::Flip => one("flip", "enabled"),
         Setting::Box => one("box", "enabled"),
+        Setting::Spread => one("spread", "enabled"),
+        Setting::Snap => one("snap", "enabled"),
         Setting::Choice(choice) => {
             let (table, key) = choice.place(config, target);
             one(&table, key)
@@ -647,6 +655,12 @@ fn edited(
         Edit::Box(on) if config.start.enabled == *on => text.to_string(),
         Edit::Box(true) if everyday && base.flavour_name() == "mochi" => edit::remove(text, "box", "enabled"),
         Edit::Box(on) => edit::set(text, &scope.table("box"), "enabled", if *on { "true" } else { "false" }),
+        Edit::Spread(on) if config.spread.enabled == *on => text.to_string(),
+        Edit::Spread(true) if everyday && base.flavour_name() == "mochi" => edit::remove(text, "spread", "enabled"),
+        Edit::Spread(on) => edit::set(text, &scope.table("spread"), "enabled", if *on { "true" } else { "false" }),
+        Edit::Snap(on) if config.snap.enabled == *on => text.to_string(),
+        Edit::Snap(true) if everyday && base.flavour_name() == "mochi" => edit::remove(text, "snap", "enabled"),
+        Edit::Snap(on) => edit::set(text, &scope.table("snap"), "enabled", if *on { "true" } else { "false" }),
         Edit::BarBit(id, true) if bar_bit_on(config, id) => text.to_string(),
         Edit::BarBit(id, true) => {
             if id == "window" {
@@ -854,6 +868,14 @@ mod tests {
         assert!(!c.start.enabled);
         let (_, c) = run(&text, Edit::Box(true));
         assert_eq!(c.start, Config::default().start);
+        let (text, c) = run("", Edit::Spread(false));
+        assert!(!c.spread.enabled);
+        let (_, c) = run(&text, Edit::Spread(true));
+        assert_eq!(c.spread, Config::default().spread);
+        let (text, c) = run("", Edit::Snap(false));
+        assert!(!c.snap.enabled);
+        let (_, c) = run(&text, Edit::Snap(true));
+        assert_eq!(c.snap, Config::default().snap);
         let (_, c) = run("", Edit::BarBit("clock".into(), false));
         assert_eq!(zone(&c, "right"), ["system", "power"]);
         assert_eq!(zone(&c, "left"), ["window"], "other zones keep their defaults");
@@ -883,11 +905,14 @@ mod tests {
         assert!(text.contains("\"tune.open\" = \"Win+Alt+T\""));
 
         let (_, c) = run("", Edit::RemoveShortcut("bar.focus".into()));
-        assert_eq!(c.keys.keys().collect::<Vec<_>>(), ["blob.open", "pop.open"]);
+        assert_eq!(
+            c.keys.keys().collect::<Vec<_>>(),
+            ["blob.open", "pop.open", "snap.down", "snap.left", "snap.right", "snap.up"]
+        );
 
         let (_, c) = run("", Edit::Shortcut { command: "blob.open".into(), shortcut: "Ctrl+Alt+B".into() });
         assert_eq!(c.keys["blob.open"].get_ref(), "Ctrl+Alt+B");
-        assert_eq!(c.keys.len(), 3);
+        assert_eq!(c.keys.len(), Config::default().keys.len());
 
         let bad = Edit::Shortcut { command: "blob.dance".into(), shortcut: "Win+D".into() };
         assert!(apply("", &Scope::Everyday, &Global, &bad).unwrap_err().contains("not a command"));

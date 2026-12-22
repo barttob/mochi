@@ -776,6 +776,78 @@ pub struct BoxSettings {
     pub recent: bool,
 }
 
+/// A window Spread shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpreadWindow {
+    pub window: FlipWindow,
+    /// The virtual desktop it is on, as an index in `SpreadNews::desktops`.
+    pub desktop: usize,
+}
+
+/// The windows and desktops to show, for `ServiceCommand::SpreadList`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpreadNews {
+    /// Those of the desktop shown first, then the others' in order; each desktop's front to back.
+    pub windows: Vec<SpreadWindow>,
+    pub desktops: crate::desktops::Desktops,
+}
+
+/// What the Spread service does, from `[spread]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SpreadSettings {
+    /// Take Win+Tab from Windows.
+    pub win_tab: bool,
+    /// Windows on every virtual desktop, not only the one shown.
+    pub all_desktops: bool,
+}
+
+/// The zones to show while a window is dragged with Shift held; news, not state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SnapNews {
+    Show {
+        /// The screen's work area and its zones with their names, pixels.
+        work: crate::geometry::Rect,
+        zones: Vec<(crate::geometry::Rect, String)>,
+        /// Pixels per DIP there.
+        scale_percent: u32,
+        /// The zone the window goes to if let go now.
+        active: Option<usize>,
+    },
+    Hide,
+}
+
+/// What the Snap service does, from `[snap]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SnapSettings {
+    /// Show the zones while a window is dragged with Shift held.
+    pub drag: bool,
+    /// Between zones and around them, DIPs.
+    pub gap: u16,
+    /// The zones of screens that have none of their own.
+    pub zones: Vec<crate::snap::Zone>,
+    /// Zones by screen, counted from 1, the main one.
+    pub screens: Vec<(usize, Vec<crate::snap::Zone>)>,
+}
+
+/// Where to move the window in front.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SnapMove {
+    To(crate::snap::Dir),
+    /// The zone after its own, going round.
+    Next,
+    /// A zone of its screen, by number (from 1) or name.
+    Zone(String),
+    /// Back to where it was before Snap first moved it.
+    Restore,
+}
+
+/// A saved set of windows, for the Snap Bit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceSummary {
+    pub name: String,
+    pub windows: usize,
+}
+
 /// Where a Custom Bit's text comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -888,6 +960,13 @@ pub enum Need {
     /// `Event::Box` with the apps, the pins, recent files and the account at start and when they change, and the
     /// command `box.open` whenever Win is pressed alone (with `win_key`).
     Box(BoxSettings),
+    /// `Event::Desktops` at start and whenever a virtual desktop is added, removed, renamed or shown.
+    Desktops,
+    /// `Event::Spread` for each `ServiceCommand::SpreadList`, and the command `spread.open` for Win+Tab.
+    Spread(SpreadSettings),
+    /// Moves windows to zones, `Event::Snap` while one is dragged there, and `Event::Workspaces` at start and
+    /// whenever a saved set of windows changes.
+    Snap(SnapSettings),
     /// `Event::Pings` at start and whenever a notification arrives or goes, or a rule changes. Keeps the newest
     /// `keep` past notifications as history; `save` keeps it on disk, encrypted for the user, between runs (rules
     /// are always kept).
@@ -1034,6 +1113,19 @@ pub enum ServiceCommand {
     BoxEdit(crate::pins::PinEdit),
     /// Box cannot show: open Windows' Start instead.
     BoxHandOver,
+    /// List the windows and desktops for Spread.
+    SpreadList,
+    /// Move a window to the desktop with this GUID, then list again.
+    SpreadMove {
+        window: isize,
+        desktop: String,
+    },
+    SnapMove(SnapMove),
+    /// Save the open windows and their places under this name.
+    SnapSave(String),
+    /// Put a saved set of windows back in place, starting the apps that are missing.
+    SnapOpen(String),
+    SnapForget(String),
     /// Remove a notification from Windows' notification centre; it stays in the history.
     PingDismiss(u64),
     /// Remove every notification from Windows' notification centre; they stay in the history.
@@ -1103,6 +1195,12 @@ pub enum Event {
     Flip(FlipNews),
     /// What Box shows; kept by Box itself.
     Box(BoxNews),
+    Desktops(crate::desktops::Desktops),
+    /// What Spread shows; an answer, not state.
+    Spread(SpreadNews),
+    Snap(SnapNews),
+    /// The saved sets of windows.
+    Workspaces(Vec<WorkspaceSummary>),
     Pings(PingsState),
     /// A focus session (the Timers Bit) is in its focus phase (true) or not; the controller sends it on change.
     Focus(bool),
@@ -1131,11 +1229,15 @@ impl Event {
             Event::Display(_) => "display".into(),
             Event::Pings(_) => "pings".into(),
             Event::Focus(_) => "focus".into(),
+            Event::Desktops(_) => "desktops".into(),
+            Event::Workspaces(_) => "workspaces".into(),
             Event::JumpList(_)
             | Event::Puff(_)
             | Event::Pop(_)
             | Event::Flip(_)
             | Event::Box(_)
+            | Event::Spread(_)
+            | Event::Snap(_)
             | Event::Config(_)
             | Event::Command(_) => {
                 return None;

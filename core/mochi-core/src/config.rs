@@ -500,6 +500,91 @@ impl BoxConfig {
     }
 }
 
+/// Mochi Spread, every window at once, on Win+Tab.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SpreadConfig {
+    /// False leaves Win+Tab to Windows' Task View: no hook, no window, and `spread.open` does nothing.
+    pub enabled: bool,
+    /// Open Spread on Win+Tab; false leaves that to Task View and Spread to `spread.open`.
+    pub win_tab: bool,
+    /// Where the virtual desktops are listed.
+    pub edge: Edge,
+    /// Windows of `all` virtual desktops or only the `current` one.
+    pub desktops: Spanned<String>,
+    /// Experimental: drag windows onto a desktop to move them there, through an interface Windows does not document.
+    pub move_windows: bool,
+}
+
+impl Default for SpreadConfig {
+    fn default() -> Self {
+        Self { enabled: true, win_tab: true, edge: Edge::Top, desktops: spanned("all".into()), move_windows: false }
+    }
+}
+
+impl SpreadConfig {
+    /// What the Spread service does.
+    pub fn settings(&self) -> crate::events::SpreadSettings {
+        crate::events::SpreadSettings { win_tab: self.win_tab, all_desktops: self.desktops.get_ref() == "all" }
+    }
+}
+
+/// Mochi Snap, zones for windows and saved sets of windows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SnapConfig {
+    pub enabled: bool,
+    /// Show the zones while a window is dragged with Shift held.
+    pub drag: bool,
+    /// One of `snap::LAYOUTS` or of `layouts`.
+    pub layout: Spanned<String>,
+    /// Between zones and around them, in DIPs.
+    pub gap: Spanned<f32>,
+    /// Layouts for single screens, by number; 1 is the main one.
+    pub screens: BTreeMap<String, Spanned<String>>,
+    /// Layouts of the user's own: zone name to `x y width height` in percent.
+    pub layouts: BTreeMap<String, BTreeMap<String, Spanned<String>>>,
+}
+
+impl Default for SnapConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            drag: true,
+            layout: spanned("halves".into()),
+            gap: spanned(8.0),
+            screens: BTreeMap::new(),
+            layouts: BTreeMap::new(),
+        }
+    }
+}
+
+impl SnapConfig {
+    /// The zones of layout `name`, in the order they are numbered; the user's own layouts win over built-in ones.
+    fn zones(&self, name: &str) -> Option<Vec<crate::snap::Zone>> {
+        use crate::snap::{Zone, built_in, in_order};
+        let zones = match self.layouts.get(name) {
+            Some(zones) => zones.iter().filter_map(|(name, place)| Zone::parse(name, place.get_ref()).ok()).collect(),
+            None => built_in(name)?,
+        };
+        Some(in_order(zones))
+    }
+
+    /// What the Snap service does; `Config::parse` has checked the names.
+    pub fn settings(&self) -> crate::events::SnapSettings {
+        crate::events::SnapSettings {
+            drag: self.drag,
+            gap: self.gap.get_ref().round() as u16,
+            zones: self.zones(self.layout.get_ref()).unwrap_or_default(),
+            screens: self
+                .screens
+                .iter()
+                .filter_map(|(screen, layout)| Some((screen.parse().ok()?, self.zones(layout.get_ref())?)))
+                .collect(),
+        }
+    }
+}
+
 /// When Mochi Fresh looks for a newer Mochi.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -606,6 +691,8 @@ pub struct Config {
     /// `[box]`; `box` is a Rust keyword.
     #[serde(rename = "box")]
     pub start: BoxConfig,
+    pub spread: SpreadConfig,
+    pub snap: SnapConfig,
     pub fresh: FreshConfig,
     pub glaze: GlazeConfig,
     /// Command name to shortcut, e.g. `"bar.focus" = "Win+Alt+Z"`; `""` for none.
@@ -620,6 +707,9 @@ impl Default for Config {
         keys.insert("bar.focus".to_string(), spanned("Win+Alt+Z".to_string()));
         keys.insert("blob.open".to_string(), spanned("Win+Alt+O".to_string()));
         keys.insert("pop.open".to_string(), spanned("Alt+Space".to_string()));
+        for (command, key) in [("left", "Left"), ("right", "Right"), ("up", "Up"), ("down", "Down")] {
+            keys.insert(format!("snap.{command}"), spanned(format!("Win+Ctrl+Alt+{key}")));
+        }
         Self {
             flavour: None,
             flavours: BTreeMap::new(),
@@ -630,6 +720,8 @@ impl Default for Config {
             pop: PopConfig::default(),
             flip: FlipConfig::default(),
             start: BoxConfig::default(),
+            spread: SpreadConfig::default(),
+            snap: SnapConfig::default(),
             fresh: FreshConfig::default(),
             glaze: GlazeConfig::default(),
             keys,
@@ -689,6 +781,8 @@ impl Config {
         }
         range(&start.width, "width", 480.0, 1200.0)?;
         range(&start.height, "height", 360.0, 1000.0)?;
+        range(&self.snap.gap, "gap", 0.0, 64.0)?;
+        self.check_windows(text)?;
         let glaze = &self.glaze;
         range(&glaze.radius, "radius", 0.0, 48.0)?;
         range(&glaze.gap, "gap", 0.0, 32.0)?;
@@ -771,6 +865,10 @@ impl Config {
             self.flip.enabled
         } else if command.starts_with("box.") {
             self.start.enabled
+        } else if command.starts_with("spread.") {
+            self.spread.enabled
+        } else if command.starts_with("snap.") {
+            self.snap.enabled
         } else if command.starts_with("blob.") {
             self.has_blob()
         } else {
@@ -892,6 +990,38 @@ impl Config {
         for (value, key) in [(&flip.desktops, "desktops"), (&flip.screens, "screens")] {
             if !FlipConfig::SCOPES.contains(&value.get_ref().as_str()) {
                 return Err(at(value, format!("{key} must be all or current, not \"{}\"", value.get_ref())));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks `[spread]` and `[snap]`.
+    fn check_windows(&self, text: &str) -> Result<(), ConfigError> {
+        let at = |value: &Spanned<String>, message: String| ConfigError::at(text, value.span().start, message);
+        let desktops = &self.spread.desktops;
+        if !FlipConfig::SCOPES.contains(&desktops.get_ref().as_str()) {
+            return Err(at(desktops, format!("desktops must be all or current, not \"{}\"", desktops.get_ref())));
+        }
+        let snap = &self.snap;
+        for (name, zones) in &snap.layouts {
+            if zones.is_empty() {
+                return Err(ConfigError { line: 0, message: format!("[snap.layouts.{name}] needs at least one zone") });
+            }
+            for (zone, place) in zones {
+                crate::snap::Zone::parse(zone, place.get_ref()).map_err(|problem| at(place, problem))?;
+            }
+        }
+        for layout in std::iter::once(&snap.layout).chain(snap.screens.values()) {
+            let name = layout.get_ref();
+            if snap.zones(name).is_none() {
+                let own = snap.layouts.keys().map(String::as_str);
+                let known: Vec<&str> = crate::snap::LAYOUTS.into_iter().chain(own).collect();
+                return Err(at(layout, format!("layout must be one of {}, not \"{name}\"", known.join(", "))));
+            }
+        }
+        for (screen, layout) in &snap.screens {
+            if !screen.parse().is_ok_and(|number: u8| (1..=16).contains(&number)) {
+                return Err(at(layout, format!("\"{screen}\" must be a screen's number, from 1 (the main one) to 16")));
             }
         }
         Ok(())
@@ -1061,6 +1191,24 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # width = 720
 # height = 560
 
+# [spread]                      # every window at once, on Win+Tab
+# enabled = true                # false leaves Win+Tab to Windows' Task View
+# win_tab = true                # false: only the spread.open command and the Desktops Bit open it
+# edge = "top"                  # top | bottom | left | right: where the virtual desktops are
+# desktops = "all"              # all | current: windows of every virtual desktop, or only this one
+# move_windows = false          # experimental: drag a window onto a desktop to move it there
+
+# [snap]                        # zones for windows, and saved sets of windows
+# enabled = true
+# drag = true                   # hold Shift while dragging a window to see the zones
+# layout = "halves"             # halves | thirds | quarters | focus | main | one of your own below
+# gap = 8                       # 0 to 64
+# [snap.screens]                # 1 is the main screen
+# 2 = "thirds"
+# [snap.layouts.coding]         # zone name = "x y width height", in percent of the screen
+# editor = "0 0 65 100"
+# terminal = "65 0 35 100"
+
 # [fresh]
 # check = "manual"              # manual | daily: look for a newer Mochi on GitHub once a day
 
@@ -1090,6 +1238,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # "bar.focus" = "Win+Alt+Z"
 # "blob.open" = "Win+Alt+O"
 # "pop.open" = "Alt+Space"
+# "snap.left" = "Win+Ctrl+Alt+Left"   # also snap.right, snap.up and snap.down
 # "power.lock" = ""             # "" for no shortcut
 
 # A profile changes some settings while all its conditions hold (later profiles win):
@@ -1097,7 +1246,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # screens = 1                   # exactly this many screens
 # time = "09:00-17:00"          # may cross midnight
 # apps = ["code", "Teams.exe"]  # one of these apps in front
-# [profile.laptop.bar.main]     # any of [bar.*], [bit.*], [blob], [puff], [pop], [flip], [box], [glaze], [keys]
+# [profile.laptop.bar.main]     # any of [bar.*], [bit.*], [blob], [puff], [pop], [flip], [box], [spread], [snap] …
 # edge = "bottom"
 
 # [bit.ai]                      # add "ai" to a Bar zone; Claude Code needs mochi claude-status (docs/config.md)
@@ -1446,6 +1595,43 @@ radius = 14
         ] {
             let error = Config::parse(text).unwrap_err();
             assert_eq!(error.line, 2, "{text}");
+            assert!(error.message.contains(message), "{text}: {}", error.message);
+        }
+    }
+
+    #[test]
+    fn spread_and_snap_options() {
+        use crate::events::SpreadSettings;
+        let config = Config::default();
+        assert_eq!(config.spread.settings(), SpreadSettings { win_tab: true, all_desktops: true });
+        assert!(!config.spread.move_windows, "undocumented interfaces are asked for");
+        assert_eq!(config.snap.settings().zones.len(), 2);
+        assert!(config.shortcut_active("snap.left") && config.shortcut_active("spread.open"));
+
+        let config = Config::parse(concat!(
+            "[spread]\nwin_tab = false\nedge = \"left\"\ndesktops = \"current\"\n",
+            "[snap]\nlayout = \"coding\"\ngap = 0\n[snap.screens]\n2 = \"thirds\"\n",
+            "[snap.layouts.coding]\nterminal = \"60 0 40 100\"\neditor = \"0 0 60 100\"\n",
+        ))
+        .unwrap();
+        assert_eq!(config.spread.settings(), SpreadSettings::default());
+        let settings = config.snap.settings();
+        let names: Vec<&str> = settings.zones.iter().map(|zone| zone.name.as_str()).collect();
+        assert_eq!(names, ["editor", "terminal"], "numbered from the left, not by name");
+        assert_eq!((settings.screens[0].0, settings.screens[0].1.len()), (2, 3));
+
+        for (text, line, message) in [
+            ("[spread]\ndesktops = \"mine\"\n", 2, "all or current"),
+            ("[spread]\nedge = \"middle\"\n", 2, "unknown variant"),
+            ("[snap]\nlayout = \"fifths\"\n", 2, "layout must be one of halves, thirds"),
+            ("[snap]\ngap = 90\n", 2, "gap must be from 0"),
+            ("[snap.screens]\n0 = \"thirds\"\n", 2, "a screen's number"),
+            ("[snap.screens]\n2 = \"mine\"\n", 2, "layout must be one of"),
+            ("[snap.layouts.a]\nleft = \"0 0 120 100\"\n", 2, "within 0 to 100"),
+            ("[snap.layouts.a]\n", 0, "at least one zone"),
+        ] {
+            let error = Config::parse(text).unwrap_err();
+            assert_eq!(error.line, line, "{text}");
             assert!(error.message.contains(message), "{text}: {}", error.message);
         }
     }

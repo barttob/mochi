@@ -15,6 +15,7 @@ mod clipboard;
 mod clock;
 mod commands;
 mod config;
+mod desktops;
 mod display;
 mod flip;
 mod foreground;
@@ -27,10 +28,13 @@ mod pop;
 mod power;
 mod puff;
 mod reminders;
+mod snap;
+mod spread;
 pub mod store;
 mod system;
 mod tasks;
 mod tray;
+mod windows;
 mod worker;
 
 use std::collections::HashMap;
@@ -133,6 +137,9 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Pop(settings) => Box::new(pop::start(settings, sink)),
         Need::Flip(settings) => Box::new(flip::start(*settings, sink)),
         Need::Box(settings) => Box::new(r#box::start(*settings, sink)),
+        Need::Desktops => Box::new(desktops::start(sink)),
+        Need::Spread(settings) => Box::new(spread::start(*settings, sink)),
+        Need::Snap(settings) => Box::new(snap::start(settings.clone(), sink)),
         Need::Pings { keep, save } => Box::new(pings::start(*keep, *save, sink)),
     }
 }

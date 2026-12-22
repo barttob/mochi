@@ -1,0 +1,21 @@
+[package]
+name = "mochi-snap"
+description = "Mochi Snap: the zones shown while a window is dragged with Shift held"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+mochi-core.workspace = true
+mochi-glaze.workspace = true
+mochi-ui.workspace = true
+mochi-windows.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true
