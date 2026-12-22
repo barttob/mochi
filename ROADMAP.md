@@ -2,8 +2,8 @@
 
 Mochi is a native Rust desktop shell for Windows 11. This file says what to build, in which order, and how to tell that each phase is finished.
 
-**Current status: alpha.** The Bar, Blob, Pop, Phase 4 taskbar features and Flip are implemented, along with
-Tune profiles and Flavours. Earlier testing and release gates are still open. Poke, Box, Spread and Snap are not
+**Current status: alpha.** The Bar, Blob, Pop, Phase 4 taskbar features, Flip and Box are implemented, along with
+Tune profiles and Flavours. Earlier testing and release gates are still open. Poke, Spread and Snap are not
 built yet.
 
 ## Overview
@@ -255,10 +255,11 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] Hand over to Windows' Alt+Tab when Mochi cannot act
 
 ### 2. Box
-- [ ] Pinned groups and folders, and a list of all apps
-- [ ] Side area for recent files, account and power
-- [ ] Opens on the Win key without breaking shortcuts such as Win+E
-- [ ] Typing hands over to Pop
+- [x] Pinned groups and folders, and a list of all apps
+- [x] Side area for recent files, account and power
+- [x] Opens on the Win key without breaking shortcuts such as Win+E (games and unlocking not yet checked by hand, see
+  `docs/decisions/0024-box.md`)
+- [x] Typing hands over to Pop
 
 ### 3. Spread
 - [ ] All windows at once, with search

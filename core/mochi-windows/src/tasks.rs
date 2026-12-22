@@ -553,6 +553,11 @@ pub fn close_all(windows: &[WindowId]) {
 /// The icon Explorer shows for `target` (a shortcut, `shell:AppsFolder\<AUMID>` or a file), 32 px at 100%, without
 /// the shortcut arrow. A copy Mochi owns: destroy it with `icons::destroy`.
 pub fn app_icon(target: &str) -> Option<IconRef> {
+    app_icon_sized(target, 32)
+}
+
+/// Like `app_icon`, `size` pixels square.
+pub fn app_icon_sized(target: &str, size: i32) -> Option<IconRef> {
     let _com = Com::init_single_threaded();
     let mut pidl = std::ptr::null_mut();
     unsafe { SHParseDisplayName(&HSTRING::from(target), None, &mut pidl, 0, None) }.ok()?;
@@ -564,7 +569,7 @@ pub fn app_icon(target: &str) -> Option<IconRef> {
     });
     // `child` points into `pidl`, so the extractor is made before `pidl` is freed.
     unsafe { CoTaskMemFree(Some(pidl.cast_const().cast())) };
-    icons::extract(&extractor.ok()?, 32)
+    icons::extract(&extractor.ok()?, size)
 }
 
 /// A shortcut pinned to Windows' own taskbar.

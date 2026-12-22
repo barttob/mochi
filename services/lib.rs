@@ -7,8 +7,10 @@
 //! (the `mochi run` pipe, with `send_command` as its client).
 
 mod ai;
+mod apps;
 mod audio;
 mod bluetooth;
+mod r#box;
 mod clipboard;
 mod clock;
 mod commands;
@@ -130,6 +132,7 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Display => Box::new(display::start(sink)),
         Need::Pop(settings) => Box::new(pop::start(settings, sink)),
         Need::Flip(settings) => Box::new(flip::start(*settings, sink)),
+        Need::Box(settings) => Box::new(r#box::start(*settings, sink)),
         Need::Pings { keep, save } => Box::new(pings::start(*keep, *save, sink)),
     }
 }

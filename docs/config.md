@@ -224,6 +224,50 @@ desktops = "current"
 
 **Online:** nothing.
 
+## `[box]`
+
+Box is the start menu. Press Win alone to open it on the monitor under the pointer, and Win or Escape to close it.
+Shortcuts with Win, such as Win+E, stay Windows'. It opens at what you pinned, or at All apps while nothing is
+pinned; beside them are the files you opened last, your account and the power buttons. Start typing and Pop opens
+with what you typed (with `[pop] enabled = false`, a letter goes to the apps starting with it).
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `enabled` | `true` | `false` leaves Win to Windows' Start: no keyboard hook for it, no window, and `box.open` does nothing |
+| `win_key` | `true` | `false` leaves Win to Windows' Start; the `box.open` command and the launcher Bit still open Box |
+| `recent` | `true` | show the files opened last, from Windows' own list; files on network shares are left out |
+| `position` | `"centre"` | `centre`, `top-left`, `top`, `top-right`, `bottom-left`, `bottom`, `bottom-right` |
+| `width` | `720` | 480 to 1200 DIPs; less where the screen is smaller |
+| `height` | `560` | 360 to 1000 DIPs; less where the screen is smaller |
+
+Right-click an app in All apps, or a recent file, to pin it. Drag pinned tiles to put them in order, onto each other
+to make a folder, into a folder, or into another group; the right-click menu and the keys below do the same.
+
+| Keys | Do |
+| --- | --- |
+| Arrows, Tab, Page Up, Page Down, Home, End | move around |
+| Enter, Space | open |
+| Ctrl+Tab | switch between Pinned and All apps |
+| Menu, Shift+F10 | list what the item can do |
+| Ctrl+Left, Ctrl+Right | move the pinned tile |
+| F2, Delete | rename the group or folder; unpin the tile |
+| Escape | leave the menu, the folder, then Box |
+
+`box.pin` and `box.unpin` take an app's id in `shell:AppsFolder` or a full path. Pins are kept in
+`%LOCALAPPDATA%\MochiShell\box.txt`. An app you uninstall disappears from Box and is back in its place when you
+install it again.
+
+Windows' own Start stays on Ctrl+Esc. It also opens on Win while a program running as administrator is in front (its
+keys never reach Mochi), while a game runs in Direct3D's exclusive fullscreen, and when Box cannot show.
+
+```toml
+[box]
+position = "bottom-left"
+recent = false
+```
+
+**Online:** nothing.
+
 ## `[fresh]`
 
 | Option | Default | Values |
@@ -244,7 +288,7 @@ size and SHA-256 the signed manifest gives before it runs.
 settings window in its own process. It has these sections:
 
 - **General:** start at sign-in, daily update checks, and Edit mochi.toml.
-- **Elements:** the Blob, its tabs, Puff, Pop and the Bar's Bits on or off.
+- **Elements:** the Blob, its tabs, Puff, Pop, Flip, Box and the Bar's Bits on or off.
 - **Bar layout:** choose which monitors show the main Bar and arrange its zones with sample data. Drag a Bit onto another to put it
   in front of it, or onto a zone's **+** to put it at the end; or select it and use the arrows or Remove; the
   buttons below add Bits that are not on the Bar.
@@ -385,7 +429,7 @@ Settings are laid in this order, each over the one before: the defaults, the fla
 profiles that apply. So anything you write yourself wins over the flavour: with `flavour = "kuro"` and
 `radius = 12` in `[glaze]`, pills are dark and solid with a radius of 12.
 
-A flavour changes the same tables as a profile (`glaze`, `bar`, `blob`, `puff`, `pop`, `flip`, `bit`, `keys`), with two
+A flavour changes the same tables as a profile (`glaze`, `bar`, `blob`, `puff`, `pop`, `flip`, `box`, `bit`, `keys`), with two
 differences:
 
 - Its `[bar]` holds Bar options (`edge`, `rail`, `thickness`, `margin`, `left` …), not Bars: they go under every Bar
@@ -424,7 +468,7 @@ colour = "#1e2a44"
 ```
 
 Tune's Flavours section chooses a flavour, exports the current look (the chosen flavour with your `glaze`, `blob`,
-`puff`, `pop`, `flip`, `bit` and `keys` over it, and your main Bar's options as `[bar]`; profiles stay out) and imports a
+`puff`, `pop`, `flip`, `box`, `bit` and `keys` over it, and your main Bar's options as `[bar]`; profiles stay out) and imports a
 file. A flavour can carry commands, such as a Bit's `source`, a click's command, a shortcut or a Pop script, and
 addresses it opens or fetches: before importing, Tune lists every one of them in plain words and asks first. It also
 writes colour schemes for Windows Terminal and VS Code from the current look.
@@ -440,7 +484,7 @@ front. Its name may hold letters, digits, `_` and `-`.
 | `time` | the time of day is in `"HH:MM-HH:MM"`, start included, end not; `"22:00-07:00"` crosses midnight |
 | `apps` | one of these apps is in front, by executable name, in any case, `.exe` optional: `["code", "Teams.exe"]` |
 
-A profile needs at least one condition. Its changes are the tables `bar`, `bit`, `blob`, `puff`, `pop`, `flip`,
+A profile needs at least one condition. Its changes are the tables `bar`, `bit`, `blob`, `puff`, `pop`, `flip`, `box`,
 `glaze` and `keys` inside it, written as `[profile.<name>.<table>]`:
 
 ```toml
@@ -839,10 +883,11 @@ online.
 
 | Option | Default | Values |
 | --- | --- | --- |
-| `text` | none | words beside the search icon |
-| `query` | none | what Pop starts with, such as `">"` for commands or `"/"` for files |
+| `opens` | `"pop"` | `pop`, or `box` for the start menu |
+| `text` | none | words beside the icon |
+| `query` | none | what Pop starts with, such as `">"` for commands or `"/"` for files; not with `opens = "box"` |
 
-A search icon; a click opens Pop.
+An icon; a click opens Pop or Box.
 
 ```toml
 [bar.main]
@@ -852,6 +897,10 @@ left = ["launcher", "window"]
 type = "launcher"
 text = "Commands"
 query = ">"
+
+[bit.start]
+type = "launcher"
+opens = "box"
 ```
 
 ### custom

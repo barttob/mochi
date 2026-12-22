@@ -1,0 +1,20 @@
+[package]
+name = "mochi-box"
+description = "Mochi Box: the start menu on the Win key, with pinned groups and folders, all apps, recent files and power"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+mochi-core.workspace = true
+mochi-glaze.workspace = true
+mochi-ui.workspace = true
+mochi-windows.workspace = true
+
+[lints]
+workspace = true

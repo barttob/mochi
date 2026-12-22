@@ -13,6 +13,7 @@ pub mod json;
 pub mod keys;
 pub mod panel;
 pub mod pings;
+pub mod pins;
 pub mod pop;
 pub mod profile;
 pub mod taskbar;

@@ -31,6 +31,7 @@ pub mod paint;
 pub mod pipe;
 pub mod power;
 pub mod process;
+pub mod recent;
 pub mod registry;
 pub mod shell;
 pub mod shortcut;

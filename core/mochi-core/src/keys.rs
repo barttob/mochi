@@ -104,6 +104,28 @@ impl KeyPolicy {
     /// Win taps and Alt+Tab, for the switcher experiments.
     pub const SWITCHING: Self =
         Self { catch_win: true, catch_alt_tab: true, take_volume: false, watch_caps_lock: false, win_numbers: false };
+
+    /// What either policy takes or watches.
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            catch_win: self.catch_win || other.catch_win,
+            catch_alt_tab: self.catch_alt_tab || other.catch_alt_tab,
+            take_volume: self.take_volume || other.take_volume,
+            watch_caps_lock: self.watch_caps_lock || other.watch_caps_lock,
+            win_numbers: self.win_numbers || other.win_numbers,
+        }
+    }
+
+    /// Whether this policy asked for `shortcut`.
+    pub fn wants(self, shortcut: Shortcut) -> bool {
+        match shortcut {
+            Shortcut::WinTap => self.catch_win,
+            Shortcut::AltTab { .. } | Shortcut::AltTabCommit | Shortcut::AltTabCancel => self.catch_alt_tab,
+            Shortcut::VolumeUp | Shortcut::VolumeDown | Shortcut::VolumeMute => self.take_volume,
+            Shortcut::CapsLock => self.watch_caps_lock,
+            Shortcut::WinNumber { .. } => self.win_numbers,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +171,23 @@ impl KeyMachine {
             switcher: Switcher::Idle,
             swallowed: [false; 256],
         }
+    }
+
+    /// Changes which shortcuts are taken over, keeping what is known of the keys held down.
+    pub fn set_policy(&mut self, policy: KeyPolicy) {
+        self.policy = policy;
+    }
+
+    /// Whether Win was last seen going down.
+    pub fn win_down(&self) -> bool {
+        self.win_down
+    }
+
+    /// Win is up although its release was never seen: the lock screen (Win+L) and programs running as administrator
+    /// keep keys from the hook.
+    pub fn win_is_up(&mut self) {
+        self.win_down = false;
+        self.win_mask = false;
     }
 
     /// Stops catching the Alt+Tab under way, so Windows' own switcher gets its keys until Alt is released. Does
@@ -444,6 +483,39 @@ mod tests {
         let mut plain = KeyMachine::new(KeyPolicy::SWITCHING);
         let out = run(&mut plain, &[K::down(vk::VOLUME_DOWN), K::up(vk::VOLUME_DOWN), K::down(vk::CAPITAL)]);
         assert!(out.iter().all(|&o| o == (Pass, None)), "{out:?}");
+    }
+
+    #[test]
+    fn a_win_release_missed_on_the_lock_screen_does_not_cost_the_next_tap() {
+        let mut m = KeyMachine::new(KeyPolicy { win_numbers: true, ..KeyPolicy::SWITCHING });
+        // Win+L: the lock screen gets both releases.
+        run(&mut m, &[K::down(vk::LWIN), K::down(0x4C)]);
+        assert!(m.win_down());
+        m.win_is_up();
+        assert_eq!(m.feed(K::down(vk::DIGIT_0)), (Pass, None), "a digit typed now is not Win+0");
+        let out = run(&mut m, &[K::up(vk::DIGIT_0), K::down(vk::LWIN), K::up(vk::LWIN)]);
+        assert_eq!(out[2], (MaskedRelease, Some(Shortcut::WinTap)));
+    }
+
+    #[test]
+    fn one_machine_serves_every_policy() {
+        let numbers = KeyPolicy { win_numbers: true, ..KeyPolicy::default() };
+        let win = KeyPolicy { catch_win: true, ..KeyPolicy::default() };
+        let mut m = KeyMachine::new(numbers.union(win));
+        let one = vk::DIGIT_0 + 1;
+        // Win+1 is the taskbar's and never also a tap of Win.
+        let out = run(&mut m, &[K::down(vk::LWIN), K::down(one), K::up(one), K::up(vk::LWIN)]);
+        assert_eq!(out[1].1, Some(Shortcut::WinNumber { number: 1, shift: false }));
+        assert_eq!(out[3], (MaskedRelease, None));
+        // After a tap, digits are typed again.
+        let out = run(&mut m, &[K::down(vk::LWIN), K::up(vk::LWIN), K::down(one), K::up(one)]);
+        assert_eq!(out[1], (MaskedRelease, Some(Shortcut::WinTap)));
+        assert_eq!(out[2..], [(Pass, None), (Pass, None)]);
+        assert!(win.wants(Shortcut::WinTap) && !numbers.wants(Shortcut::WinTap));
+        // Dropping a policy in the middle of a press leaves the key to Windows.
+        m.feed(K::down(vk::LWIN));
+        m.set_policy(numbers);
+        assert_eq!(m.feed(K::up(vk::LWIN)), (Pass, None));
     }
 
     #[test]

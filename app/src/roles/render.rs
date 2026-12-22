@@ -1,5 +1,5 @@
-//! The render role: draws Bits, the Blob's looks, Puff's pop-ups, Pop and Flip with sample data into PNG files, for
-//! visual checks and tests.
+//! The render role: draws Bits, the Blob's looks, Puff's pop-ups, Pop, Flip and Box with sample data into PNG files,
+//! for visual checks and tests.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -56,9 +56,15 @@ pub fn run(options: RenderOptions) -> crate::Result {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    if options.bit.as_deref() == Some("box") {
+        for path in render_box(&theme, &measure, scale, &out)? {
+            println!("{}", path.display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let kinds: Vec<&Kind> = match &options.bit {
         Some(name) => vec![mochi_bits::resolve::kind(name).ok_or_else(|| {
-            format!("there is no Bit kind '{name}' (or 'blob', 'puff', 'pop' or 'flip' for their looks)")
+            format!("there is no Bit kind '{name}' (or 'blob', 'puff', 'pop', 'flip' or 'box' for their looks)")
         })?],
         None => KINDS.iter().collect(),
     };
@@ -300,6 +306,36 @@ fn render_flip(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("flip-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, look.width, look.height, scale, None, &path)?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+/// Box's sample looks, named, each with its size as Box's window on `work` at `scale` would show it.
+pub fn box_looks(
+    theme: &Theme,
+    measure: &dyn Measure,
+    work: Rect,
+    scale: f32,
+) -> Vec<(&'static str, (f32, f32), mochi_box::view::Look)> {
+    let size = mochi_box::geometry::size(work, scale, (720.0, 560.0));
+    mochi_box::view::samples()
+        .into_iter()
+        .map(|(name, state)| (name, size, mochi_box::view::look(&state, size, theme, measure)))
+        .collect()
+}
+
+fn render_box(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let work = Rect::new(0, 0, (1920.0 * scale) as i32, (1032.0 * scale) as i32);
+    for (name, (w, h), look) in box_looks(theme, measure, work, scale) {
+        let bounds = RectF::new(0.0, 0.0, w, h);
+        let p = &theme.palette;
+        let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
+        ops.extend(look.ops);
+        ops.extend(DrawOp::border(bounds, theme.radius, theme));
+        let path = out.join(format!("box-{name}@{}.png", (scale * 100.0).round()));
+        render_png(&ops, w, h, scale, None, &path)?;
         paths.push(path);
     }
     Ok(paths)
@@ -633,6 +669,40 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for scale in [1.0, 1.5, 2.0] {
             for path in render_flip(&sample_theme(Scheme::Dark), &measure, scale, &dir).unwrap() {
+                let bytes = std::fs::read(&path).unwrap();
+                assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() > 200, "{}", path.display());
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn box_looks_stay_inside_and_render() {
+        let measure = TextMeasurer::new().unwrap();
+        for work in [Rect::new(0, 0, 1280, 680), Rect::new(-1920, 0, 1920, 1032)] {
+            for scheme in [Scheme::Dark, Scheme::Light] {
+                let theme = sample_theme(scheme);
+                for scale in [1.0, 1.5, 2.0] {
+                    for (name, (w, h), look) in box_looks(&theme, &measure, work, scale) {
+                        assert!(w * scale <= work.width as f32 && h * scale <= work.height as f32);
+                        for op in &look.ops {
+                            let r = match op {
+                                DrawOp::Fill { rect, .. } | DrawOp::Stroke { rect, .. } | DrawOp::Text { rect, .. } => {
+                                    rect
+                                }
+                                DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
+                            };
+                            let inside = r.x >= 0.0 && r.y >= 0.0 && r.right() <= w + 0.5 && r.bottom() <= h + 0.5;
+                            assert!(inside, "{name} at {scale}: {op:?} sticks out of {w} by {h}");
+                        }
+                    }
+                }
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("mochi-render-box-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for scale in [1.0, 1.5, 2.0] {
+            for path in render_box(&sample_theme(Scheme::Dark), &measure, scale, &dir).unwrap() {
                 let bytes = std::fs::read(&path).unwrap();
                 assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() > 200, "{}", path.display());
             }

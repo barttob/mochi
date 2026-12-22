@@ -144,6 +144,22 @@ impl Pop {
         true
     }
 
+    /// The window that had the keyboard before Pop, while Pop is open.
+    pub fn previous(&self) -> Option<WindowId> {
+        let inner = self.shared.inner.borrow();
+        inner.previous.filter(|_| inner.open)
+    }
+
+    /// Sets the window that gets the keyboard (and pasted text) from an open Pop, when Pop took it from another of
+    /// Mochi's windows that has closed since.
+    pub fn returns_to(&self, window: WindowId) {
+        self.with(|inner| {
+            if inner.open {
+                inner.previous = Some(window);
+            }
+        });
+    }
+
     /// Results from the service; ignored unless `results.seq` is the latest query's.
     pub fn results(&self, results: PopResults) {
         self.with(|inner| inner.results(results));

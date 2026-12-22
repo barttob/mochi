@@ -41,6 +41,9 @@ cookies of its own. Like any web request, it shows the server your IP address.
 - **Notifications.** The pings Bit reads the notifications apps show through Windows (only after Windows asked you
   and you allowed it), to list them on this PC. Its identity package, which lets Windows ask, is registered from the
   installer's own copy; registering it goes nowhere.
+- **Box's recent files and your name.** Box reads the files you opened last from Windows' own Recent folder, and your
+  account's name from Windows, to show them on this PC. `[box] recent = false` switches the files off. On a PC in a
+  work domain, Windows may ask your domain's server for the name.
 - **Crash reports.** When Mochi crashes it writes a local report. Review the file before clicking **Send** in
   Tune. That opens a new issue in your browser and sends the report text to GitHub in the URL, which may also
   appear in browser history. The issue is public only if you submit it.
@@ -59,6 +62,7 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%LOCALAPPDATA%\MochiShell\pings.txt` | With the pings Bit: the apps you gave a rule (no peeks, or hidden), by their app id and name |
 | `%LOCALAPPDATA%\MochiShell\pings.bin` | With the pings Bit and `save = true`: the notifications in its history (app, title, text, time), encrypted for your Windows user |
 | `%LOCALAPPDATA%\MochiShell\pop.txt` | What you picked in Pop, how often and after typing what, so it ranks higher next time (with `[pop] learn = true`, the default) |
+| `%LOCALAPPDATA%\MochiShell\box.txt` | What you pinned to Box: app ids and paths, and the names of your groups and folders |
 | `%LOCALAPPDATA%\MochiShell\crashes\` | Crash reports: Mochi's version, which part was running, the time, the error and where in Mochi's code it happened. An error message can include a file name or text Mochi was handling, so read a report before you send it |
 | `%LOCALAPPDATA%\MochiShell\update\` | A downloaded update, until it is installed |
 | `%LOCALAPPDATA%\MochiShell\taskbar.state`, `bounce.log`, `fresh-check.txt` | How to put the taskbar back, a log of doing so, and when updates were last checked |

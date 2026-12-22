@@ -62,6 +62,8 @@ pub enum Edit {
     Pop(bool),
     /// Flip, the window switcher: `[flip] enabled`.
     Flip(bool),
+    /// Box, the start menu: `[box] enabled`.
+    Box(bool),
     /// One of `BAR_BITS` on the main Bar.
     BarBit(String, bool),
     Choice(Choice, String),
@@ -117,6 +119,7 @@ pub enum Setting {
     Puff,
     Pop,
     Flip,
+    Box,
     Choice(Choice),
     Motion,
     DailyCheck,
@@ -438,6 +441,7 @@ fn owned(config: &Config, scope: &Scope, target: &EffectTarget, setting: &Settin
         Setting::Puff => one("puff", "show"),
         Setting::Pop => one("pop", "enabled"),
         Setting::Flip => one("flip", "enabled"),
+        Setting::Box => one("box", "enabled"),
         Setting::Choice(choice) => {
             let (table, key) = choice.place(config, target);
             one(&table, key)
@@ -640,6 +644,9 @@ fn edited(
         Edit::Flip(on) if config.flip.enabled == *on => text.to_string(),
         Edit::Flip(true) if everyday && base.flavour_name() == "mochi" => edit::remove(text, "flip", "enabled"),
         Edit::Flip(on) => edit::set(text, &scope.table("flip"), "enabled", if *on { "true" } else { "false" }),
+        Edit::Box(on) if config.start.enabled == *on => text.to_string(),
+        Edit::Box(true) if everyday && base.flavour_name() == "mochi" => edit::remove(text, "box", "enabled"),
+        Edit::Box(on) => edit::set(text, &scope.table("box"), "enabled", if *on { "true" } else { "false" }),
         Edit::BarBit(id, true) if bar_bit_on(config, id) => text.to_string(),
         Edit::BarBit(id, true) => {
             if id == "window" {
@@ -843,6 +850,10 @@ mod tests {
         assert!(!c.flip.enabled);
         let (_, c) = run(&text, Edit::Flip(true));
         assert_eq!(c.flip, Config::default().flip);
+        let (text, c) = run("", Edit::Box(false));
+        assert!(!c.start.enabled);
+        let (_, c) = run(&text, Edit::Box(true));
+        assert_eq!(c.start, Config::default().start);
         let (_, c) = run("", Edit::BarBit("clock".into(), false));
         assert_eq!(zone(&c, "right"), ["system", "power"]);
         assert_eq!(zone(&c, "left"), ["window"], "other zones keep their defaults");

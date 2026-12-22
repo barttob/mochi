@@ -12,7 +12,7 @@
 - Recovery: the hook thread installs a fresh hook and then removes the old one (no gap) after any callback that
   arrived or finished more than 300 ms late, when its 5 s timer fires late, and every 30 s regardless.
 - The shell catches Alt+Tab for Flip (0023), which can hand an Alt+Tab under way back to Windows' switcher
-  (`KeyboardHook::hand_over`). Win alone is caught only by `mochi keys` and `mochi elevated --watch-seconds`.
+  (`KeyboardHook::hand_over`), and Win alone for Box (0024). The whole process shares one hook since 0024.
 
 ## Results
 

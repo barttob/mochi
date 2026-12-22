@@ -3,8 +3,8 @@
 //!
 //! One worker thread owns the index and answers `PopQuery` at once from what it holds; files are looked for on a
 //! second worker that waits for typing to settle, and join the results in a second `Event::Pop` with the same
-//! `seq`. Apps and browsers are read on short-lived threads (at start, when the Start menu or packages change, and
-//! now and then as Pop opens), so a query never waits for them.
+//! `seq`. Apps come from the list shared with Box (`crate::apps`) and browsers are read on short-lived threads (at
+//! start, and now and then as Pop opens), so a query never waits for them.
 
 mod browsers;
 mod index;
@@ -16,11 +16,11 @@ use std::time::{Duration, Instant};
 
 use mochi_core::events::{Event, IconRef, PopFiles, PopIcon, PopResults, PopSettings, ServiceCommand};
 use mochi_core::pop::{self, Scope, learn::Picks};
-use mochi_windows::apps::{self, AppsWatch, StartApp};
 use mochi_windows::files::{self, FoundFile};
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::{icons, locale, process, registry, tasks};
 
+use crate::apps::{AppList, Apps};
 use crate::worker::{Inbox, Poster, Wake, Worker};
 use crate::{Service, Sink, store};
 
@@ -37,8 +37,6 @@ const EVERYTHING_WAIT: Duration = Duration::from_millis(1500);
 /// Browsers are read again when Pop opens this long after the last read.
 const BROWSERS_EVERY: Duration = Duration::from_secs(15 * 60);
 const HISTORY_PER_PROFILE: usize = 2000;
-/// After the Start menu or packages change, waits before each look at Start's apps.
-const APPS_CATCH_UP: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
 /// Icons kept for results no longer on show, at most.
 const KEEP_ICONS: usize = 1500;
 
@@ -54,8 +52,7 @@ impl Service for PopService {
 
 enum Message {
     Command(ServiceCommand),
-    Apps(Vec<StartApp>),
-    AppsChanged,
+    Apps(AppList),
     Library(Library),
     Files { seq: u64, found: Vec<FoundFile> },
 }
@@ -83,6 +80,7 @@ struct State {
     settings: PopSettings,
     sink: Sink,
     poster: Poster<Message>,
+    apps: Apps,
     index: Index,
     picks: Picks,
     picks_path: Option<PathBuf>,
@@ -94,11 +92,8 @@ struct State {
 
 fn run(settings: PopSettings, sink: Sink, inbox: Inbox<Message>) {
     let poster = inbox.poster();
-    read_apps(inbox.poster());
-    let watcher = inbox.poster();
-    let _watch = AppsWatch::start(move || watcher.post(Message::AppsChanged))
-        .map_err(|error| eprintln!("mochi: pop: cannot watch the Start menu: {error}"))
-        .ok();
+    let listener = inbox.poster();
+    let apps = Apps::follow(move |apps| listener.post(Message::Apps(apps)));
     let files = (settings.files != PopFiles::Off).then(|| {
         let (mode, back) = (settings.files, inbox.poster());
         Worker::spawn("mochi-pop-files", move |jobs| search_files(jobs, mode, back))
@@ -112,6 +107,7 @@ fn run(settings: PopSettings, sink: Sink, inbox: Inbox<Message>) {
         settings,
         sink,
         poster,
+        apps,
         index: Index::default(),
         picks,
         picks_path,
@@ -133,24 +129,6 @@ fn run(settings: PopSettings, sink: Sink, inbox: Inbox<Message>) {
     for icon in state.icons.values().flatten() {
         icons::destroy(*icon);
     }
-}
-
-/// Reads the Start menu's apps on a short-lived thread.
-fn read_apps(back: Poster<Message>) {
-    let _ = std::thread::Builder::new()
-        .name("mochi-pop-apps".into())
-        .spawn(move || back.post(Message::Apps(apps::start_apps())));
-}
-
-/// Start lists a new or removed shortcut some seconds after the file changes; reads its apps once it has caught up,
-/// and again a little later.
-fn read_apps_again(back: Poster<Message>) {
-    let _ = std::thread::Builder::new().name("mochi-pop-apps".into()).spawn(move || {
-        for wait in APPS_CATCH_UP {
-            std::thread::sleep(wait);
-            back.post(Message::Apps(apps::start_apps()));
-        }
-    });
 }
 
 impl State {
@@ -175,11 +153,10 @@ impl State {
                 }
             }
             Message::Command(ServiceCommand::Refresh) => {
-                read_apps(self.poster.clone());
+                self.apps.read_again();
                 self.read_browsers();
             }
             Message::Command(_) => {}
-            Message::AppsChanged => read_apps_again(self.poster.clone()),
             Message::Apps(apps) => {
                 self.index.apps = apps;
                 self.again();

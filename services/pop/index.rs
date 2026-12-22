@@ -77,7 +77,7 @@ pub(crate) struct Clock<'a> {
 /// Everything the service has read.
 #[derive(Default)]
 pub(crate) struct Index {
-    pub apps: Vec<StartApp>,
+    pub apps: crate::apps::AppList,
     pub library: Library,
     pub windows: Vec<OpenWindow>,
     pub processes: Vec<ProcessInfo>,
@@ -234,7 +234,7 @@ impl Index {
         let page_score =
             |main: &str, others: &[&str]| if words.is_empty() { Some(1) } else { best_words(words, main, others) };
         if all {
-            for app in &self.apps {
+            for app in self.apps.iter() {
                 let program = app.path.as_deref().map(file_name).unwrap_or_default();
                 let Some(found) = score(&app.name, &[program]) else { continue };
                 add(&mut out, app_item(app), Some(IconSource::Target(app.target())), found);
@@ -690,7 +690,8 @@ mod tests {
                 app("Visual Studio Code", "Microsoft.VisualStudioCode"),
                 app("Google Chrome", "Chrome"),
                 app("Calculator", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
-            ],
+            ]
+            .into(),
             library: Library {
                 profiles: Vec::new(),
                 bookmarks: vec![page("https://github.com/barttob/mochi", "Mochi on GitHub", 3)],

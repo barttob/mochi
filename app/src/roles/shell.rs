@@ -17,12 +17,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use mochi_bar::Host;
 use mochi_bits::resolve::{Spec, resolve};
 use mochi_blob::Blob;
+use mochi_box::BoxMenu;
 use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{Config, ConfigError, TEMPLATE, UpdateCheck, line_of};
 use mochi_core::drag::{Carried, Effect};
 use mochi_core::events::{ConfigFile, Event, Need, PuffKind, PuffNews, ServiceCommand, TrayClick, TrayRule};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
+use mochi_core::pins::PinEdit;
 use mochi_core::profile::{self, Profile, Situation};
 use mochi_core::time::LocaleNames;
 use mochi_flip::Flip;
@@ -61,6 +63,7 @@ struct Controller {
     puff: Puff,
     pop: Pop,
     flip: Flip,
+    box_menu: BoxMenu,
     /// Where the Blob was last put.
     slot: Option<Slot>,
     services: Services,
@@ -149,6 +152,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         puff: Puff::new(compositor.clone(), painter.clone()),
         pop: Pop::new(compositor.clone(), painter.clone(), window.waker()),
         flip: Flip::new(compositor.clone(), painter.clone(), window.waker()),
+        box_menu: BoxMenu::new(compositor.clone(), painter.clone(), window.waker()),
         slot: None,
         services: Services::new(sink.clone()),
         sink,
@@ -180,6 +184,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
 
     window::run_message_loop();
     if let Some(mut controller) = slot.borrow_mut().take() {
+        controller.box_menu.close();
         controller.flip.close();
         controller.pop.close();
         controller.puff.close();
@@ -248,6 +253,7 @@ impl Controller {
                     Event::Puff(news) => self.show_puff(&news),
                     Event::Pop(results) => self.pop.results(results),
                     Event::Flip(news) => self.flip.news(news),
+                    Event::Box(news) => self.box_menu.news(news),
                     other => {
                         if let Event::Foreground(summary) = &other {
                             self.foreground(summary.as_ref().map(|s| s.app.as_str()));
@@ -265,6 +271,7 @@ impl Controller {
             outgoing.extend(self.blob.take_outgoing());
             outgoing.extend(self.pop.take_outgoing());
             outgoing.extend(self.flip.take_outgoing());
+            outgoing.extend(self.box_menu.take_outgoing());
             for item in outgoing {
                 busy = true;
                 match item {
@@ -276,6 +283,12 @@ impl Controller {
                     Outgoing::Request(
                         command @ (ServiceCommand::FlipList | ServiceCommand::FlipAck | ServiceCommand::FlipHandOver),
                     ) => self.to_service(|n| matches!(n, Need::Flip(_)), command),
+                    Outgoing::Request(
+                        command @ (ServiceCommand::BoxOpened
+                        | ServiceCommand::BoxIcons(_)
+                        | ServiceCommand::BoxEdit(_)
+                        | ServiceCommand::BoxHandOver),
+                    ) => self.to_service(|n| matches!(n, Need::Box(_)), command),
                     Outgoing::Request(command) => self.to_service(|n| matches!(n, Need::Pop(_)), command),
                 }
             }
@@ -299,6 +312,7 @@ impl Controller {
             .chain(self.puff.needs())
             .chain(self.pop.needs())
             .chain(self.flip.needs())
+            .chain(self.box_menu.needs())
             .chain(self.profiles().iter().any(|p| !p.apps.is_empty()).then_some(Need::Foreground))
             .collect();
         if needs != self.needs {
@@ -481,6 +495,7 @@ impl Controller {
         self.puff.apply(&config, self.theme.with_effects(&config.glaze.puff));
         self.pop.apply(&config, self.theme.with_effects(&config.glaze.pop));
         self.flip.apply(&config, self.theme.clone());
+        self.box_menu.apply(&config, self.theme.clone());
         self.host.apply(config.clone(), specs, self.theme.clone(), self.locale.clone());
         self.config = Some(config);
         self.place_blob(true);
@@ -552,6 +567,7 @@ impl Controller {
             self.puff.set_theme(self.theme.with_effects(&config.glaze.puff));
             self.pop.set_theme(self.theme.with_effects(&config.glaze.pop));
             self.flip.set_theme(self.theme.clone());
+            self.box_menu.set_theme(self.theme.clone());
             self.place_blob(true);
         }
     }
@@ -632,8 +648,31 @@ impl Controller {
                 Ok(())
             }
             "pop.open" | "pop.close" => {
+                // Pop and Box take over from each other; what was in front of the first gets the keyboard back.
+                let before = self.box_menu.previous();
                 if !self.pop.command(&invocation) {
                     eprintln!("mochi: Pop is off ([pop] enabled = false)");
+                } else if let Some(window) = before {
+                    self.pop.returns_to(window);
+                }
+                Ok(())
+            }
+            "box.open" | "box.close" => {
+                let before = self.pop.previous();
+                if !self.box_menu.command(&invocation) {
+                    eprintln!("mochi: Box is off ([box] enabled = false)");
+                } else if let Some(window) = before {
+                    self.box_menu.returns_to(window);
+                }
+                Ok(())
+            }
+            "box.pin" | "box.unpin" => {
+                match arg.map(str::trim).filter(|a| !a.is_empty()) {
+                    Some(key) => {
+                        let edit = if invocation.name == "box.pin" { PinEdit::Pin } else { PinEdit::Unpin };
+                        self.to_service(|n| matches!(n, Need::Box(_)), ServiceCommand::BoxEdit(edit(key.into())));
+                    }
+                    None => eprintln!("mochi: {} needs an app's id or a full path", invocation.name),
                 }
                 Ok(())
             }

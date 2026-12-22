@@ -743,6 +743,39 @@ pub struct FlipSettings {
     pub this_screen: bool,
 }
 
+/// An app in Start's list, as Box shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoxApp {
+    /// Its name inside `shell:AppsFolder`; what a pin names it by.
+    pub id: String,
+    pub name: String,
+    /// The program or shortcut on disk; None for Store apps.
+    pub path: Option<String>,
+}
+
+/// What the Box service tells Box; each part replaces what Box had of it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BoxNews {
+    /// Every app in Start's list, by name.
+    Apps(std::sync::Arc<[BoxApp]>),
+    Pins(crate::pins::Pins),
+    /// Full paths of the files opened last, newest first.
+    Recent(Vec<String>),
+    /// What to call the user.
+    Account(String),
+    /// Icons asked for with `ServiceCommand::BoxIcons`, by target, owned by the service; None when there is none.
+    Icons(Vec<(String, Option<IconRef>)>),
+}
+
+/// What the Box service does, from `[box]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct BoxSettings {
+    /// Take the Win key pressed alone from Windows, to open Box instead of Start.
+    pub win_key: bool,
+    /// Read the files opened last.
+    pub recent: bool,
+}
+
 /// Where a Custom Bit's text comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -852,6 +885,9 @@ pub enum Need {
     /// `Event::Flip` for each Alt+Tab, which the keyboard hook takes from Windows, and for each
     /// `ServiceCommand::FlipList`. Follows which window was used last.
     Flip(FlipSettings),
+    /// `Event::Box` with the apps, the pins, recent files and the account at start and when they change, and the
+    /// command `box.open` whenever Win is pressed alone (with `win_key`).
+    Box(BoxSettings),
     /// `Event::Pings` at start and whenever a notification arrives or goes, or a rule changes. Keeps the newest
     /// `keep` past notifications as history; `save` keeps it on disk, encrypted for the user, between runs (rules
     /// are always kept).
@@ -990,6 +1026,14 @@ pub enum ServiceCommand {
     FlipAck,
     /// Flip cannot show: give the Alt+Tab under way to Windows' own switcher.
     FlipHandOver,
+    /// Box opened: look at the recent files again.
+    BoxOpened,
+    /// Send the icons of these targets (what `shell.launch` takes).
+    BoxIcons(Vec<String>),
+    /// Change what is pinned to Box.
+    BoxEdit(crate::pins::PinEdit),
+    /// Box cannot show: open Windows' Start instead.
+    BoxHandOver,
     /// Remove a notification from Windows' notification centre; it stays in the history.
     PingDismiss(u64),
     /// Remove every notification from Windows' notification centre; they stay in the history.
@@ -1057,6 +1101,8 @@ pub enum Event {
     Pop(PopResults),
     /// Alt+Tab and the windows Flip shows; news, not state.
     Flip(FlipNews),
+    /// What Box shows; kept by Box itself.
+    Box(BoxNews),
     Pings(PingsState),
     /// A focus session (the Timers Bit) is in its focus phase (true) or not; the controller sends it on change.
     Focus(bool),
@@ -1089,6 +1135,7 @@ impl Event {
             | Event::Puff(_)
             | Event::Pop(_)
             | Event::Flip(_)
+            | Event::Box(_)
             | Event::Config(_)
             | Event::Command(_) => {
                 return None;

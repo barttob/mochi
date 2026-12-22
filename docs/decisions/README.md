@@ -28,6 +28,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0021](0021-flavours.md) | Flavours: looks laid under the user's settings, kept in mochi.toml, every command shown before import | Accepted |
 | [0022](0022-ai.md) | AI usage: provider-owned sign-in and opt-in subscription checks | Accepted |
 | [0023](0023-flip.md) | Flip: Alt+Tab taken by the keyboard hook, windows by last use, a hand-over to Windows' switcher | Accepted |
+| [0024](0024-box.md) | Box: the start menu on the Win key, one keyboard hook for the whole shell, one app list for Pop and Box | Accepted, amends 0003 |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.

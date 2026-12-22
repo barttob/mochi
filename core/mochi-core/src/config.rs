@@ -427,6 +427,79 @@ impl FlipConfig {
     }
 }
 
+/// Where Box shows on a screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BoxPosition {
+    #[default]
+    Centre,
+    TopLeft,
+    Top,
+    TopRight,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl BoxPosition {
+    pub const NAMES: [&'static str; 7] =
+        ["centre", "top-left", "top", "top-right", "bottom-left", "bottom", "bottom-right"];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "centre" => Self::Centre,
+            "top-left" => Self::TopLeft,
+            "top" => Self::Top,
+            "top-right" => Self::TopRight,
+            "bottom-left" => Self::BottomLeft,
+            "bottom" => Self::Bottom,
+            "bottom-right" => Self::BottomRight,
+            _ => return None,
+        })
+    }
+}
+
+/// Mochi Box, the start menu on the Win key.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct BoxConfig {
+    /// False leaves Win to Windows' Start: no hook, no window, and `box.open` does nothing.
+    pub enabled: bool,
+    /// Open Box when Win is pressed alone; false leaves Win to Start and Box to `box.open`.
+    pub win_key: bool,
+    /// Show the files opened last.
+    pub recent: bool,
+    /// A `BoxPosition` name.
+    pub position: Spanned<String>,
+    /// The window's size, in DIPs.
+    pub width: Spanned<f32>,
+    pub height: Spanned<f32>,
+}
+
+impl Default for BoxConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            win_key: true,
+            recent: true,
+            position: spanned("centre".into()),
+            width: spanned(720.0),
+            height: spanned(560.0),
+        }
+    }
+}
+
+impl BoxConfig {
+    /// `Config::parse` has checked the name.
+    pub fn position(&self) -> BoxPosition {
+        BoxPosition::parse(self.position.get_ref()).unwrap_or_default()
+    }
+
+    /// What the Box service does.
+    pub fn settings(&self) -> crate::events::BoxSettings {
+        crate::events::BoxSettings { win_key: self.win_key, recent: self.recent }
+    }
+}
+
 /// When Mochi Fresh looks for a newer Mochi.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -530,6 +603,9 @@ pub struct Config {
     pub puff: PuffConfig,
     pub pop: PopConfig,
     pub flip: FlipConfig,
+    /// `[box]`; `box` is a Rust keyword.
+    #[serde(rename = "box")]
+    pub start: BoxConfig,
     pub fresh: FreshConfig,
     pub glaze: GlazeConfig,
     /// Command name to shortcut, e.g. `"bar.focus" = "Win+Alt+Z"`; `""` for none.
@@ -553,6 +629,7 @@ impl Default for Config {
             puff: PuffConfig::default(),
             pop: PopConfig::default(),
             flip: FlipConfig::default(),
+            start: BoxConfig::default(),
             fresh: FreshConfig::default(),
             glaze: GlazeConfig::default(),
             keys,
@@ -598,6 +675,20 @@ impl Config {
         self.check_puff(text)?;
         self.check_pop(text)?;
         self.check_flip(text)?;
+        let start = &self.start;
+        if BoxPosition::parse(start.position.get_ref()).is_none() {
+            return Err(ConfigError::at(
+                text,
+                start.position.span().start,
+                format!(
+                    "position must be one of {}, not \"{}\"",
+                    BoxPosition::NAMES.join(", "),
+                    start.position.get_ref()
+                ),
+            ));
+        }
+        range(&start.width, "width", 480.0, 1200.0)?;
+        range(&start.height, "height", 360.0, 1000.0)?;
         let glaze = &self.glaze;
         range(&glaze.radius, "radius", 0.0, 48.0)?;
         range(&glaze.gap, "gap", 0.0, 32.0)?;
@@ -678,6 +769,8 @@ impl Config {
             self.pop.enabled
         } else if command.starts_with("flip.") {
             self.flip.enabled
+        } else if command.starts_with("box.") {
+            self.start.enabled
         } else if command.starts_with("blob.") {
             self.has_blob()
         } else {
@@ -960,6 +1053,14 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # desktops = "all"              # all | current: windows of every virtual desktop, or only this one
 # screens = "all"               # all | current: windows on every screen, or only the one in front
 
+# [box]                         # the start menu, on the Win key
+# enabled = true                # false leaves Win to Windows' Start
+# win_key = true                # false: only the box.open shortcut and the launcher Bit open it
+# recent = true                 # the files opened last
+# position = "centre"           # centre | top-left | top | top-right | bottom-left | bottom | bottom-right
+# width = 720
+# height = 560
+
 # [fresh]
 # check = "manual"              # manual | daily: look for a newer Mochi on GitHub once a day
 
@@ -996,7 +1097,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # screens = 1                   # exactly this many screens
 # time = "09:00-17:00"          # may cross midnight
 # apps = ["code", "Teams.exe"]  # one of these apps in front
-# [profile.laptop.bar.main]     # any of [bar.*], [bit.*], [blob], [puff], [pop], [flip], [glaze], [keys]
+# [profile.laptop.bar.main]     # any of [bar.*], [bit.*], [blob], [puff], [pop], [flip], [box], [glaze], [keys]
 # edge = "bottom"
 
 # [bit.ai]                      # add "ai" to a Bar zone; Claude Code needs mochi claude-status (docs/config.md)
@@ -1312,6 +1413,36 @@ radius = 14
             ("[flip]\ndesktops = \"other\"\n", "desktops must be all or current"),
             ("[flip]\nscreens = \"main\"\n", "screens must be all or current"),
             ("[flip]\nfast = true\n", "unknown field"),
+        ] {
+            let error = Config::parse(text).unwrap_err();
+            assert_eq!(error.line, 2, "{text}");
+            assert!(error.message.contains(message), "{text}: {}", error.message);
+        }
+    }
+
+    #[test]
+    fn box_options() {
+        use crate::events::BoxSettings;
+        let config = Config::default();
+        assert!(config.start.enabled);
+        assert_eq!(config.start.settings(), BoxSettings { win_key: true, recent: true });
+        assert_eq!(config.start.position(), BoxPosition::Centre);
+        let config = Config::parse(concat!(
+            "[box]\nwin_key = false\nrecent = false\nposition = \"bottom-left\"\nwidth = 900\n",
+            "[keys]\n\"box.open\" = \"Win+Alt+B\"\n",
+        ))
+        .unwrap();
+        assert_eq!(config.start.settings(), BoxSettings::default());
+        assert_eq!(config.start.position(), BoxPosition::BottomLeft);
+        assert!(config.shortcut_active("box.open"));
+        let off = Config::parse("[box]\nenabled = false\n[keys]\n\"box.open\" = \"Win+Alt+B\"\n").unwrap();
+        assert!(!off.shortcut_active("box.open"));
+        assert!(BoxPosition::NAMES.iter().all(|name| BoxPosition::parse(name).is_some()));
+        for (text, message) in [
+            ("[box]\nposition = \"left\"\n", "position must be one of centre, top-left"),
+            ("[box]\nwidth = 100\n", "width must be from 480"),
+            ("[box]\nheight = 5000\n", "height must be from 360"),
+            ("[box]\npinned = []\n", "unknown field"),
         ] {
             let error = Config::parse(text).unwrap_err();
             assert_eq!(error.line, 2, "{text}");

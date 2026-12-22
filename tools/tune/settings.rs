@@ -220,6 +220,7 @@ fn encode(edit: &Edit) -> String {
         Edit::Puff(v) => format!("puff:{}", on(v)),
         Edit::Pop(v) => format!("pop:{}", on(v)),
         Edit::Flip(v) => format!("flip:{}", on(v)),
+        Edit::Box(v) => format!("box:{}", on(v)),
         Edit::BarBit(id, v) => format!("bar:{id}:{}", on(v)),
         Edit::Choice(choice, value) => format!("choice:{}:{value}", choice_id(*choice)),
         Edit::Motion(v) => format!("motion:{}", on(v)),
@@ -255,6 +256,7 @@ fn decode(text: &str) -> Option<Edit> {
         "puff" => Edit::Puff(on(rest)?),
         "pop" => Edit::Pop(on(rest)?),
         "flip" => Edit::Flip(on(rest)?),
+        "box" => Edit::Box(on(rest)?),
         "motion" => Edit::Motion(on(rest)?),
         "daily" => Edit::DailyCheck(on(rest)?),
         "unkey" => Edit::RemoveShortcut(rest.into()),
@@ -308,6 +310,7 @@ fn setting_id(setting: &Setting) -> String {
         Setting::Puff => "puff".into(),
         Setting::Pop => "pop".into(),
         Setting::Flip => "flip".into(),
+        Setting::Box => "box".into(),
         Setting::Choice(choice) => format!("choice:{}", choice_id(*choice)),
         Setting::Motion => "motion".into(),
         Setting::DailyCheck => "daily".into(),
@@ -323,6 +326,7 @@ fn setting_by_id(id: &str) -> Option<Setting> {
         "puff" => Setting::Puff,
         "pop" => Setting::Pop,
         "flip" => Setting::Flip,
+        "box" => Setting::Box,
         "motion" => Setting::Motion,
         "daily" => Setting::DailyCheck,
         "keys" => Setting::Shortcuts,
@@ -397,6 +401,7 @@ fn describe(edit: &Edit) -> String {
         Edit::Puff(v) => format!("Puff {}", on(v)),
         Edit::Pop(v) => format!("Pop {}", on(v)),
         Edit::Flip(v) => format!("Flip {}", on(v)),
+        Edit::Box(v) => format!("Box {}", on(v)),
         Edit::BarBit(id, v) => format!("{} {}", capital(id), on(v)),
         Edit::Choice(choice, value) => format!("{}: {value}", choice_label(*choice)),
         Edit::Motion(v) => format!("Motion {}", on(v)),
@@ -423,6 +428,7 @@ fn setting_name(setting: &Setting) -> String {
         Setting::Puff => "Puff".into(),
         Setting::Pop => "Pop".into(),
         Setting::Flip => "Flip".into(),
+        Setting::Box => "Box".into(),
         Setting::Choice(choice) => choice_label(*choice).to_lowercase(),
         Setting::Motion => "motion".into(),
         Setting::DailyCheck => "update checks".into(),
@@ -978,6 +984,14 @@ impl Settings {
                     "Flip: the window switcher on Alt+Tab",
                     on_off("Flip", c.flip.enabled, |v| set(&Edit::Flip(v))),
                     self.reset(Setting::Flip).as_ref(),
+                ),
+            ),
+            Entry::new(
+                "box start menu win key pinned apps recent files",
+                titled(
+                    "Box: the start menu on the Win key",
+                    on_off("Box", c.start.enabled, |v| set(&Edit::Box(v))),
+                    self.reset(Setting::Box).as_ref(),
                 ),
             ),
             Entry::new(
@@ -2179,6 +2193,7 @@ mod tests {
             Edit::Tab("clipboard".into(), false),
             Edit::Puff(true),
             Edit::Flip(false),
+            Edit::Box(false),
             Edit::BarBit("clock".into(), false),
             Edit::Motion(false),
             Edit::DailyCheck(true),
@@ -2195,7 +2210,8 @@ mod tests {
             },
             Edit::RemoveProfile("work".into()),
         ];
-        for setting in [Setting::Zones, Setting::Tabs, Setting::Puff, Setting::Pop, Setting::Flip, Setting::Motion] {
+        let features = [Setting::Puff, Setting::Pop, Setting::Flip, Setting::Box];
+        for setting in features.into_iter().chain([Setting::Zones, Setting::Tabs, Setting::Motion]) {
             all.push(Edit::Reset(setting));
         }
         all.extend([Setting::DailyCheck, Setting::Shortcuts, Setting::Shortcut("blob.open".into())].map(Edit::Reset));

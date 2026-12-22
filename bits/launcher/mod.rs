@@ -1,4 +1,4 @@
-//! The launcher Bit: a search icon on the Bar that opens Pop, Mochi's launcher.
+//! The launcher Bit: an icon on the Bar that opens Pop, Mochi's launcher, or Box, its start menu.
 
 mod config;
 mod logic;
@@ -13,7 +13,7 @@ use config::LauncherConfig;
 
 pub const KIND: Kind = Kind {
     name: "launcher",
-    summary: "A search icon that opens Pop, the launcher; `query` starts it with a prefix such as `>`",
+    summary: "An icon that opens Pop (`query` starts it with a prefix such as `>`) or, with `opens = \"box\"`, Box",
     create,
     sample: Vec::new,
 };
@@ -75,7 +75,14 @@ mod tests {
         let bit = launcher("text = \"Run\"\nquery = \">\"");
         assert_eq!(bit.closed().texts(), ["Run"]);
         let locale = mochi_core::time::LocaleNames::english();
-        let bad: Options = "colour = \"red\"".parse().unwrap();
-        assert!(create(&bad, &BitContext { id: "launcher", locale: &locale }).is_err());
+        for bad in ["colour = \"red\"", "opens = \"start\"", "opens = \"box\"\nquery = \">\""] {
+            let bad: Options = bad.parse().unwrap();
+            assert!(create(&bad, &BitContext { id: "launcher", locale: &locale }).is_err());
+        }
+    }
+
+    #[test]
+    fn clicks_open_box_when_asked_to() {
+        assert_eq!(launcher("opens = \"box\"").click(Click::Left), Response::Do(Action::command("box.open")));
     }
 }
