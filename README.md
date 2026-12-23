@@ -24,7 +24,7 @@ Alt+Tab and quick settings, with a launcher and an island, all lit by your wallp
 
 ## Why Mochi
 
-- **Light.** A 3.4 MB program using 27.5 MB of memory and 0.04% of the processor when idle, measured with the default
+- **Light.** A 4 MB program using about 30 MB of memory and 0.05% of the processor when idle, measured with the default
   settings on two screens ([measurements](docs/footprint.md)). No web view and no extra runtime.
 - **Private.** No account, no telemetry. With the default settings, it goes online only when you check for updates.
 - **Yours.** Every option is in a settings window and in one text file. Switch off any part you do not want.
