@@ -8,9 +8,11 @@ pub mod draw;
 pub mod glyph;
 pub mod grid;
 pub mod layout;
+pub mod mark;
 pub mod node;
 pub mod preview;
 
 pub use draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, RectF};
 pub use layout::layout;
+pub use mark::Mark;
 pub use node::{Align, ItemState, ListItem, Node, Text, Tone};

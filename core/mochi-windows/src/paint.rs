@@ -8,7 +8,8 @@ use crate::com::Com;
 use mochi_core::events::{IconRef, Picture};
 use mochi_glaze::Rgba;
 use mochi_ui::draw::{MOVES, bars};
-use mochi_ui::{DrawOp, Font, Measure, RectF};
+use mochi_ui::mark::Step;
+use mochi_ui::{DrawOp, Font, Mark, Measure, RectF};
 use windows::Foundation::TimeSpan;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::UI::Color;
@@ -17,7 +18,8 @@ use windows::UI::Composition::{
 };
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, E_POINTER, GENERIC_WRITE, HMODULE, POINT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_END_CLOSED, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
@@ -25,7 +27,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_FACTORY_TYPE_MULTI_THREADED, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
     D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory,
-    ID2D1Bitmap, ID2D1Device, ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget,
+    ID2D1Bitmap, ID2D1Device, ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1PathGeometry, ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
@@ -439,6 +441,20 @@ fn draw_ops(
                     )
                 };
             }
+            DrawOp::Mark { rect, mark, colour: ink } => {
+                if rect.bottom() <= 0.0 || rect.y >= height {
+                    continue;
+                }
+                let shape = icons.mark(target, *mark)?;
+                let mut base = Matrix3x2::default();
+                unsafe { target.GetTransform(&mut base) };
+                let scale = rect.w / Mark::SIDE;
+                let place = Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: rect.x, M32: rect.y };
+                unsafe { brush.SetColor(&colour(*ink)) };
+                unsafe { target.SetTransform(&(place * base)) };
+                unsafe { target.FillGeometry(&shape, &brush, None) };
+                unsafe { target.SetTransform(&base) };
+            }
             DrawOp::AppIcon { rect, icon } => {
                 if rect.bottom() > 0.0
                     && rect.y < height
@@ -508,19 +524,49 @@ fn draw_ops(
     Ok(())
 }
 
-/// Application icons and pictures turned into Direct2D bitmaps.
+/// Application icons and pictures turned into Direct2D bitmaps, and marks into shapes.
 struct Icons {
     wic: IWICImagingFactory,
     /// By HICON value and serial.
     bitmaps: HashMap<IconRef, ID2D1Bitmap>,
     /// By picture and size in pixels, each scaled once and well.
     pictures: HashMap<(u64, u32), ID2D1Bitmap>,
+    /// These belong to the factory, so they outlive a lost device.
+    marks: HashMap<Mark, ID2D1PathGeometry>,
 }
 
 impl Icons {
     fn new() -> crate::Result<Self> {
         let wic = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
-        Ok(Self { wic, bitmaps: HashMap::new(), pictures: HashMap::new() })
+        Ok(Self { wic, bitmaps: HashMap::new(), pictures: HashMap::new(), marks: HashMap::new() })
+    }
+
+    /// The shape of `mark`, `Mark::SIDE` DIPs square.
+    fn mark(&mut self, target: &ID2D1RenderTarget, mark: Mark) -> crate::Result<ID2D1PathGeometry> {
+        if let Some(shape) = self.marks.get(&mark) {
+            return Ok(shape.clone());
+        }
+        let shape = unsafe { target.GetFactory()?.CreatePathGeometry()? };
+        let sink = unsafe { shape.Open()? };
+        unsafe { sink.SetFillMode(D2D1_FILL_MODE_WINDING) };
+        for step in mark.outline() {
+            match step {
+                Step::Move([x, y]) => unsafe { sink.BeginFigure(Vector2 { X: x, Y: y }, D2D1_FIGURE_BEGIN_FILLED) },
+                Step::Line([x, y]) => unsafe { sink.AddLine(Vector2 { X: x, Y: y }) },
+                Step::Curve([x1, y1, x2, y2, x, y]) => {
+                    let curve = D2D1_BEZIER_SEGMENT {
+                        point1: Vector2 { X: x1, Y: y1 },
+                        point2: Vector2 { X: x2, Y: y2 },
+                        point3: Vector2 { X: x, Y: y },
+                    };
+                    unsafe { sink.AddBezier(&curve) };
+                }
+                Step::Close => unsafe { sink.EndFigure(D2D1_FIGURE_END_CLOSED) },
+            }
+        }
+        unsafe { sink.Close()? };
+        self.marks.insert(mark, shape.clone());
+        Ok(shape)
     }
 
     /// `picture` as large as it shows in `rect` (DIPs).
@@ -707,6 +753,8 @@ mod tests {
                 centre: false,
             },
             DrawOp::AppIcon { rect: RectF::new(104.0, 0.0, 32.0, 32.0), icon: IconRef::borrowed(icon.0 as isize) },
+            DrawOp::Mark { rect: RectF::new(140.0, 0.0, 32.0, 32.0), mark: Mark::OpenAi, colour: white },
+            DrawOp::Mark { rect: RectF::new(176.0, 0.0, 32.0, 32.0), mark: Mark::Claude, colour: white },
         ];
         let scale = 1.5;
         let path = std::env::temp_dir().join(format!(
@@ -714,13 +762,13 @@ mod tests {
             std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
-        render_png(&ops, 140.0, 32.0, scale, None, &path).unwrap();
+        render_png(&ops, 208.0, 32.0, scale, None, &path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let (width, height, pixels) = decode(&path);
         std::fs::remove_file(&path).unwrap();
 
         assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
-        assert_eq!((width, height), (210, 48));
+        assert_eq!((width, height), (312, 48));
         let pixel = |x: u32, y: u32| {
             let i = ((y * width + x) * 4) as usize;
             [pixels[i + 2], pixels[i + 1], pixels[i], pixels[i + 3]]
@@ -733,5 +781,11 @@ mod tests {
         assert_eq!(pixel(0, 0)[3], 0, "the corner outside the rounding is transparent");
         let icon_drawn = (156..204).any(|x| (0..48).any(|y| pixel(x, y)[3] > 0));
         assert!(icon_drawn, "the application icon left no pixels");
+        for (name, from) in [("OpenAI", 210), ("Claude", 264)] {
+            let solid = (from..from + 48).flat_map(|x| (0..48).map(move |y| (x, y)));
+            let solid = solid.filter(|&(x, y)| pixel(x, y) == [255; 4]).count();
+            assert!((400..1800).contains(&solid), "the {name} mark fills {solid} of 2304 pixels");
+        }
+        assert_eq!(pixel(234, 24)[3], 0, "the hole in the middle of the OpenAI mark is open");
     }
 }

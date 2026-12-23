@@ -138,6 +138,7 @@ impl Scroll {
                 | DrawOp::Fill { rect, .. }
                 | DrawOp::Stroke { rect, .. }
                 | DrawOp::AppIcon { rect, .. }
+                | DrawOp::Mark { rect, .. }
                 | DrawOp::Thumbnail { rect, .. }
                 | DrawOp::Picture { rect, .. }
                 | DrawOp::Glow { rect, .. }

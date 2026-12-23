@@ -77,6 +77,12 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let op = DrawOp::Text { rect, text: glyph.to_string(), font, colour: ctx.colour(*tone), centre: true };
             Laid { width: side, height: side, ops: vec![op], hits: Vec::new() }
         }
+        Node::Mark { mark, size } => {
+            let side = ctx.icon_font(*size).size.min(max_width);
+            let rect = RectF::new(0.0, 0.0, side, side);
+            let op = DrawOp::Mark { rect, mark: *mark, colour: ctx.colour(Tone::Normal) };
+            Laid { width: side, height: side, ops: vec![op], hits: Vec::new() }
+        }
         Node::AppIcon { icon, size } => {
             let side = size.min(max_width);
             let rect = RectF::new(0.0, 0.0, side, side);

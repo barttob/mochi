@@ -3,15 +3,18 @@
 use mochi_core::command::Action;
 use mochi_core::events::{AiConnection, ClaudeStatusLine};
 use mochi_glaze::TextSize;
-use mochi_ui::{Align, Node, Tone};
+use mochi_ui::{Align, Mark, Node, Tone};
 
 use super::config::Period;
 use super::logic::{Reading, Shown};
 use crate::lane;
 
 pub fn closed([codex, claude]: [Shown; 2], period: Period) -> Node {
-    let label = |name, sub: Shown| Node::text(format!("{name} {}", sub.value(period))).bold().into();
-    Node::row([label("Codex", codex), label("Claude", claude)])
+    let label = |mark, sub: Shown| Node::Row {
+        children: vec![Node::Mark { mark, size: TextSize::Body }, Node::text(sub.value(period)).bold().into()],
+        gap: Some(5.0),
+    };
+    Node::row([label(Mark::OpenAi, codex), label(Mark::Claude, claude)])
 }
 
 const WIDTH: f32 = 324.0;
@@ -59,9 +62,9 @@ fn status_line(status: ClaudeStatusLine) -> Node {
     Node::Row { children: vec![lane(WIDTH - 90.0, text, Align::Start), lane(90.0, action, Align::End)], gap: Some(0.0) }
 }
 
-fn card(name: &str, sub: Shown, codex: bool) -> Node {
+fn card(mark: Mark, sub: Shown, codex: bool) -> Node {
     use AiConnection::*;
-    let mut header = vec![lane(128.0, Node::text(name).size(TextSize::Subtitle).bold().into(), Align::Start)];
+    let mut header = vec![lane(128.0, Node::Mark { mark, size: TextSize::Subtitle }, Align::Start)];
     match sub.connection {
         SigningIn => {}
         _ if sub.online || sub.connection == Refreshing => {
@@ -111,8 +114,8 @@ pub fn open([codex, claude]: [Shown; 2]) -> Node {
     Node::Column {
         children: vec![
             Node::text("Subscription usage").size(TextSize::Title).bold().into(),
-            card("Codex", codex, true),
-            card("Claude Code", claude, false),
+            card(Mark::OpenAi, codex, true),
+            card(Mark::Claude, claude, false),
         ],
         gap: Some(10.0),
         align: Align::Start,

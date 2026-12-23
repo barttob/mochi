@@ -124,11 +124,11 @@ mod tests {
         let locale = mochi_core::time::LocaleNames::english();
         let ctx = BitContext { id: "ai", locale: &locale };
         let mut bit = create(&toml::from_str("period = 'week'").unwrap(), &ctx).unwrap();
-        assert_eq!(bit.closed().texts(), ["Codex —", "Claude —"]);
+        assert_eq!(bit.closed().texts(), ["—", "—"]);
         let sample = (KIND.sample)();
         assert!(bit.update(&sample[0]));
         assert!(!bit.update(&sample[0]));
-        assert_eq!(bit.closed().texts(), ["Codex 68%", "Claude 41%"]);
+        assert_eq!(bit.closed().texts(), ["68%", "41%"]);
         let open = bit.open().unwrap();
         for text in ["34%", "92%", "Resets in 2h 12m", "Resets in 4d 9h"] {
             assert!(open.texts().contains(&text));

@@ -1231,6 +1231,7 @@ fn fit_op(mut op: DrawOp, factor: f32) -> DrawOp {
             rect
         }
         DrawOp::AppIcon { rect, .. }
+        | DrawOp::Mark { rect, .. }
         | DrawOp::Thumbnail { rect, .. }
         | DrawOp::Glow { rect, .. }
         | DrawOp::Bars { rect, .. } => rect,

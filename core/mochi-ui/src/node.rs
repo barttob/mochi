@@ -6,6 +6,8 @@ use mochi_core::drag::Drag;
 use mochi_core::events::{IconRef, Picture};
 use mochi_glaze::{Rgba, TextSize};
 
+use crate::mark::Mark;
+
 /// Which palette colour text or an icon takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tone {
@@ -106,6 +108,11 @@ pub enum Node {
         glyph: char,
         size: TextSize,
         tone: Tone,
+    },
+    /// A product's mark in the text's colour, as large as an icon beside text of `size`.
+    Mark {
+        mark: Mark,
+        size: TextSize,
     },
     /// An application's own icon, `size` DIPs square.
     AppIcon {

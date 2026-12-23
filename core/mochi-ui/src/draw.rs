@@ -5,6 +5,8 @@ use mochi_core::drag::Drag;
 use mochi_core::events::{IconRef, Picture};
 use mochi_glaze::{Rgba, Scheme, Theme};
 
+use crate::mark::Mark;
+
 /// A rectangle in DIPs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RectF {
@@ -57,6 +59,8 @@ pub enum DrawOp {
     /// One line of text, vertically centred in `rect`, cut with an ellipsis at `rect`'s width. Icons are text in
     /// the icon font.
     Text { rect: RectF, text: String, font: Font, colour: Rgba, centre: bool },
+    /// A product's mark scaled into the square `rect`.
+    Mark { rect: RectF, mark: Mark, colour: Rgba },
     /// An application icon scaled into `rect`.
     AppIcon { rect: RectF, icon: IconRef },
     /// Where a live preview of `window` goes. Painters draw nothing; the surface asks Windows to show the preview
@@ -136,6 +140,7 @@ impl DrawOp {
             Self::Text { rect, text, font, colour, centre } => {
                 Self::Text { rect: rect.offset(dx, dy), text, font, colour, centre }
             }
+            Self::Mark { rect, mark, colour } => Self::Mark { rect: rect.offset(dx, dy), mark, colour },
             Self::AppIcon { rect, icon } => Self::AppIcon { rect: rect.offset(dx, dy), icon },
             Self::Thumbnail { rect, window } => Self::Thumbnail { rect: rect.offset(dx, dy), window },
             Self::Picture { rect, radius, picture } => Self::Picture { rect: rect.offset(dx, dy), radius, picture },
@@ -153,6 +158,7 @@ impl DrawOp {
             Self::Fill { rect, .. }
             | Self::Stroke { rect, .. }
             | Self::Text { rect, .. }
+            | Self::Mark { rect, .. }
             | Self::AppIcon { rect, .. }
             | Self::Thumbnail { rect, .. }
             | Self::Picture { rect, .. }

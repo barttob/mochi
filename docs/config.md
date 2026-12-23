@@ -789,7 +789,8 @@ Blob; on the Bar, the Pocket Bit's popover offers the same items with clicks, Pa
 ### ai
 
 Add `"ai"` to a Bar zone, for example `right = ["ai", "system", "clock", "power"]` under `[bar.main]`.
-The Bar shows the percentage **used** for Codex and Claude Code. Under `[bit.ai]`, `period = "5h"` (default)
+The Bar shows the percentage **used** beside each provider's icon: OpenAI's for Codex, Claude's for Claude Code.
+Under `[bit.ai]`, `period = "5h"` (default)
 shows the five-hour window; `"week"` shows the weekly one. Open the Bit for both windows and reset countdowns.
 A dash means no current reading, not 0%. These are subscription limits, not API charges or token counts.
 
