@@ -16,7 +16,7 @@ Alt+Tab and quick settings, with a launcher and an island, all lit by your wallp
 [![MIT license](https://img.shields.io/badge/License-MIT-82a5ff?labelColor=12131c)](LICENSE)
 ![Status: alpha](https://img.shields.io/badge/Status-alpha-d68662?labelColor=12131c)
 
-**[Install](#install)** · **[First steps](#first-steps)** · **[Shortcuts](#shortcuts)** · **[Customise](#customise)** · **[Privacy](#privacy)** · **[Build](#build-from-source)**
+**[Website](https://barttob.github.io/mochi/)** · **[Install](#install)** · **[First steps](#first-steps)** · **[Shortcuts](#shortcuts)** · **[Customise](#customise)** · **[Privacy](#privacy)** · **[Build](#build-from-source)**
 
 <img src="docs/screenshots/desktop.png" alt="Mochi's Bar along the top of the screen, with the Blob open on its Home tab, weather, a to-do list and quick settings" width="100%">
 
