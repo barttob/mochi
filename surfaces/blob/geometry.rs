@@ -8,11 +8,19 @@ use mochi_windows::composition::Shape;
 
 use crate::logic::Mode;
 
-/// Widest and tallest the Blob gets, DIPs: its window is this big, and empty where the shape is not.
+/// Widest and tallest the Blob gets, DIPs: its window is this big and a margin more, and empty where the shape is not.
 pub const MAX_WIDTH: f32 = 560.0;
 pub const MAX_HEIGHT: f32 = 560.0;
 /// Corner radius of the Blob when it is taller than a pill, DIPs.
-pub const OPEN_RADIUS: f32 = 22.0;
+pub const OPEN_RADIUS: f32 = 24.0;
+/// Corner radius of a notch no taller than the Bar, DIPs.
+const NOTCH_RADIUS: f32 = 10.0;
+/// Size of the concave corners that join a notch to the screen edge, DIPs.
+const EAR: f32 = 10.0;
+/// Room in the window around the largest shape, for its ears and shadow, DIPs.
+pub const MARGIN: f32 = 24.0;
+/// How much wider the pointer makes a closed Blob, DIPs.
+const SWELL: f32 = 16.0;
 /// Height of the strip along the screen edge that reveals a hidden Blob, physical pixels.
 const STRIP: i32 = 2;
 /// Space around content in one-row looks, across and along, DIPs.
@@ -41,14 +49,16 @@ pub fn content_room(mode: Mode, room: (f32, f32)) -> f32 {
 }
 
 /// The box for content `size` in `mode`: at rest and live as tall as `base` and at least `rest_width` wide, taller
-/// for a peek that needs it, and a rounded panel when open. Never bigger than `room`.
-pub fn boxed(mode: Mode, size: (f32, f32), base: f32, rest_width: f32, room: (f32, f32)) -> Boxed {
+/// for a peek that needs it, and a rounded panel when open. As low as `base` a pill has round ends, and a `notch`
+/// small corners. Never bigger than `room`.
+pub fn boxed(mode: Mode, size: (f32, f32), base: f32, rest_width: f32, room: (f32, f32), notch: bool) -> Boxed {
     let (cw, ch) = size;
+    let low = if notch { NOTCH_RADIUS.min(base / 2.0) } else { base / 2.0 };
     let (width, height, radius) = match mode {
-        Mode::Rest | Mode::Live => (rest_width.max(cw + 2.0 * ROW_PAD.0), base, base / 2.0),
+        Mode::Rest | Mode::Live => (rest_width.max(cw + 2.0 * ROW_PAD.0), base, low),
         Mode::Peek => {
             let height = base.max(ch + 2.0 * ROW_PAD.1);
-            let radius = if height > base { OPEN_RADIUS.min(height / 2.0) } else { height / 2.0 };
+            let radius = if height > base { OPEN_RADIUS.min(height / 2.0) } else { low };
             (rest_width.max(cw + 2.0 * ROW_PAD.0), height, radius)
         }
         Mode::Open => (OPEN_MIN_WIDTH.max(cw + 2.0 * OPEN_PAD), base.max(ch + 2.0 * OPEN_PAD), OPEN_RADIUS),
@@ -56,6 +66,19 @@ pub fn boxed(mode: Mode, size: (f32, f32), base: f32, rest_width: f32, room: (f3
     let (width, height) = (width.min(room.0), height.min(room.1));
     let top = if mode == Mode::Open { OPEN_PAD } else { ((height - ch) / 2.0).round() };
     Boxed { width, height, radius, offset: (((width - cw) / 2.0).round(), top) }
+}
+
+impl Boxed {
+    /// The box while the pointer is on a closed Blob: a little wider, its content still in the middle.
+    pub fn swollen(self, room: (f32, f32)) -> Self {
+        let by = SWELL.min(room.0 - self.width).max(0.0);
+        Self { width: self.width + by, offset: (self.offset.0 + (by / 2.0).round(), self.offset.1), ..self }
+    }
+}
+
+/// How wide the open Blob's content is laid out at least, DIPs.
+pub fn open_width(content: f32) -> f32 {
+    content.max(OPEN_MIN_WIDTH - 2.0 * OPEN_PAD)
 }
 
 /// The part of a tall tab that fits between the open Blob's insets, in content DIPs.
@@ -116,7 +139,7 @@ pub struct Placement {
 pub fn place(slot: &Slot, style: BlobStyle) -> Placement {
     let s = slot.scale;
     let from_bottom = slot.edge == Edge::Bottom;
-    let (w, h) = ((MAX_WIDTH * s).round() as i32, (MAX_HEIGHT * s).round() as i32);
+    let (w, h) = (((MAX_WIDTH + 2.0 * MARGIN) * s).round() as i32, ((MAX_HEIGHT + MARGIN) * s).round() as i32);
     let (w, h) = (w.min(slot.screen.width), h.min(slot.screen.height));
     let centre = slot.gap.x + slot.gap.width / 2;
     let x = (centre - w / 2).min(slot.screen.right() - w).max(slot.screen.x);
@@ -136,6 +159,32 @@ pub fn place(slot: &Slot, style: BlobStyle) -> Placement {
 }
 
 impl Placement {
+    /// Whether the Blob hangs from the screen edge.
+    pub fn is_notch(&self) -> bool {
+        self.overlap > 0.0
+    }
+
+    /// The size of the ears that join a notch to the screen edge, pixels; 0 for a pill.
+    pub fn ear(&self) -> f32 {
+        if self.is_notch() { (EAR * self.scale).round() } else { 0.0 }
+    }
+
+    /// Where the ears beside a visible `boxed` are, window pixels.
+    pub fn ears(&self, boxed: Rect) -> Option<[Rect; 2]> {
+        let size = self.ear() as i32;
+        let y = if self.from_bottom { boxed.bottom() - size } else { boxed.y };
+        (size > 0 && boxed.height > 0)
+            .then(|| [boxed.x - size, boxed.right()].map(|x| Rect::new(x, y, size, size.min(boxed.height))))
+    }
+
+    /// `boxed` and the margin its shadow falls in, kept in the window.
+    pub fn with_shadow(&self, boxed: Rect) -> Rect {
+        let margin = (MARGIN * self.scale).round() as i32;
+        let (x, y) = ((boxed.x - margin).max(0), (boxed.y - margin).max(0));
+        let right = (boxed.right() + margin).min(self.window.width);
+        Rect::new(x, y, right - x, (boxed.bottom() + margin).min(self.window.height) - y)
+    }
+
     /// Where a box `width` pixels wide is centred: on the gap, or as close to it as the window allows.
     fn centre(&self, width: f32) -> f32 {
         let half = width / 2.0;
@@ -164,13 +213,13 @@ impl Placement {
     /// The largest box that fits in the window, DIPs.
     pub fn room(&self) -> (f32, f32) {
         let s = self.scale;
-        let width = self.window.width as f32;
+        let width = self.window.width as f32 - 2.0 * self.ear();
         let height = if self.from_bottom {
             self.anchor.1 - self.overlap
         } else {
             self.window.height as f32 - self.anchor.1 - self.overlap
         };
-        ((width / s).floor(), (height / s).floor())
+        ((width / s).floor().min(MAX_WIDTH), (height / s - MARGIN).floor().min(MAX_HEIGHT))
     }
 }
 
@@ -244,17 +293,47 @@ mod tests {
     #[test]
     fn boxes_for_each_state() {
         let room = (560.0, 520.0);
-        let rest = boxed(Mode::Rest, (44.0, 4.0), 28.0, 160.0, room);
+        let rest = boxed(Mode::Rest, (44.0, 4.0), 28.0, 160.0, room, false);
         assert_eq!((rest.width, rest.height, rest.radius, rest.offset), (160.0, 28.0, 14.0, (58.0, 12.0)));
-        let live = boxed(Mode::Live, (390.0, 20.0), 28.0, 160.0, room);
+        let live = boxed(Mode::Live, (390.0, 20.0), 28.0, 160.0, room, false);
         assert_eq!((live.width, live.height), (418.0, 28.0), "two activities widen it, never taller");
-        let peek = boxed(Mode::Peek, (200.0, 40.0), 28.0, 160.0, room);
+        let peek = boxed(Mode::Peek, (200.0, 40.0), 28.0, 160.0, room, false);
         assert_eq!((peek.height, peek.radius), (56.0, OPEN_RADIUS), "a tall peek rounds like a panel");
-        let open = boxed(Mode::Open, (100.0, 300.0), 28.0, 160.0, room);
+        let open = boxed(Mode::Open, (100.0, 300.0), 28.0, 160.0, room, false);
         assert_eq!((open.width, open.height, open.offset), (OPEN_MIN_WIDTH, 332.0, (130.0, OPEN_PAD)));
-        let huge = boxed(Mode::Open, (900.0, 900.0), 28.0, 160.0, room);
+        let huge = boxed(Mode::Open, (900.0, 900.0), 28.0, 160.0, room, false);
         assert_eq!((huge.width, huge.height), room);
         assert_eq!(content_room(Mode::Open, room), 528.0);
+        let notch = boxed(Mode::Rest, (44.0, 4.0), 36.0, 160.0, room, true);
+        assert_eq!((notch.height, notch.radius), (36.0, NOTCH_RADIUS), "a notch is not a pill cut in half");
+    }
+
+    #[test]
+    fn a_pointed_at_blob_widens_around_its_content() {
+        let room = (560.0, 520.0);
+        let rest = boxed(Mode::Rest, (44.0, 4.0), 28.0, 160.0, room, false);
+        let wide = rest.swollen(room);
+        assert_eq!((wide.width, wide.height, wide.offset), (176.0, 28.0, (66.0, 12.0)));
+        let full = boxed(Mode::Live, (560.0, 20.0), 28.0, 160.0, room, false);
+        assert_eq!(full.swollen(room), full, "never past its room");
+    }
+
+    #[test]
+    fn a_notch_has_ears_beside_it_and_a_pill_has_none() {
+        for (edge, y) in [(Edge::Top, 0), (Edge::Bottom, -15)] {
+            let p = place(&slot(edge, 1720, 1.5), BlobStyle::Notch);
+            let rest = p.visible(240.0, p.base);
+            let y = if edge == Edge::Top { y } else { p.window.height + y };
+            let [left, right] = p.ears(rest).unwrap();
+            assert_eq!((left, right), (Rect::new(rest.x - 15, y, 15, 15), Rect::new(rest.right(), y, 15, 15)));
+            assert!(p.ears(p.visible(240.0, 0.0)).is_none(), "a hidden notch has none");
+            // The widest one still fits with its ears.
+            let (w, h) = p.room();
+            let [left, right] = p.ears(p.visible(w * 1.5, h * 1.5)).unwrap();
+            assert!(left.x >= 0 && right.right() <= p.window.width);
+        }
+        let pill = place(&slot(Edge::Top, 1720, 1.5), BlobStyle::Pill);
+        assert!(pill.ears(pill.visible(240.0, pill.base)).is_none());
     }
 
     #[test]
@@ -263,7 +342,7 @@ mod tests {
         slot.screen.height = 768;
         let placement = place(&slot, BlobStyle::Pill);
         assert_eq!(placement.window.bottom(), slot.screen.bottom());
-        let panel = boxed(Mode::Open, (400.0, 900.0), 28.0, 160.0, placement.room());
+        let panel = boxed(Mode::Open, (400.0, 900.0), 28.0, 160.0, placement.room(), false);
         let mut viewport = Viewport::default();
         viewport.fit(panel, 900.0);
         assert!(viewport.scroll(120.0));

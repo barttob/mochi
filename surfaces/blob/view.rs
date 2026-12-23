@@ -7,6 +7,9 @@ use mochi_ui::{Align, DrawOp, Node, RectF, Tone, glyph};
 
 use crate::logic::{Mode, Sourced};
 
+/// Room for the close button, DIPs.
+const CLOSE: f32 = 36.0;
+
 /// The configured id routes clicks; the kind supplies the glyph even for renamed Bits.
 pub struct Tab<'a> {
     pub id: &'a str,
@@ -92,28 +95,39 @@ pub fn text_peek(text: &str) -> Activity {
     }
 }
 
-/// Tabs wrap rather than leaving the last titles with no room to draw or click.
-pub fn open(tabs: &[Tab<'_>], chosen: usize, content: Node) -> Node {
-    let mut buttons = Vec::with_capacity(tabs.len() + 1);
-    let compact = tabs.len() >= 6;
-    for (i, tab) in tabs.iter().enumerate() {
-        let tone = if i == chosen { Tone::Normal } else { Tone::Muted };
-        let text = Node::text(&tab.title).tone(tone);
-        let label = if i == chosen { text.bold() } else { text };
-        let face = Node::Row {
-            children: vec![Node::icon_sized(icon(tab.kind), TextSize::Caption, tone), label.into()],
-            gap: Some(if compact { 3.0 } else { 5.0 }),
-        };
-        buttons.push(Node::Button {
-            content: Box::new(face),
-            action: Action::Command(Invocation::with_arg("blob.tab", tab.id)),
-            label: format!("{} tab", tab.title),
-            filled: i == chosen,
-        });
-    }
-    buttons.push(Node::icon_button(glyph::CLOSE, "Close Blob", Action::command("blob.close")));
-    let tabs = Node::segments(Node::Wrap { children: buttons, gap: Some(if compact { 1.0 } else { 3.0 }) });
-    Node::Column { children: vec![tabs, content], gap: Some(14.0), align: Align::Centre }
+/// The tabs at the left, closing at the right, and the chosen tab's content under them. Only the chosen tab says its
+/// name, so many fit. `width` is how far apart the two sides are, DIPs.
+pub fn open(tabs: &[Tab<'_>], chosen: usize, content: Node, width: f32) -> Node {
+    let buttons = tabs.iter().enumerate().map(|(i, tab)| {
+        let icon = |tone| Node::icon_sized(icon(tab.kind), TextSize::Body, tone);
+        let action = Action::Command(Invocation::with_arg("blob.tab", tab.id));
+        let label = format!("{} tab", tab.title);
+        if i == chosen {
+            let face =
+                Node::Row { children: vec![icon(Tone::Normal), Node::text(&tab.title).bold().into()], gap: Some(6.0) };
+            Node::raised(Node::button(face, label, action))
+        } else {
+            Node::button(icon(Tone::Muted), label, action)
+        }
+    });
+    let tabs = Node::Wrap { children: buttons.collect(), gap: Some(2.0) };
+    let close = Node::Button {
+        content: Box::new(Node::icon_sized(glyph::CLOSE, TextSize::Body, Tone::Muted)),
+        action: Action::command("blob.close"),
+        label: "Close Blob".into(),
+        filled: false,
+    };
+    let header = Node::Row {
+        children: vec![side(width - CLOSE, tabs, Align::Start), side(CLOSE, close, Align::End)],
+        gap: Some(0.0),
+    };
+    Node::Column { children: vec![header, content], gap: Some(12.0), align: Align::Centre }
+}
+
+/// `content` in a column at least `width` DIPs wide.
+fn side(width: f32, content: Node, align: Align) -> Node {
+    let strut = Node::Row { children: vec![Node::Spacer(0.0), Node::Spacer(0.0)], gap: Some(width.max(0.0)) };
+    Node::Column { children: vec![strut, content], gap: Some(0.0), align }
 }
 
 /// A tab for a Bit with no open look: its Bar look, and the lines of its tooltip that say more.
@@ -158,17 +172,17 @@ mod tests {
             Tab { id: "media", kind: "media", title: "Media".into() },
             Tab { id: "clock", kind: "calendar", title: "Calendar".into() },
         ];
-        let node = open(&tabs, 1, Node::text("content").into());
-        assert_eq!(node.texts(), ["Media", "Calendar", "content"]);
+        let node = open(&tabs, 1, Node::text("content").into(), 328.0);
+        assert_eq!(node.texts(), ["Calendar", "content"], "only the chosen tab has its name beside it");
         let switch = |id: &str| Action::Command(Invocation::with_arg("blob.tab", id));
         assert_eq!(node.actions(), [switch("media"), switch("clock"), Action::command("blob.close")]);
-        let mut selected = Vec::new();
+        let mut labels = Vec::new();
         node.visit(&mut |node| {
-            if let Node::Button { filled: true, action, .. } = node {
-                selected.push(action.clone());
+            if let Node::Button { label, .. } = node {
+                labels.push(label.clone());
             }
         });
-        assert_eq!(selected, [switch("clock")]);
+        assert_eq!(labels, ["Media tab", "Calendar tab", "Close Blob"], "each still has it for screen readers");
     }
 
     #[test]

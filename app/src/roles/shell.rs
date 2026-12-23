@@ -509,7 +509,7 @@ impl Controller {
         }
         self.theme = theme(&config.glaze, &self.system, system::animations_enabled());
         self.register_hotkeys(&config);
-        self.blob.apply(&config, &specs, self.theme.with_effects(&config.glaze.blob), self.locale.clone());
+        self.blob.apply(&config, &specs, crate::theme::blob(&self.theme, &config), self.locale.clone());
         self.puff.apply(&config, self.theme.with_effects(&config.glaze.puff));
         self.pop.apply(&config, self.theme.with_effects(&config.glaze.pop));
         self.flip.apply(&config, self.theme.clone());
@@ -583,7 +583,7 @@ impl Controller {
         if theme != self.theme {
             self.theme = theme;
             self.host.set_theme(self.theme.clone());
-            self.blob.set_theme(self.theme.with_effects(&config.glaze.blob));
+            self.blob.set_theme(crate::theme::blob(&self.theme, config));
             self.puff.set_theme(self.theme.with_effects(&config.glaze.puff));
             self.pop.set_theme(self.theme.with_effects(&config.glaze.pop));
             self.flip.set_theme(self.theme.clone());

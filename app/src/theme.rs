@@ -1,6 +1,6 @@
 //! Turns mochi.toml's `[glaze]` and Windows' own colours into the `Theme` every element draws with.
 
-use mochi_core::config::{GlazeConfig, Surface, parse_hex};
+use mochi_core::config::{BlobSurface, Config, GlazeConfig, Surface, parse_hex};
 use mochi_glaze::{Material, Palette, Rgba, Scheme, Theme};
 
 /// The colours Windows offers, read on the interface thread (dark mode, accent) or a helper thread (wallpaper).
@@ -44,6 +44,15 @@ pub fn theme(glaze: &GlazeConfig, system: &SystemColours, animations: bool) -> T
         motion: glaze.motion && animations,
         ..Theme::default()
     }
+}
+
+/// The Blob's theme: plain black or the shell's own, then `[glaze.blob]` over it.
+pub fn blob(theme: &Theme, config: &Config) -> Theme {
+    let base = match config.blob.surface {
+        BlobSurface::Black => theme.on_black(),
+        BlobSurface::Glaze => theme.clone(),
+    };
+    base.with_effects(&config.glaze.blob)
 }
 
 #[cfg(test)]
@@ -150,6 +159,24 @@ blur = 38
         assert_eq!(global.with_effects(&g.pop).glass_tint().a, 0);
         assert_eq!(global.with_effects(&g.puff).palette.border, global.palette.accent.with_alpha(102));
         assert_eq!((global.blur, global.border_width, global.palette.border.a), (9.0, 2.0, 102));
+    }
+
+    #[test]
+    fn the_blob_is_black_unless_told_otherwise() {
+        let of = |text: &str| {
+            let config = Config::parse(text).unwrap();
+            let shell = theme(&config.glaze, &LIGHT_SYSTEM, true);
+            (blob(&shell, &config), shell)
+        };
+        let glass = "[glaze]\ntint_opacity = 10\nborder_width = 2\nborder_colour = 'accent'\n";
+        let (black, _) = of(glass);
+        assert_eq!((black.glass_tint(), black.border_width), (Rgba::rgb(0, 0, 0), 0.0));
+        assert_eq!(black.palette.scheme, Scheme::Dark, "white text on it, in light mode too");
+        assert!(black.palette.accent.contrast(Rgba::rgb(0, 0, 0)) >= 4.5);
+        let (same, shell) = of(&format!("{glass}[blob]\nsurface = 'glaze'\n"));
+        assert_eq!(same, shell);
+        let (smoked, _) = of("[glaze.blob]\ntint_opacity = 50\nborder_width = 1\n");
+        assert_eq!((smoked.glass_tint(), smoked.border_width), (Rgba::rgb(0, 0, 0).with_alpha(128), 1.0));
     }
 
     #[test]

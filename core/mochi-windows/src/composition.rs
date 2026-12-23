@@ -4,7 +4,9 @@
 //! Springs and the clip that follows the shape run inside the system compositor, so Mochi does no work per frame.
 
 mod blur;
+mod ear;
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use mochi_glaze::{Material, Rgba, Spring, Theme};
@@ -12,7 +14,7 @@ use windows::Foundation::{IReference, PropertyValue, TimeSpan};
 use windows::System::DispatcherQueueController;
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionPropertySet, ContainerVisual};
+use windows::UI::Composition::{CompositionPropertySet, CompositionStretch, ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::TRUE;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmFlush, DwmSetWindowAttribute};
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -60,10 +62,15 @@ pub struct Shape {
 
 /// A rounded shape that Windows springs between sizes, filled with glass or a colour, with one painted surface in
 /// it. The shape grows from its anchored side: down from its top edge, or up from its bottom edge. The surface stays
-/// centred across the shape, `inset` pixels from the anchored side, and is clipped by the shape.
+/// centred across the shape, `inset` pixels from the anchored side, and is clipped by the shape. It can have ears that
+/// join it to the screen edge, and a shadow.
 pub struct Morph {
     compositor: Compositor,
+    root: ContainerVisual,
+    shadow: SpriteVisual,
     shape: ContainerVisual,
+    ears: RefCell<Vec<ContainerVisual>>,
+    filled: Cell<Fill>,
     fill: ContainerVisual,
     props: CompositionPropertySet,
     from_bottom: bool,
@@ -91,6 +98,9 @@ impl Morph {
         let fill_visual = c.CreateContainerVisual()?;
         fill_visual.SetRelativeSizeAdjustment(one)?;
         shape.Children()?.InsertAtBottom(&fill_visual)?;
+        let shadow = c.CreateSpriteVisual()?;
+        shadow.SetOpacity(0.0)?;
+        root.Children()?.InsertAtBottom(&shadow)?;
         root.Children()?.InsertAtTop(&shape)?;
 
         // The clip follows the shape's size, and its radius never exceeds half the shorter side, so the shape morphs
@@ -110,15 +120,117 @@ impl Morph {
         geometry.StartAnimation(h!("CornerRadius"), &corner)?;
         shape.SetClip(&c.CreateGeometricClipWithGeometry(&geometry)?)?;
 
-        let morph =
-            Self { compositor: compositor.clone(), shape, fill: fill_visual, props, from_bottom, _target: target };
+        let morph = Self {
+            compositor: compositor.clone(),
+            root,
+            shadow,
+            shape,
+            ears: RefCell::default(),
+            filled: Cell::new(fill),
+            fill: fill_visual,
+            props,
+            from_bottom,
+            _target: target,
+        };
         morph.set_fill(fill)?;
         Ok(morph)
     }
 
     pub fn set_fill(&self, fill: Fill) -> crate::Result<()> {
-        self.fill.Children()?.RemoveAll()?;
-        self.compositor.paint_fill(&self.fill, fill)
+        self.filled.set(fill);
+        for visual in std::iter::once(&self.fill).chain(self.ears.borrow().iter()) {
+            visual.Children()?.RemoveAll()?;
+            self.compositor.paint_fill(visual, fill)?;
+        }
+        Ok(())
+    }
+
+    /// Gives the shape ears of `size` pixels where it meets the screen edge, `inset` pixels in from its anchored
+    /// side; 0 takes them away. They follow the shape, and shrink with one lower than twice their size.
+    pub fn set_ears(&self, size: f32) -> crate::Result<()> {
+        let mut ears = self.ears.borrow_mut();
+        for ear in ears.drain(..) {
+            self.root.Children()?.Remove(&ear)?;
+        }
+        if size <= 0.0 {
+            return Ok(());
+        }
+        let c = &self.compositor.inner;
+        for right in [false, true] {
+            let ear = c.CreateContainerVisual()?;
+            ear.SetSize(Vector2 { X: size + ear::LAP, Y: size })?;
+            let outline = c.CreatePathGeometryWithPath(&ear::path(size, right, self.from_bottom)?)?;
+            ear.SetClip(&c.CreateGeometricClipWithGeometry(&outline)?)?;
+            self.compositor.paint_fill(&ear, self.filled.get())?;
+            // Shrinks into the corner between the shape and the edge.
+            let corner = Vector3 {
+                X: if right { ear::LAP } else { size },
+                Y: if self.from_bottom { size } else { 0.0 },
+                Z: 0.0,
+            };
+            ear.SetCenterPoint(corner)?;
+            let x = if right { "shape.Size.X / 2" } else { "-shape.Size.X / 2" };
+            let y = if self.from_bottom { "-props.inset" } else { "props.inset" };
+            let offset = format!("Vector3(shape.Offset.X + {x} - corner.X, shape.Offset.Y + {y} - corner.Y, 0)");
+            let offset = c.CreateExpressionAnimationWithExpression(&offset.into())?;
+            offset.SetVector3Parameter(h!("corner"), corner)?;
+            let scale = c.CreateExpressionAnimationWithExpression(h!(
+                "Vector3(1, 1, 1) * Clamp((shape.Size.Y - props.inset) / (2 * size), 0, 1)"
+            ))?;
+            scale.SetScalarParameter(h!("size"), size)?;
+            for (channel, animation) in [(h!("Offset"), offset), (h!("Scale"), scale)] {
+                animation.SetReferenceParameter(h!("shape"), &self.shape)?;
+                animation.SetReferenceParameter(h!("props"), &self.props)?;
+                ear.StartAnimation(channel, &animation)?;
+            }
+            self.root.Children()?.InsertAtTop(&ear)?;
+            ears.push(ear);
+        }
+        Ok(())
+    }
+
+    /// Puts a painted shadow under the shape. `surface` holds the shadow of a small shape with `margin` pixels around
+    /// it; its outer `corner` pixels keep their size and the middle stretches with the shape. It falls `down` pixels
+    /// lower, and is not seen until `fade_shadow`.
+    pub fn set_shadow(
+        &self,
+        surface: &crate::paint::Surface,
+        margin: f32,
+        corner: f32,
+        down: f32,
+    ) -> crate::Result<()> {
+        let c = &self.compositor.inner;
+        let grid = c.CreateNineGridBrush()?;
+        let source = c.CreateSurfaceBrushWithSurface(&surface.pixels()?)?;
+        // Otherwise the brush keeps its proportions and leaves two sides empty.
+        source.SetStretch(CompositionStretch::Fill)?;
+        grid.SetSource(&source)?;
+        grid.SetInsets(corner)?;
+        self.shadow.SetBrush(&grid)?;
+        let size = c.CreateExpressionAnimationWithExpression(h!("shape.Size + Vector2(2 * margin, 2 * margin)"))?;
+        let y = if self.from_bottom { "shape.Offset.Y - shape.Size.Y" } else { "shape.Offset.Y" };
+        let offset = format!("Vector3(shape.Offset.X - shape.Size.X / 2 - margin, {y} - margin + down, 0)");
+        let offset = c.CreateExpressionAnimationWithExpression(&offset.into())?;
+        offset.SetScalarParameter(h!("down"), down)?;
+        for (channel, animation) in [(h!("Size"), size), (h!("Offset"), offset)] {
+            animation.SetReferenceParameter(h!("shape"), &self.shape)?;
+            animation.SetScalarParameter(h!("margin"), margin)?;
+            self.shadow.StartAnimation(channel, &animation)?;
+        }
+        Ok(())
+    }
+
+    /// Fades the shadow in or out over `ms`.
+    pub fn fade_shadow(&self, shown: bool, ms: u32) -> crate::Result<()> {
+        let opacity = if shown { 1.0 } else { 0.0 };
+        self.shadow.StopAnimation(h!("Opacity"))?;
+        if ms == 0 {
+            return self.shadow.SetOpacity(opacity);
+        }
+        let fade = self.compositor.inner.CreateScalarKeyFrameAnimation()?;
+        fade.InsertKeyFrame(1.0, opacity)?;
+        fade.SetDuration(TimeSpan { Duration: i64::from(ms) * 10_000 })?;
+        self.shadow.StartAnimation(h!("Opacity"), &fade)
     }
 
     /// Puts the shape's anchored side at `y` in the window, and keeps the surface `inset` pixels in from that side.
@@ -145,13 +257,29 @@ impl Morph {
         self.shape.Children()?.InsertAtTop(visual)
     }
 
-    /// Fades an attached surface in from transparent.
-    pub fn fade_in(&self, surface: &crate::paint::Surface) -> crate::Result<()> {
-        let animation = self.compositor.inner.CreateScalarKeyFrameAnimation()?;
-        animation.InsertKeyFrame(0.0, 0.0)?;
-        animation.InsertKeyFrame(1.0, 1.0)?;
-        animation.SetDuration(TimeSpan { Duration: 140 * 10_000 })?;
-        surface.visual().StartAnimation(h!("Opacity"), &animation)
+    /// Fades one attached surface out and another in, the new one slightly later so the two are not read at once.
+    /// Without `animate` they swap at once.
+    pub fn cross_fade(
+        &self,
+        old: &crate::paint::Surface,
+        new: &crate::paint::Surface,
+        animate: bool,
+    ) -> crate::Result<()> {
+        for (surface, to, delay, ms) in [(old, 0.0, 0, 100), (new, 1.0, 40, 160)] {
+            let visual = surface.visual();
+            visual.StopAnimation(h!("Opacity"))?;
+            if !animate {
+                visual.SetOpacity(to)?;
+                continue;
+            }
+            let fade = self.compositor.inner.CreateScalarKeyFrameAnimation()?;
+            // Without a key frame at 0, a fade interrupted by another goes on from where it is.
+            fade.InsertKeyFrame(1.0, to)?;
+            fade.SetDelayTime(TimeSpan { Duration: delay * 10_000 })?;
+            fade.SetDuration(TimeSpan { Duration: ms * 10_000 })?;
+            visual.StartAnimation(h!("Opacity"), &fade)?;
+        }
+        Ok(())
     }
 
     /// Jumps to `shape` with no animation.
@@ -203,6 +331,11 @@ impl Fill {
     pub fn glass(theme: &Theme, scale: f32) -> Self {
         let tint = theme.glass_tint();
         if tint.a == 255 { Self::Solid(tint) } else { Self::Glass { tint, blur: theme.blur * scale } }
+    }
+
+    /// Whether nothing behind shows through.
+    pub fn is_opaque(self) -> bool {
+        matches!(self, Self::Solid(colour) if colour.a == 255)
     }
 
     pub fn panel(theme: &Theme, scale: f32) -> Self {

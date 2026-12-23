@@ -67,6 +67,12 @@ impl Motion {
         open: Spring { damping_ratio: 0.62, period_ms: 55.0 },
         close: Spring { damping_ratio: 0.9, period_ms: 45.0 },
     };
+
+    /// The Blob's: opening goes about 3% too far and comes back, closing is quicker and never does.
+    pub const BLOB: Self = Self {
+        open: Spring { damping_ratio: 0.75, period_ms: 56.0 },
+        close: Spring { damping_ratio: 1.0, period_ms: 36.0 },
+    };
 }
 
 /// What pills and popovers are made of.
@@ -136,6 +142,13 @@ impl Theme {
             theme.palette.border.a = (opacity.get_ref() * 255.0 / 100.0).round() as u8;
         }
         theme
+    }
+
+    /// The same accent, text and motion on plain black without a border, as the Blob is by default.
+    pub fn on_black(&self) -> Self {
+        let mut palette = Palette::tinted(Rgba::rgb(0, 0, 0), self.palette.accent);
+        palette.border.a = self.palette.border.a;
+        Self { palette, material: Material::Glass, tint_opacity: 100.0, border_width: 0.0, ..self.clone() }
     }
 
     pub fn glass_tint(&self) -> Rgba {

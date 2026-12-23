@@ -31,10 +31,10 @@ use mochi_core::drag::Drag;
 use mochi_core::events::{Event, Need};
 use mochi_core::geometry::Slot;
 use mochi_core::time::LocaleNames;
-use mochi_glaze::Theme;
+use mochi_glaze::{Motion, Theme};
 use mochi_ui::controls::{self, SLIDER_STEP};
 use mochi_ui::{DrawOp, HitTarget, Laid, Node, RectF, layout};
-use mochi_windows::composition::Compositor;
+use mochi_windows::composition::{Compositor, Fill};
 use mochi_windows::dragdrop::{self, DropEvent, DropTarget};
 use mochi_windows::paint::Painter;
 use mochi_windows::toplevel::{self, WindowId};
@@ -48,6 +48,8 @@ const PEEK_TIMER: usize = 1;
 /// Hides a revealed hidden-style Blob a moment after the pointer leaves.
 const LEAVE_TIMER: usize = 2;
 const LEAVE_MS: u32 = 500;
+/// How long a Blob opened by hover waits for the pointer to come back before it closes.
+const LINGER_MS: u32 = 400;
 /// How far the pointer moves with the button down before a press becomes a drag, in DIPs.
 const DRAG_START: f32 = 4.0;
 
@@ -79,6 +81,8 @@ struct Drawn {
     mode: Mode,
     tab: usize,
     shown: bool,
+    /// Wider because the pointer is on it.
+    swollen: bool,
 }
 
 struct Shared {
@@ -426,6 +430,9 @@ impl Inner {
         let Some(tab) = self.drop_tab() else { return false };
         match event {
             DropEvent::Enter => {
+                if let Some(island) = &self.island {
+                    island.window.kill_timer(LEAVE_TIMER);
+                }
                 if !self.open {
                     self.revealed |= self.config.as_ref().is_some_and(|c| c.style == BlobStyle::Hidden);
                     self.open_at(Some(tab), true);
@@ -468,7 +475,7 @@ impl Inner {
         let same_edge = self.island.as_ref().is_some_and(|i| i.placement.from_bottom == placement.from_bottom);
         if same_edge {
             if let Some(island) = self.island.as_mut().filter(|i| i.placement != placement)
-                && let Err(error) = island.move_to(placement, &self.theme)
+                && let Err(error) = island.move_to(&self.painter, placement, &self.theme)
             {
                 eprintln!("mochi: blob: {error}");
             }
@@ -699,6 +706,8 @@ impl Inner {
             return;
         }
         self.open = false;
+        // It is about to shrink away from the pointer; the next move says whether it is still on it.
+        self.pointer_inside = false;
         self.by_hover = false;
         self.by_drop = false;
         self.press = None;
@@ -763,7 +772,9 @@ impl Inner {
                     }
                     (None, None) => Node::text("No Bits to show").into(),
                 };
-                view::open(&titles, self.tab, content)
+                let room = geometry::content_room(mode, placement.room());
+                let width = layout(&content, room, &self.theme, self.painter.measurer()).width;
+                view::open(&titles, self.tab, content, geometry::open_width(width))
             }
             (Mode::Peek, Some(peek)) => view::peek(peek),
             (Mode::Live, _) => view::live(&lives),
@@ -777,7 +788,8 @@ impl Inner {
                 }
             },
         };
-        let drawn = Drawn { node, mode, tab: self.tab, shown };
+        let swollen = self.pointer_inside && shown && matches!(mode, Mode::Rest | Mode::Live);
+        let drawn = Drawn { node, mode, tab: self.tab, shown, swollen };
         if self.drawn.as_ref() == Some(&drawn) {
             return;
         }
@@ -785,7 +797,10 @@ impl Inner {
         let room = placement.room();
         let s = placement.scale;
         let laid = layout(&drawn.node, geometry::content_room(mode, room), &self.theme, self.painter.measurer());
-        let boxed = geometry::boxed(mode, (laid.width, laid.height), placement.base / s, *config.width.get_ref(), room);
+        let size = (laid.width, laid.height);
+        let base = placement.base / s;
+        let boxed = geometry::boxed(mode, size, base, *config.width.get_ref(), room, placement.is_notch());
+        let boxed = if swollen { boxed.swollen(room) } else { boxed };
         // Whole, even pixel widths keep the content on whole pixels in a shape centred on the gap.
         let width = ((boxed.width * s / 2.0).round() * 2.0).max(2.0);
         let height = (boxed.height * s).round().max(1.0);
@@ -821,14 +836,15 @@ impl Inner {
         self.radius = boxed.radius;
         let ops = self.ops(mode);
         let strip = (config.style == BlobStyle::Hidden).then(|| *config.width.get_ref() * s);
-        let look = Look { width, height, radius, shown, ops, strip };
+        // A shadow would show through glass.
+        let lifted = shown && mode == Mode::Open && Fill::panel(&self.theme, s).is_opaque();
+        let look = Look { width, height, radius, shown, lifted, ops, strip };
         let previous = self.drawn.as_ref().map(|d| d.shown);
-        let grows = matches!(mode, Mode::Open | Mode::Peek) || (shown && previous != Some(true));
-        let springs = self.theme.springs;
-        let spring = self.theme.motion.then_some(if grows { springs.open } else { springs.close });
+        let grows = matches!(mode, Mode::Open | Mode::Peek) || swollen || (shown && previous != Some(true));
+        let spring = self.theme.motion.then_some(if grows { Motion::BLOB.open } else { Motion::BLOB.close });
         let painter = self.painter.clone();
         let Some(island) = &mut self.island else { return };
-        if let Err(error) = island.show(&painter, &look, spring, fade && self.theme.motion) {
+        if let Err(error) = island.show(&painter, &look, spring, fade) {
             eprintln!("mochi: blob: {error}");
         }
         self.drawn = Some(drawn);
@@ -883,6 +899,14 @@ impl Inner {
         let (Some((_, px, py)), Some(island)) = (self.press, &self.island) else { return false };
         let reach = DRAG_START * island.placement.scale;
         ((x - px) as f32).hypot((y - py) as f32) >= reach
+    }
+
+    /// Whether window pixels (`x`, `y`) are on the Blob itself, not on its shadow or where it was before it shrank.
+    fn is_over(&self, x: i32, y: i32) -> bool {
+        self.island.as_ref().is_some_and(|island| {
+            let b = island.boxed;
+            x >= b.x && x < b.right() && y >= b.y && y < b.bottom()
+        })
     }
 
     fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
@@ -1018,24 +1042,29 @@ impl Inner {
             WindowEvent::MouseMove { x, y } => {
                 window.kill_timer(LEAVE_TIMER);
                 let hover = self.hit_at(x, y);
-                let entered = !std::mem::replace(&mut self.pointer_inside, true);
+                let over = self.is_over(x, y);
+                let crossed = std::mem::replace(&mut self.pointer_inside, over) != over;
                 let reveal = hidden_style && !self.revealed && !self.drawn.as_ref().is_some_and(|d| d.shown);
                 self.revealed |= hidden_style;
                 if reveal {
                     self.refresh();
-                } else if hover != self.hover || (entered && !self.open) {
+                } else if hover != self.hover || (crossed && !self.open) {
                     self.hover = hover;
+                    self.refresh();
                     self.repaint();
                 }
             }
-            WindowEvent::Hover { .. } if open_on_hover && !self.open => self.open_at(None, true),
+            WindowEvent::Hover { .. } if open_on_hover && !self.open && self.pointer_inside => self.open_at(None, true),
             WindowEvent::MouseLeave => {
                 let hovered = self.hover.take().is_some() || (self.pointer_inside && !self.open);
                 self.pointer_inside = false;
                 self.press = None;
                 if self.open && self.by_hover {
-                    self.close(false);
-                } else if hovered {
+                    window.set_timer(LEAVE_TIMER, LINGER_MS);
+                    return;
+                }
+                if hovered {
+                    self.refresh();
                     self.repaint();
                 }
                 if self.open {
@@ -1050,7 +1079,10 @@ impl Inner {
             }
             WindowEvent::Timer(LEAVE_TIMER) => {
                 window.kill_timer(LEAVE_TIMER);
-                if !self.open {
+                if self.open && self.by_hover {
+                    self.revealed = false;
+                    self.close(false);
+                } else if !self.open {
                     self.revealed = false;
                     self.refresh();
                 }
@@ -1072,6 +1104,11 @@ impl Inner {
             {
                 let click = if button == MouseButton::Right { Click::Right } else { Click::Middle };
                 self.item_click(index, click);
+            }
+            WindowEvent::Click { button: MouseButton::Left, x, y } if !self.is_over(x, y) => {
+                // On the shadow, or where the Blob was before it shrank: a click elsewhere.
+                self.press = None;
+                self.close(false);
             }
             WindowEvent::Click { button: MouseButton::Left, x, y } => {
                 self.press = None;

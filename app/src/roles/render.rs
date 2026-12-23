@@ -33,7 +33,7 @@ pub fn run(options: RenderOptions) -> crate::Result {
     let measure = TextMeasurer::new()?;
     let scale = options.scale_percent as f32 / 100.0;
     if options.bit.as_deref() == Some("blob") {
-        for path in render_blob(&theme, &measure, scale, &out)? {
+        for path in render_blob(&theme.on_black(), &measure, scale, &out)? {
             println!("{}", path.display());
         }
         return Ok(ExitCode::SUCCESS);
@@ -173,18 +173,21 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
         view::Tab { id: "pocket", kind: "pocket", title: "Pocket".into() },
     ];
     let ping = Sourced { id: Some("pings".into()), activity: ping_peek() };
+    let player = media.open().expect("an open look");
+    let width = layout(&player, geometry::content_room(Mode::Open, BLOB_ROOM), theme, measure).width;
+    let open = view::open(&tabs, 0, player, geometry::open_width(width));
     let looks = [
         ("rest", Mode::Rest, view::line(Some(tabs[0].kind), tabs.len(), 0, BLOB_REST_WIDTH)),
         ("live", Mode::Live, view::live(&activities)),
         ("peek", Mode::Peek, view::peek(&Sourced { id: None, activity: view::text_peek("Download finished") })),
         ("peek-ping", Mode::Peek, view::peek(&ping)),
-        ("open", Mode::Open, view::open(&tabs, 0, media.open().expect("an open look"))),
+        ("open", Mode::Open, open),
     ];
     looks
         .into_iter()
         .map(|(name, mode, node)| {
             let laid = layout(&node, geometry::content_room(mode, BLOB_ROOM), theme, measure);
-            let boxed = geometry::boxed(mode, (laid.width, laid.height), BLOB_BASE, BLOB_REST_WIDTH, BLOB_ROOM);
+            let boxed = geometry::boxed(mode, (laid.width, laid.height), BLOB_BASE, BLOB_REST_WIDTH, BLOB_ROOM, false);
             (name, mode, boxed, laid)
         })
         .collect()
@@ -582,9 +585,12 @@ mod tests {
         });
         let title = bit.title();
         let chosen = tabs.iter().position(|tab| tab.title == title).unwrap();
-        let node = view::open(&tabs, chosen, bit.open().unwrap());
+        let content = bit.open().unwrap();
+        let width = layout(&content, geometry::content_room(Mode::Open, BLOB_ROOM), theme, measure).width;
+        let node = view::open(&tabs, chosen, content, geometry::open_width(width));
         let laid = layout(&node, geometry::content_room(Mode::Open, BLOB_ROOM), theme, measure);
-        let boxed = geometry::boxed(Mode::Open, (laid.width, laid.height), BLOB_BASE, BLOB_REST_WIDTH, BLOB_ROOM);
+        let boxed =
+            geometry::boxed(Mode::Open, (laid.width, laid.height), BLOB_BASE, BLOB_REST_WIDTH, BLOB_ROOM, false);
         let next = laid.hits.iter().find(|hit| hit.label == "Next page").unwrap();
         assert!(next.rect.bottom() <= boxed.height - 2.0 * boxed.offset.1, "Next page at {:?} in {boxed:?}", next.rect);
         laid
@@ -626,7 +632,8 @@ mod tests {
         for news in mochi_puff::view::samples() {
             let laid =
                 layout(&mochi_puff::view::look(&news), geometry::content_room(Mode::Peek, BLOB_ROOM), &theme, &measure);
-            let boxed = geometry::boxed(Mode::Peek, (laid.width, laid.height), BLOB_BASE, BLOB_REST_WIDTH, BLOB_ROOM);
+            let boxed =
+                geometry::boxed(Mode::Peek, (laid.width, laid.height), BLOB_BASE, BLOB_REST_WIDTH, BLOB_ROOM, false);
             assert!(boxed.offset.0 + laid.width <= boxed.width + 0.5, "{:?} does not fit a Blob peek", news.kind);
         }
         let dir = std::env::temp_dir().join(format!("mochi-render-puff-{}", std::process::id()));

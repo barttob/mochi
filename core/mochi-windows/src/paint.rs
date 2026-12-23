@@ -232,6 +232,11 @@ impl Surface {
         self.size.get()
     }
 
+    /// What was painted, for a brush of its own.
+    pub(crate) fn pixels(&self) -> crate::Result<windows::UI::Composition::ICompositionSurface> {
+        self.interop.cast()
+    }
+
     pub(crate) fn visual(&self) -> &SpriteVisual {
         &self.visual
     }

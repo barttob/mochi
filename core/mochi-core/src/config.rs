@@ -112,10 +112,22 @@ pub enum BlobStyle {
     Hidden,
 }
 
+/// What the Blob is made of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BlobSurface {
+    /// Black without a border, whatever `[glaze]` says.
+    #[default]
+    Black,
+    /// The colour, glass and border of `[glaze]`.
+    Glaze,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct BlobConfig {
     pub style: BlobStyle,
+    pub surface: BlobSurface,
     /// Screen edge used when the Bar holding the Blob is vertical.
     pub edge: Spanned<Edge>,
     /// Bits shown as tabs when the Blob is open, in order; their activities and peeks show too.
@@ -138,6 +150,7 @@ impl Default for BlobConfig {
     fn default() -> Self {
         Self {
             style: BlobStyle::Pill,
+            surface: BlobSurface::Black,
             edge: spanned(Edge::Top),
             bits: ["media", "calendar", "timers", "clipboard", "pocket"]
                 .into_iter()
@@ -1150,6 +1163,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 
 # [blob]
 # style = "pill"                # pill | notch | hidden
+# surface = "black"             # black | glaze: plain black, or the colour, glass and border of [glaze]
 # edge = "top"                  # top | bottom when the Bar is on the left or right
 # bits = ["media", "calendar", "timers", "clipboard", "pocket"]   # tabs, in order; their activities and peeks show too
 # rest = "line"                 # line | a Bit id, shown at rest
@@ -1408,11 +1422,12 @@ radius = 14
     #[test]
     fn blob_options() {
         let config = Config::parse(
-            "[bar.main]\ncentre = []\nright = [\"blob\"]\n[blob]\nstyle = \"notch\"\nbits = [\"clock\", \"media\"]\nrest = \"clock\"\npriority = [\"media\"]\npeek = \"1500ms\"\n",
+            "[bar.main]\ncentre = []\nright = [\"blob\"]\n[blob]\nstyle = \"notch\"\nsurface = \"glaze\"\nbits = [\"clock\", \"media\"]\nrest = \"clock\"\npriority = [\"media\"]\npeek = \"1500ms\"\n",
         )
         .unwrap();
         assert!(config.has_blob());
-        assert_eq!(config.blob.style, BlobStyle::Notch);
+        assert_eq!((config.blob.style, config.blob.surface), (BlobStyle::Notch, BlobSurface::Glaze));
+        assert_eq!(Config::default().blob.surface, BlobSurface::Black);
         assert_eq!(config.blob.peek_ms(), 1500);
         assert_eq!(config.blob.rest_bit(), Some("clock"));
         assert_eq!(config.blob.bit_ids().map(|id| id.get_ref().as_str()).collect::<Vec<_>>(), ["clock", "media"]);
@@ -1493,6 +1508,7 @@ radius = 14
             ("[blob]\nbits = [\"clock\",\n\"clock\"]\n", 3, "already a tab"),
             ("[blob]\nmute = [\"system\"]\n", 2, "not one of the Blob's bits"),
             ("[blob]\nstyle = \"bubble\"\n", 2, "bubble"),
+            ("[blob]\nsurface = \"glass\"\n", 2, "glass"),
         ];
         for (text, line, words) in cases {
             let error = Config::parse(text).unwrap_err();

@@ -44,6 +44,7 @@ moment when something happens, and opens into its Bits as tabs.
 | Option | Default | Values |
 | --- | --- | --- |
 | `style` | `"pill"` | `pill` floats in the gap; `notch` hangs from the screen edge; `hidden` stays out of sight until the pointer touches the edge, a peek arrives or it is opened |
+| `surface` | `"black"` | `black` is plain black without a border, whatever `[glaze]` says; `glaze` takes its colour, glass and border. `[glaze.blob]` changes either: `border_width = 1` brings a border back, `tint_opacity = 60` makes smoked glass |
 | `edge` | `"top"` | `top` or `bottom` when the Bar is on the left or right. A horizontal Bar always sets the Blob's edge. |
 | `bits` | `["media", "calendar", "timers", "clipboard", "pocket"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
 | `rest` | `"line"` | `line` marks the tab that will reopen with its icon and an elongated dot when space allows. Set a Bit id instead to show its Bar look. |
@@ -51,10 +52,10 @@ moment when something happens, and opens into its Bits as tabs.
 | `priority` | `[]` | Bit ids from `bits` whose activities win, first first; the rest go by how much each matters (an alert, then something running, then a song), then tab order |
 | `mute` | `[]` | Bit ids from `bits` whose activities and peeks never show |
 | `peek` | `"4s"` | how long a peek stays, `1s` to `60s` |
-| `open_on_hover` | `false` | `true` opens the Blob when the pointer rests on it and closes it when the pointer leaves, unless clicked |
+| `open_on_hover` | `false` | `true` opens the Blob when the pointer rests on it and closes it shortly after the pointer leaves, unless clicked |
 
 Click the Blob, or press the `blob.open` shortcut (Win+Alt+O), to open it; click an activity or a peek to open its
-Bit's tab. Open, Ctrl+Tab and Ctrl+Shift+Tab switch tabs, Tab and the arrows move between controls, Enter or Space
+Bit's tab. The tabs are the icons at the top left; the open one shows its name. Open, Ctrl+Tab and Ctrl+Shift+Tab switch tabs, Tab and the arrows move between controls, Enter or Space
 clicks, and the close button, Escape or a click elsewhere closes it. Middle click on a song plays or pauses it. Peeks that arrive
 while the Blob is open are dropped. Use the wheel to scroll a long tab, or Tab to bring the next control into view.
 
