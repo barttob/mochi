@@ -30,7 +30,7 @@
   a newer, correctly signed manifest counts. The download must match its size and SHA-256 before it runs as
   `install --update`. `[fresh] check = "daily"` only announces a new version (a Blob peek); the default is manual.
   `mochi release keygen` and `mochi release sign` (`scripts/release.ps1`) make the key and signature; the private
-  key stays in `%USERPROFILE%\.mochi-release`.
+  key is in `%USERPROFILE%\.mochi-release` and, since [0034](0034-releases.md), in GitHub's `release` environment.
 - **Crash reports stay on this PC** (`tools/fresh/crash.rs`). A panic hook and `SetUnhandledExceptionFilter` write
   `crash-<seconds>.txt` to `%LOCALAPPDATA%\MochiShell\crashes`, never replacing a file. The shell says once that
   there is a new one. Tune lists them, newest first; Send opens a prefilled GitHub issue in the browser for the user

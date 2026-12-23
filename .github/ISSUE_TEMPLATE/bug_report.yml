@@ -23,7 +23,7 @@ body:
     attributes:
       label: Mochi version
       description: Tune → General shows it.
-      placeholder: "0.0.1"
+      placeholder: "0.1.0"
     validations:
       required: true
   - type: input

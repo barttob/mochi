@@ -5,7 +5,8 @@ Builds a release of Mochi Shell and the signed update manifest for GitHub Releas
 .DESCRIPTION
 Builds mochi.exe in release mode and copies it to dist\v<version>\MochiShellSetup.exe. It also writes
 mochi-update.txt next to it (version, download address, size, SHA-256, notes) and signs that file with the
-update key in %USERPROFILE%\.mochi-release (run `mochi release keygen` once first), writing
+update key in %USERPROFILE%\.mochi-release (run `mochi release keygen` once first) or, on GitHub, in the
+environment variable MOCHI_UPDATE_KEY, writing
 mochi-update.txt.sig. Upload all three files to a GitHub release tagged v<version>; Mochi reads the manifest of
 the latest release.
 
@@ -14,6 +15,10 @@ identity (Pings needs it to read notifications): the build takes the certificate
 publisher, `mochi identity pack` writes the package, signtool signs it with the certificate, and a second build
 embeds the signed package, which the installer registers. Without -Certificate the release has no identity
 package.
+
+.PARAMETER Version
+The version of an already built mochi.exe, with -NoBuild; otherwise it is the one in Cargo.toml. CI passes what
+scripts/version.ps1 chose.
 
 .PARAMETER Certificate
 Thumbprint of a code signing certificate with its private key in Cert:\CurrentUser\My.
@@ -30,6 +35,7 @@ scripts/release.ps1 -Notes "Pings." -Certificate 0123456789ABCDEF0123456789ABCDE
 param(
     [string]$Notes = '',
     [switch]$NoBuild,
+    [string]$Version = '',
     [string]$Certificate = '',
     [string]$TimestampUrl = ''
 )
@@ -38,9 +44,13 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-$cargo = Get-Content (Join-Path $root 'Cargo.toml') -Raw
-if ($cargo -notmatch '(?ms)\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') { throw 'no version in Cargo.toml' }
-$version = $Matches[1]
+if ($Version) {
+    if (-not $NoBuild) { throw '-Version names a finished build: add -NoBuild' }
+} else {
+    $cargo = Get-Content (Join-Path $root 'Cargo.toml') -Raw
+    if ($cargo -notmatch '(?ms)\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') { throw 'no version in Cargo.toml' }
+    $Version = $Matches[1]
+}
 $exe = Join-Path $root 'target\release\mochi.exe'
 
 function Build-Release {

@@ -58,6 +58,10 @@ pub fn release(command: ReleaseCommand) -> crate::Result {
     match command {
         ReleaseCommand::Keygen => println!("{}", mochi_fresh::release::keygen()?),
         ReleaseCommand::Sign(file) => println!("{}", mochi_fresh::release::sign(Path::new(&file))?.display()),
+        ReleaseCommand::CopyKey => {
+            mochi_fresh::release::copy_key()?;
+            println!("The private update key is on the clipboard. Paste it into the secret, then copy something else.");
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

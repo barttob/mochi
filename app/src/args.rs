@@ -18,6 +18,7 @@ roles:
   uninstall          remove Mochi, keeping or removing the settings
   release keygen     maintainer: make the update signing key, print its public half
   release sign FILE  maintainer: sign an update manifest, writing FILE.sig
+  release copy-key   maintainer: copy the private key, for GitHub's MOCHI_UPDATE_KEY secret
   identity           whether Mochi has package identity (Pings needs it to read
                      notifications) and where its identity package is registered
   identity register  register this build's signed identity package for this exe's folder
@@ -111,6 +112,7 @@ pub struct ElevatedOptions {
 pub enum ReleaseCommand {
     Keygen,
     Sign(String),
+    CopyKey,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -273,8 +275,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
         "release" => match o.next().as_deref() {
             Some("keygen") => Ok(Role::Release(ReleaseCommand::Keygen)),
             Some("sign") => Ok(Role::Release(ReleaseCommand::Sign(o.text("sign")?))),
+            Some("copy-key") => Ok(Role::Release(ReleaseCommand::CopyKey)),
             Some(other) => Err(o.unknown(other.to_string())),
-            None => Err(ArgError::Missing("keygen, or sign FILE")),
+            None => Err(ArgError::Missing("keygen, sign FILE, or copy-key")),
         },
         "identity" => {
             let command = match o.next().as_deref() {
@@ -464,6 +467,7 @@ mod tests {
         assert_eq!(parse_str("install --update"), Ok(Role::Install { update: true }));
         assert_eq!(parse_str("uninstall"), Ok(Role::Uninstall));
         assert_eq!(parse_str("release keygen"), Ok(Role::Release(ReleaseCommand::Keygen)));
+        assert_eq!(parse_str("release copy-key"), Ok(Role::Release(ReleaseCommand::CopyKey)));
         assert_eq!(parse_str("release sign m.txt"), Ok(Role::Release(ReleaseCommand::Sign("m.txt".into()))));
         assert!(parse_str("release").is_err());
         assert!(parse_str("release sign").is_err());

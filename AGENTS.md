@@ -61,7 +61,7 @@ config watch, command pipe ───────────────▶     
 |`tools/tune/`|Tune, setup and uninstall windows: `kit.rs` (app window), `fields.rs` (every option with its name, range and default), `edits.rs` (pure mochi.toml changes, tested), `settings.rs` (state and actions), `settings/sections.rs` (what each section shows), `settings/page.rs` (layout), `setup.rs`|
 |`tools/fresh/`|`install.rs` (per-user install, Run value, uninstall), `update.rs` (signed manifest, download checks), `crash.rs` (reports, issue URL), `release.rs` (key and signing), `identity.rs` (identity package: manifest, .msix writer, register and remove)|
 |`assets/`|`make.py` draws the logo and icon (`brand/`), makes the embedded fonts (`fonts/`) and prints `Mark::Mochi`; run it with `uv run assets/make.py`, never edit its output. `screenshots.py` makes the README's pictures the same way|
-| `scripts/`, `docs/` | `measure.ps1`, `uiaccess.ps1`, `release.ps1` (release build, manifest, signature); `config.md` (every option), `privacy.md` (everything that goes online or is stored), `footprint.md`, `decisions/`, `screenshots/` (README images, made by `assets/screenshots.py` from `mochi render --scale 150`)|
+|`scripts/`, `docs/`|`measure.ps1`, `uiaccess.ps1`, `version.ps1` (the next release's version), `release.ps1` (release build, manifest, signature); `config.md` (every option), `privacy.md` (everything that goes online or is stored), `footprint.md`, `decisions/`, `screenshots/` (README images, made by `assets/screenshots.py` from `mochi render --scale 150`)|
 
 ## Development Commands
 
@@ -94,6 +94,8 @@ scripts/measure.ps1 -MemoryBudgetMB 45 [-Record]
 
 Only one shell runs per session (the command pipe refuses a second one). CI (`.github/workflows/ci.yml`) runs fmt, clippy, tests, a release build and a 10 MB size check.
 
+**Branches and releases (decision 0034).** Work on `dev`, never on `main`. Every push to `main` that passes CI is published as the next version (0.1.0, 0.1.1 …, chosen by `scripts/version.ps1` from Cargo.toml and the tags), so merge `dev` into `main` only when the user asks for a release. Commit subjects become the release notes: write them for users. A new series starts by setting Cargo.toml's version, e.g. `0.2.0`. A push to `dev` publishes a preview installer.
+
 ## Code Conventions & Common Patterns
 
 - Every file opens with a one-sentence `//!` doc stating its purpose. rustfmt: `max_width = 120`, `use_small_heuristics = "Max"`.
@@ -119,7 +121,7 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 - `README.md`, `docs/privacy.md`, `.github/ISSUE_TEMPLATE/`: the public face. Keep the README's numbers and shortcuts true, and blank issues enabled (Tune's crash report Send opens `/issues/new` with the report filled in).
 - `docs/decisions/0015-name-and-trademarks.md`: the name check; `github.com/barttob/mochi` must be public before a release.
 - `docs/decisions/0009-bar-and-bits.md`, `0010-blob.md`, `0011-blob-bits.md`, `0012-pocket.md`, `0013-puff.md`, `0014-tune-and-fresh.md`, `0018-pop.md`: architecture, measurements and known limits of Phase 1, the Blob, its Bits, Pocket, Puff, Tune, Fresh and Pop.
-- `tools/fresh/update.rs` `PUBLIC_KEY`: the update signing key Mochi trusts; the private half lives only in `%USERPROFILE%\.mochi-release`.
+- `tools/fresh/update.rs` `PUBLIC_KEY`: the update signing key Mochi trusts; the private half lives in `%USERPROFILE%\.mochi-release` and as the secret `MOCHI_UPDATE_KEY` of GitHub's `release` environment. Never print it.
 - `app/src/roles/shell.rs` (controller), `surfaces/bar/lib.rs` (Host), `surfaces/blob/lib.rs` (Blob), `bits/bit.rs` (the `Bit` trait), `bits/lib.rs` (`KINDS`), `services/lib.rs` (`Services`).
 
 ## Runtime/Tooling Preferences

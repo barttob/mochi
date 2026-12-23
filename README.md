@@ -73,7 +73,7 @@ and copies login codes with a click. Crumbs lets you choose which tray icons sta
 
 > [!NOTE]
 > Pings is not on by default. Add it in Tune, then allow Mochi to read notifications when Windows asks. Some Windows
-> builds also need a signed identity package, which preview builds do not include.
+> builds also need a signed identity package, which releases do not include yet.
 
 ### Flip and Snap
 
@@ -98,14 +98,15 @@ More Bits to add: weather, to-do, world clock, processor, memory and graphics re
 > **Mochi is an alpha.** It hides the Windows taskbar while it runs and puts it back when it stops. Expect rough edges,
 > and please [report them](https://github.com/barttob/mochi/issues/new/choose).
 
-1. Download `MochiShellSetup.exe` from the newest preview on the [Releases page](https://github.com/barttob/mochi/releases).
-2. Run it. Previews are not code-signed, so Windows SmartScreen may warn you first.
+1. Download [`MochiShellSetup.exe`](https://github.com/barttob/mochi/releases/latest/download/MochiShellSetup.exe) from
+   the [latest release](https://github.com/barttob/mochi/releases/latest).
+2. Run it. It has no code signing certificate yet, so Windows SmartScreen may warn you first.
 3. Choose whether Mochi starts when you sign in, click **Install**, then **Start Mochi**.
 
 Mochi installs for your user only and needs no administrator rights.
 
-**Update:** for now, download and run the newest preview setup. Once there are full releases, **Tune → General → Check for
-updates** will find them; they are signed and install only after you click.
+**Update:** open **Tune → General** and click **Check for updates**. Updates are signed with Mochi's own key, and install
+only after you click.
 
 **Uninstall:** open Windows **Settings → Apps → Installed apps** and remove Mochi Shell. You choose whether to keep your
 settings.
@@ -225,7 +226,8 @@ cargo run --release                  # start the shell
 cargo run --release -- tune          # open the settings window
 ```
 
-Before you send a change:
+Work happens on the `dev` branch, so start there and send pull requests to it. Every merge to `main` is published as a
+new version. Before you send a change:
 
 ```powershell
 cargo fmt --all -- --check
