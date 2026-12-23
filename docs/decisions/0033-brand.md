@@ -25,5 +25,7 @@
 
 - Fredoka lacks Cyrillic, Greek and many accented letters (`ą`, `ź`). A heading with a letter it lacks is in Nunito Sans
   as a whole, rather than in two fonts within a word.
-- The identity package (0019) carries the picture for Windows' notification settings, but only a release signed with a
-  certificate the PC trusts registers it; other builds show there without it.
+- The identity package (0019) carries the picture, but nothing in Windows was seen to show it. Tried on build 26300 with
+  the package signed, trusted and registered: Settings › Privacy & security › Notifications does not list Mochi, also
+  without `AppListEntry="none"`, and Windows looks for the package's logo beside mochi.exe
+  (`Assets\Mochi.png` in the install folder), where the installer puts none.
