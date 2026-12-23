@@ -1558,6 +1558,10 @@ impl App for Settings {
                 self.message = done.err();
                 self.reports = crash::reports();
             }
+            "release-notes" => {
+                let opened = shell::open(&mochi_fresh::update::notes_url());
+                self.message = opened.err().map(|e| format!("Cannot open the release notes: {e}"));
+            }
             "crash-folder" => {
                 let opened = crash::folder()
                     .map_err(|e| e.to_string())

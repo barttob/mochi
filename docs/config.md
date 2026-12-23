@@ -380,7 +380,7 @@ size and SHA-256 the signed manifest gives before it runs.
 `mochi tune`, the Start menu's Mochi Tune, the power menu's Mochi settings and the `tune.open` command open Tune, a
 settings window in its own process. Every option on this page can be changed there:
 
-- **General:** start at sign-in, updates, Edit mochi.toml, and crash reports.
+- **General:** start at sign-in, updates and release notes, Edit mochi.toml, and crash reports.
 - **Look:** `[glaze]`: colours, material, corners, gap, text and animations.
 - **Effects:** blur, tint and borders. Choose what to change first: everything, a Bar, a Bit on a Bar, the Blob, Pop or
   Puff. **Reset** makes a part follow everything else again. Choose **Look → Material → Glass**, or a glass background

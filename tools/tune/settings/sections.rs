@@ -395,7 +395,13 @@ impl Settings {
                 .words("edit file text config")
                 .control(button("Edit mochi.toml", Action::command("edit-file"), false)),
             ]),
-            Group::new("Updates", vec![version, self.field_row(check, &fields::FRESH[0], 400.0)]),
+            Group::new("Updates", vec![
+                version,
+                self.field_row(check, &fields::FRESH[0], 400.0),
+                Row::new("Release notes", "What changed in this version, on GitHub in your browser.")
+                    .words("version changes changelog new")
+                    .control(button("What's new", Action::command("release-notes"), false)),
+            ]),
             Group::new("Problems", crashes),
         ]
     }

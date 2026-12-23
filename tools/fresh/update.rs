@@ -45,6 +45,16 @@ pub struct Manifest {
     pub notes: String,
 }
 
+/// The page with this build's release notes, or every release for a preview, which has none of its own.
+pub fn notes_url() -> String {
+    notes_url_of(VERSION)
+}
+
+fn notes_url_of(version: &str) -> String {
+    let releases = format!("https://github.com/{REPO}/releases");
+    if version.contains('-') { releases } else { format!("{releases}/tag/v{version}") }
+}
+
 /// Fetches and verifies the latest release's manifest; Some when it is newer than this build. Blocks for up to
 /// about 20 s: call it off the interface thread.
 pub fn check() -> Result<Option<Manifest>, String> {
@@ -274,6 +284,12 @@ mod tests {
         assert!(!is_newer("0.1.0", "0.2.0"));
         assert!(!is_newer("v0.3", "0.2.0"));
         assert!(!is_newer("0..3", "0.2.0"));
+    }
+
+    #[test]
+    fn links_to_release_notes() {
+        assert_eq!(notes_url_of("0.1.1"), "https://github.com/barttob/mochi/releases/tag/v0.1.1");
+        assert_eq!(notes_url_of("0.1.2-preview.30"), "https://github.com/barttob/mochi/releases");
     }
 
     #[test]
