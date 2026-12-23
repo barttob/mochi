@@ -3,7 +3,7 @@
 use mochi_core::command::Action;
 use mochi_core::drag::Drag;
 use mochi_core::events::{IconRef, Picture};
-use mochi_glaze::{Rgba, Scheme, Theme};
+use mochi_glaze::{Rgba, Scheme, TextSize, Theme};
 
 use crate::mark::Mark;
 
@@ -48,6 +48,13 @@ pub struct Font {
     /// DIPs.
     pub size: f32,
     pub bold: bool,
+}
+
+impl Font {
+    /// The font of headings of `size`.
+    pub fn heading(theme: &Theme, size: TextSize) -> Self {
+        Self { family: theme.heading_font.clone(), size: theme.text_size(size), bold: true }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -165,7 +165,7 @@ fn main(look: &Look) -> Node {
     let mut nav = vec![
         lane(
             if state.rules.is_empty() { 278.0 } else { 201.0 },
-            Node::text("Notifications").size(TextSize::Title).bold().into(),
+            Node::text("Notifications").size(TextSize::Title).heading().into(),
             Align::Start,
         ),
         nav_button(glyph::HISTORY, "History", look.bit_with("page", "history")),
@@ -298,7 +298,7 @@ fn row(look: &Look, ping: &Ping, past: bool) -> Node {
 fn back(look: &Look, title: &str) -> Vec<Node> {
     vec![
         Node::icon_button(glyph::CHEVRON_LEFT, "Back", look.bit("back")),
-        lane(238.0, Node::text(title).size(TextSize::Title).bold().into(), Align::Start),
+        lane(238.0, Node::text(title).size(TextSize::Title).heading().into(), Align::Start),
     ]
 }
 

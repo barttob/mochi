@@ -70,7 +70,7 @@ pub fn open(
     if let Some((heading, entries)) = day {
         let title = Node::row([
             Node::icon_sized(glyph::CALENDAR, TextSize::Body, Tone::Accent),
-            Node::text(heading).size(TextSize::Subtitle).bold().max_width(INNER - 30.0).into(),
+            Node::text(heading).size(TextSize::Subtitle).heading().max_width(INNER - 30.0).into(),
         ]);
         let mut agenda = Vec::with_capacity(entries.len() + 2);
         agenda.push(lane(INNER, title, Align::Start));

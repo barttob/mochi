@@ -20,7 +20,7 @@ pub fn closed(state: &PowerState) -> Node {
 }
 
 pub fn open(state: &PowerState) -> Node {
-    let title = Node::text("Power").size(TextSize::Title).bold().into();
+    let title = Node::text("Power").size(TextSize::Title).heading().into();
     let mut status = Vec::with_capacity(2);
     if state.keep_awake {
         status.push(Node::text("Keep awake").size(TextSize::Caption).tone(Tone::Accent).bold().into());

@@ -34,8 +34,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
 };
@@ -51,7 +50,7 @@ use windows::Win32::System::WinRT::Composition::{
     ICompositionDrawingSurfaceInterop, ICompositionGraphicsDeviceInterop, ICompositorInterop,
 };
 use windows::Win32::UI::WindowsAndMessaging::HICON;
-use windows::core::{GUID, HRESULT, HSTRING, Interface, h, w};
+use windows::core::{GUID, HRESULT, HSTRING, Interface, h};
 use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
 /// Text formats kept by a measurer; the oldest is dropped beyond this.
@@ -80,18 +79,7 @@ impl TextMeasurer {
         if let Some((_, format)) = self.formats.borrow().iter().find(|(known, _)| known == font) {
             return Ok(format.clone());
         }
-        let weight = if font.bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
-        let format = unsafe {
-            self.factory.CreateTextFormat(
-                &HSTRING::from(font.family.as_str()),
-                None,
-                weight,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                font.size,
-                w!(""),
-            )?
-        };
+        let format = crate::fonts::format(&self.factory, &font.family, font.size, font.bold)?;
         unsafe { format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)? };
         unsafe { format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)? };
         let ellipsis = unsafe { self.factory.CreateEllipsisTrimmingSign(&format)? };
@@ -107,7 +95,11 @@ impl TextMeasurer {
     }
 
     fn layout(&self, text: &str, font: &Font, width: f32, height: f32) -> crate::Result<IDWriteTextLayout> {
-        let format = self.format(font)?;
+        let format = if crate::fonts::needs_text_font(text, &font.family) {
+            self.format(&Font { family: mochi_core::config::FONT.into(), ..font.clone() })?
+        } else {
+            self.format(font)?
+        };
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe { self.factory.CreateTextLayout(&wide, &format, width, height) }
     }

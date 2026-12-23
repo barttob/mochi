@@ -106,6 +106,10 @@ pub enum Surface {
     Transparent,
 }
 
+/// The font Mochi's words are in, and the one its headings are in. Both come with Mochi.
+pub const FONT: &str = "Nunito Sans";
+pub const HEADING_FONT: &str = "Fredoka";
+
 /// The id a Bar zone uses for the Blob's place; it cannot name a Bit.
 pub const BLOB: &str = "blob";
 
@@ -672,6 +676,8 @@ pub struct GlazeConfig {
     /// Space between pills, in DIPs.
     pub gap: Spanned<f32>,
     pub font: String,
+    /// For the names of pages, panels and their parts.
+    pub heading_font: String,
     /// Body text size, in DIPs; other sizes scale with it.
     pub font_size: Spanned<f32>,
     /// False switches every animation off, as does Windows' own setting.
@@ -695,7 +701,8 @@ impl Default for GlazeConfig {
             puff: EffectOverrides::default(),
             radius: spanned(16.0),
             gap: spanned(6.0),
-            font: "Segoe UI Variable Text".into(),
+            font: FONT.into(),
+            heading_font: HEADING_FONT.into(),
             font_size: spanned(13.0),
             motion: true,
         }
@@ -1273,7 +1280,8 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # border_colour = "auto"        # auto | accent | white | black | "#rrggbb"
 # radius = 16                   # 0 to 48
 # gap = 6                       # 0 to 32, between pills
-# font = "Segoe UI Variable Text" # any installed font
+# font = "Nunito Sans"          # comes with Mochi; or any installed font
+# heading_font = "Fredoka"      # for headings; comes with Mochi, or any installed font
 # font_size = 13                # 9 to 24
 # motion = true                 # false switches animations off
 

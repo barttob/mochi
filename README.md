@@ -1,4 +1,9 @@
-# Mochi Shell
+<h1>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
+<img src="assets/brand/logo.svg" alt="Mochi Shell" height="120">
+</picture>
+</h1>
 
 A small, fast desktop shell for Windows 11, written in native Rust. Mochi adds a Bar along a screen edge and the
 Blob, an island at the top of the screen that grows into media controls, a calendar, timers, clipboard history and
@@ -107,4 +112,5 @@ way they are, with measurements and known limits. [AGENTS.md](AGENTS.md) describ
 
 ## License
 
-MIT; see [LICENSE](LICENSE).
+MIT; see [LICENSE](LICENSE). The fonts in [assets/fonts](assets/fonts), Nunito Sans and Fredoka, are under the SIL Open
+Font License, which is beside them.

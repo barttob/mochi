@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use mochi_core::command::{Action, Invocation};
 use mochi_fresh::install;
 use mochi_glaze::{TextSize, Theme};
-use mochi_ui::{Align, HitTarget, Laid, Measure, Node, Tone, layout};
+use mochi_ui::{Align, HitTarget, Laid, Mark, Measure, Node, Tone, layout};
 use mochi_windows::window::{Modifiers, Waker};
 
 use crate::kit::{App, Flow, VK_ESCAPE};
@@ -24,7 +24,10 @@ pub(crate) enum Step {
 }
 
 fn heading(text: &str) -> Node {
-    Node::text(text).size(TextSize::Title).bold().into()
+    Node::row([
+        Node::Mark { mark: Mark::Mochi, size: TextSize::Title },
+        Node::text(text).size(TextSize::Title).heading().into(),
+    ])
 }
 
 fn line(text: &str) -> Node {

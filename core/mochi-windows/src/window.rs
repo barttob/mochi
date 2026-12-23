@@ -31,6 +31,8 @@ pub const APPBAR_MESSAGE: u32 = WM_APP + 3;
 const WM_MOUSEHOVER: u32 = 0x02A1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
+/// The resource id app/build.rs gives mochi.exe's icon.
+const ICON: usize = 1;
 const CLASS_BARE: PCWSTR = w!("MochiWindow");
 const CLASS_PLAIN: PCWSTR = w!("MochiPlainWindow");
 
@@ -480,6 +482,14 @@ fn register_classes() {
     ONCE.call_once(|| {
         let instance = unsafe { GetModuleHandleW(None) }.unwrap_or_default();
         let cursor = unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default();
+        // mochi.exe's own icon, the first resource app/build.rs gives it; test programs have none.
+        let icon = |width, height| {
+            let (width, height) = unsafe { (GetSystemMetrics(width), GetSystemMetrics(height)) };
+            let name = PCWSTR(ICON as *const u16);
+            let icon = unsafe { LoadImageW(Some(instance.into()), name, IMAGE_ICON, width, height, LR_DEFAULTCOLOR) };
+            HICON(icon.unwrap_or_default().0)
+        };
+        let (large, small) = (icon(SM_CXICON, SM_CYICON), icon(SM_CXSMICON, SM_CYSMICON));
         for (name, background) in
             [(CLASS_BARE, HBRUSH::default()), (CLASS_PLAIN, HBRUSH((COLOR_WINDOW.0 + 1) as usize as _))]
         {
@@ -487,6 +497,8 @@ fn register_classes() {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(window_proc),
                 hInstance: instance.into(),
+                hIcon: large,
+                hIconSm: small,
                 hCursor: cursor,
                 hbrBackground: background,
                 lpszClassName: name,

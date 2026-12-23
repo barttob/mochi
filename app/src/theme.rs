@@ -46,6 +46,7 @@ pub fn theme(glaze: &GlazeConfig, system: &SystemColours, animations: bool) -> T
         radius: *glaze.radius.get_ref(),
         gap: *glaze.gap.get_ref(),
         font: glaze.font.clone(),
+        heading_font: glaze.heading_font.clone(),
         font_size: *glaze.font_size.get_ref(),
         motion: glaze.motion && animations,
         ..Theme::default()

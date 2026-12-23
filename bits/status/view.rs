@@ -235,7 +235,7 @@ const SESSION: [(char, &str, &str); 5] = [
 ];
 
 fn header(power: Option<&PowerState>) -> Node {
-    let title = wide(166.0, Node::text("Quick settings").size(TextSize::Title).bold().into());
+    let title = wide(166.0, Node::text("Quick settings").size(TextSize::Title).heading().into());
     let mut status = vec![hstrut(WIDTH - 166.0 - 40.0 - 2.0 * ROW_GAP)];
     if let Some(p) = power
         && let Some((glyph, percent, tone)) = crate::power::battery(p)
@@ -314,7 +314,7 @@ fn page(state: &State, id: &str, page: Page) -> Node {
     let title = page.title();
     let mut header = vec![
         Node::icon_button(glyph::CHEVRON_LEFT, "Back", Action::command(format!("bit.{id}.back"))),
-        wide(WIDTH - 156.0, Node::text(title).size(TextSize::Title).bold().into()),
+        wide(WIDTH - 156.0, Node::text(title).size(TextSize::Title).heading().into()),
     ];
     let switch = |on: bool, command: &str| {
         let text = Node::text(if on { "On" } else { "Off" }).bold().into();
@@ -436,7 +436,7 @@ fn page(state: &State, id: &str, page: Page) -> Node {
                     "audio.input",
                 ));
                 if !audio.apps.is_empty() {
-                    let mut apps = vec![Node::text("Apps").bold().into()];
+                    let mut apps = vec![Node::text("Apps").heading().into()];
                     let width = INNER - ICON_BUTTON - ROW_GAP;
                     apps.extend(audio.apps.iter().map(|app| {
                         let level = app.volume;
@@ -549,5 +549,5 @@ fn devices(heading: &str, devices: &[AudioDevice], default: Option<&str>, glyph:
             item(content, label, with_arg(command, &d.id), on)
         })
         .collect();
-    Some(group(vec![Node::text(heading).bold().into(), Node::List(items)]))
+    Some(group(vec![Node::text(heading).heading().into(), Node::List(items)]))
 }

@@ -43,6 +43,8 @@ pub struct Text {
     pub text: String,
     pub size: TextSize,
     pub bold: bool,
+    /// Names a page, a panel or a part of one: drawn in the theme's heading font.
+    pub heading: bool,
     pub tone: Tone,
     /// Widest the text may be, in DIPs.
     pub max_width: Option<f32>,
@@ -56,6 +58,11 @@ impl Text {
 
     pub fn bold(mut self) -> Self {
         self.bold = true;
+        self
+    }
+
+    pub fn heading(mut self) -> Self {
+        self.heading = true;
         self
     }
 

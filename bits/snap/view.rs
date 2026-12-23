@@ -19,7 +19,7 @@ pub fn closed() -> Node {
 pub fn open(id: &str, name: &str, sets: &[WorkspaceSummary]) -> Node {
     let caption = |text: String| Node::text(text).size(TextSize::Caption).tone(Tone::Muted).max_width(WIDTH).into();
     let mut children = vec![
-        Node::text("Window sets").size(TextSize::Title).bold().into(),
+        Node::text("Window sets").size(TextSize::Title).heading().into(),
         Node::input(name, "Save the open windows as …", format!("bit.{id}.name"), WIDTH).on_submit("snap.save"),
     ];
     if sets.is_empty() {

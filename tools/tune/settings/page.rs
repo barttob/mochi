@@ -101,7 +101,7 @@ impl<'a> Page<'a> {
     pub fn header(&mut self, title: &str, about: &str, buttons: Node) {
         let width = self.out.width;
         let buttons = self.lay(&buttons, width);
-        let title = self.lay(&Node::text(title).size(TextSize::Title).bold().into(), width - buttons.width);
+        let title = self.lay(&Node::text(title).size(TextSize::Title).heading().into(), width - buttons.width);
         let (x, y) = (width - buttons.width, ((title.height - buttons.height) / 2.0).max(0.0));
         self.out.height = title.height;
         place(&mut self.out, title, 0.0, 0.0);
@@ -135,7 +135,7 @@ impl<'a> Page<'a> {
         let width = self.out.width;
         self.out.height += 14.0;
         if !group.title.is_empty() {
-            let laid = self.lay(&Node::text(&group.title).bold().into(), width);
+            let laid = self.lay(&Node::text(&group.title).heading().into(), width);
             let (y, height) = (self.out.height, laid.height);
             place(&mut self.out, laid, 2.0, y);
             self.out.height = y + height + 7.0;

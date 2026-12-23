@@ -157,7 +157,7 @@ pub fn open(
             vec![
                 Node::Spacer(4.0),
                 music_tile(),
-                Node::text("Nothing playing").size(TextSize::Subtitle).bold().into(),
+                Node::text("Nothing playing").size(TextSize::Subtitle).heading().into(),
                 Node::text("Play music or a video to see controls here.").tone(Tone::Muted).into(),
                 Node::Spacer(4.0),
             ],
@@ -285,7 +285,7 @@ fn lyric_lines(lyrics: &Lyrics, position: u64) -> Vec<Node> {
 fn outputs(audio: &AudioState) -> Node {
     let heading = Node::row([
         Node::icon_sized(glyph::SPEAKERS, TextSize::Body, Tone::Accent),
-        Node::text("Audio output").size(TextSize::Subtitle).bold().into(),
+        Node::text("Audio output").size(TextSize::Subtitle).heading().into(),
     ]);
     if let [only] = audio.devices.as_slice() {
         return card(vec![heading, Node::text(&only.name).tone(Tone::Muted).max_width(LINE).into()], Align::Start);

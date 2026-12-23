@@ -23,7 +23,7 @@ pub(crate) fn grid(id: &str, year: u16, month: u8, locale: &LocaleNames, day: im
         ],
         gap: Some(2.0),
     };
-    let heading = lane(194.0, Node::text(title).size(TextSize::Title).bold().into(), Align::Start);
+    let heading = lane(194.0, Node::text(title).size(TextSize::Title).heading().into(), Align::Start);
     let header = Node::Wrap { children: vec![heading, controls], gap: Some(12.0) };
     let first = usize::from(locale.first_weekday % 7);
     let mut cells = Vec::with_capacity(44);

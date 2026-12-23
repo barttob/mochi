@@ -444,7 +444,8 @@ that colour for contrast. This also applies to the colours exported from Tune.
 | `border_colour` | `"auto"` | `auto` (white on dark, black on light), `accent`, `white`, `black` or `"#rrggbb"` |
 | `radius` | `16` | 0 to 48 DIPs |
 | `gap` | `6` | 0 to 32 DIPs between pills |
-| `font` | `"Segoe UI Variable Text"` | any installed font family |
+| `font` | `"Nunito Sans"` | the font of everything but headings: `Nunito Sans` and `Fredoka`, which come with Mochi, or any installed font family. Letters Mochi's fonts lack come from Segoe UI Variable. |
+| `heading_font` | `"Fredoka"` | the font of headings, such as the names of panels and of Tune's sections; the same choices |
 | `font_size` | `13` | 9 to 24 DIPs |
 | `motion` | `true` | `false` switches animations off, as does Windows' own setting |
 
@@ -521,7 +522,7 @@ flavour = "kuro"
 | --- | --- |
 | `mochi` | nothing: nearly black glass lit by your wallpaper (the default) |
 | `matcha` | deep green `colour`, `solid` surface, radius 14; Bars get a `solid` rail |
-| `sakura` | pale pink `colour`, `glass` surface, radius 18, gap 10, font Segoe UI Variable Display; Bars get margin 6 |
+| `sakura` | pale pink `colour`, `glass` surface, radius 18, gap 10; Bars get margin 6 |
 | `kuro` | `dark` colour, `solid` surface, radius 4, gap 3; Bars get a `solid` rail and `joined` pills; the Blob's style is `notch` |
 | `yuzu` | warm yellow `colour`, `glass` surface; Bars get a `glass` rail; the Blob's style is `notch`; Puff at `top-right` |
 

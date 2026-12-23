@@ -52,7 +52,7 @@ pub fn open(id: &str, search: &str, entries: &[ClipEntry], page: &crate::pages::
             children: vec![
                 Node::Spacer(6.0),
                 emblem(icon),
-                Node::text(title).size(TextSize::Subtitle).bold().into(),
+                Node::text(title).size(TextSize::Subtitle).heading().into(),
                 Node::text(hint).tone(Tone::Muted).into(),
                 Node::Spacer(6.0),
             ],

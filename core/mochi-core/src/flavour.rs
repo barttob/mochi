@@ -44,7 +44,6 @@ colour = "#f6d3de"
 surface = "glass"
 radius = 18
 gap = 10
-font = "Segoe UI Variable Display"
 [bar]
 margin = 6
 "##,

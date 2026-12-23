@@ -177,7 +177,7 @@ fn emblem(icon: char) -> Node {
 }
 
 fn heading(icon: char, text: &str, trailing: Option<Node>) -> Node {
-    let title = Node::row([emblem(icon), Node::text(text).size(TextSize::Subtitle).bold().into()]);
+    let title = Node::row([emblem(icon), Node::text(text).size(TextSize::Subtitle).heading().into()]);
     let Some(trailing) = trailing else { return lane(WIDTH, title, Align::Start) };
     controls([lane(202.0, title, Align::Start), lane(WIDTH - 206.0, trailing, Align::End)])
 }

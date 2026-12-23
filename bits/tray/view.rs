@@ -92,7 +92,7 @@ pub fn windows_tray_peek() -> Node {
 pub fn open(id: &str, search: &str, state: &TrayState) -> Node {
     if state.windows_tray {
         return Node::column([
-            Node::text("Crumbs").size(TextSize::Title).bold().into(),
+            Node::text("Crumbs").size(TextSize::Title).heading().into(),
             Node::card(Node::row([
                 tile(Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Accent)),
                 Node::text("Windows' own tray has the icons now").into(),
@@ -107,7 +107,7 @@ pub fn open(id: &str, search: &str, state: &TrayState) -> Node {
     }
     let mut rows = vec![
         Node::Wrap {
-            children: vec![Node::text("Crumbs").size(TextSize::Title).bold().into(), tile(caption(summary(state)))],
+            children: vec![Node::text("Crumbs").size(TextSize::Title).heading().into(), tile(caption(summary(state)))],
             gap: Some(10.0),
         },
         Node::input(search, "Search tray icons", format!("bit.{id}.search"), WIDTH),

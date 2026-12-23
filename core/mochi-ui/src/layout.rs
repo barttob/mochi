@@ -6,6 +6,7 @@
 use mochi_glaze::{Rgba, Scheme, TextSize, Theme};
 
 use crate::draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, RectF};
+use crate::mark::Mark;
 use crate::node::{Align, GroupStyle, ItemState, ListItem, Node, Text, Tone};
 
 /// Padding inside buttons and list items, DIPs.
@@ -80,8 +81,13 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
         Node::Mark { mark, size } => {
             let side = ctx.icon_font(*size).size.min(max_width);
             let rect = RectF::new(0.0, 0.0, side, side);
-            let op = DrawOp::Mark { rect, mark: *mark, colour: ctx.colour(Tone::Normal) };
-            Laid { width: side, height: side, ops: vec![op], hits: Vec::new() }
+            let op = |mark, tone| DrawOp::Mark { rect, mark, colour: ctx.colour(tone) };
+            let mut ops = Vec::with_capacity(2);
+            if *mark == Mark::Mochi {
+                ops.push(op(Mark::MochiGlow, Tone::Accent));
+            }
+            ops.push(op(*mark, Tone::Normal));
+            Laid { width: side, height: side, ops, hits: Vec::new() }
         }
         Node::AppIcon { icon, size } => {
             let side = size.min(max_width);
@@ -315,7 +321,7 @@ fn tail_that_fits(text: &str, width: f32, font: &Font, measure: &dyn Measure) ->
 }
 
 fn lay_text(text: &Text, max_width: f32, ctx: &Ctx) -> Laid {
-    let font = ctx.text_font(text.size, text.bold);
+    let font = if text.heading { Font::heading(ctx.theme, text.size) } else { ctx.text_font(text.size, text.bold) };
     let (natural, height) = ctx.measure.text(&text.text, &font);
     let width = natural.ceil().min(max_width).min(text.max_width.unwrap_or(f32::INFINITY));
     let height = height.ceil();

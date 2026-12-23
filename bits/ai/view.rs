@@ -114,7 +114,7 @@ fn card(mark: Mark, sub: Shown, codex: bool) -> Node {
 pub fn open([codex, claude]: [Shown; 2]) -> Node {
     Node::Column {
         children: vec![
-            Node::text("Subscription usage").size(TextSize::Title).bold().into(),
+            Node::text("Subscription usage").size(TextSize::Title).heading().into(),
             card(Mark::OpenAi, codex, true),
             card(Mark::Claude, claude, false),
         ],

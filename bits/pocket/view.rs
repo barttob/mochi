@@ -107,7 +107,7 @@ pub fn open(id: &str, name: &str, state: &PocketState, page: &crate::pages::Page
             children: vec![
                 Node::Spacer(8.0),
                 Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(icon) },
-                Node::text(EMPTY).size(TextSize::Subtitle).bold().into(),
+                Node::text(EMPTY).size(TextSize::Subtitle).heading().into(),
                 Node::text("Or paste from the clipboard").tone(Tone::Muted).into(),
                 toolbar,
                 Node::Spacer(8.0),

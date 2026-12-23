@@ -62,7 +62,7 @@ fn heat_tone(degrees: i32) -> Tone {
 }
 
 pub fn open(shown: &Shown) -> Node {
-    let title = Node::text("System").size(TextSize::Title).bold().into();
+    let title = Node::text("System").size(TextSize::Title).heading().into();
     let task_manager = Node::button(
         Node::row([
             Node::text("Task Manager").bold().into(),
@@ -148,7 +148,7 @@ fn resource(icon: char, label: &str, percent: u8, detail: Option<String>) -> Nod
     let tone = usage_tone(percent);
     let tile =
         Node::Group { style: GroupStyle::Tile(tone), content: Box::new(Node::icon_sized(icon, TextSize::Body, tone)) };
-    let mut title = vec![tile, Node::text(label).size(TextSize::Subtitle).bold().into()];
+    let mut title = vec![tile, Node::text(label).size(TextSize::Subtitle).heading().into()];
     if let Some(detail) = detail {
         title.push(Node::text(detail).size(TextSize::Caption).tone(Tone::Muted).max_width(144.0).into());
     }

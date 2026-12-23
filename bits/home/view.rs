@@ -27,7 +27,7 @@ pub fn header(greeting: &str, date: &str, time: &str) -> Node {
     let words = WIDTH - 12.0 - clock;
     let greeting = Node::Column {
         children: vec![
-            Node::text(greeting).size(TextSize::Subtitle).bold().max_width(words).into(),
+            Node::text(greeting).size(TextSize::Subtitle).heading().max_width(words).into(),
             Node::text(date).size(TextSize::Caption).tone(Tone::Muted).max_width(words).into(),
         ],
         gap: Some(1.0),

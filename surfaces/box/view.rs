@@ -168,14 +168,15 @@ impl Draw<'_> {
         let line = self.theme.text_size(TextSize::Body) * 1.6;
         let y = main.y + main.h / 2.0 - line;
         let row = |i: f32| RectF::new(main.x, y + i * line, main.w, line);
-        self.text(row(0.0), title, self.font(TextSize::Body, true), p.text, true);
+        self.text(row(0.0), title, Font::heading(self.theme, TextSize::Body), p.text, true);
         self.text(row(1.0), hint, self.font(TextSize::Body, false), p.text_muted, true);
     }
 
     fn heading(&mut self, rect: RectF, text: &str, muted: bool) {
         let p = &self.theme.palette;
         let rect = RectF::new(rect.x + GAP, rect.y, (rect.w - 2.0 * GAP).max(0.0), rect.h);
-        self.text(rect, text, self.font(TextSize::Body, true), if muted { p.text_muted } else { p.text }, false);
+        let colour = if muted { p.text_muted } else { p.text };
+        self.text(rect, text, Font::heading(self.theme, TextSize::Body), colour, false);
     }
 
     fn placed(&mut self, placed: &Placed) {

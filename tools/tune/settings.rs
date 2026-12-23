@@ -17,7 +17,7 @@ use mochi_core::time::LocaleNames;
 use mochi_fresh::update::Manifest;
 use mochi_fresh::{crash, install, update};
 use mochi_glaze::{Palette, Rgba, TextSize, Theme, dominant, templates};
-use mochi_ui::{Align, HitTarget, Laid, ListItem, Measure, Node, Tone, glyph};
+use mochi_ui::{Align, HitTarget, Laid, ListItem, Mark, Measure, Node, Tone, glyph};
 use mochi_windows::fonts::{self, Family};
 use mochi_windows::shell;
 use mochi_windows::window::{Modifiers, Waker};
@@ -1218,8 +1218,8 @@ impl App for Settings {
         let group = |items: &[Section]| Node::List(items.iter().copied().map(section).collect());
         let children = vec![
             Node::row([
-                Node::icon_sized(glyph::SETTINGS, TextSize::Title, Tone::Accent),
-                Node::text("Tune").size(TextSize::Title).bold().into(),
+                Node::Mark { mark: Mark::Mochi, size: TextSize::Title },
+                Node::text("Tune").size(TextSize::Title).heading().into(),
             ]),
             Node::Spacer(4.0),
             Node::input(&self.query, "Search    Ctrl+F", "search", 176.0).on_submit("search-results"),

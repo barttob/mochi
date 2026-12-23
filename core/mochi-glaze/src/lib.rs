@@ -115,6 +115,7 @@ pub struct Theme {
     /// Space between pills and between elements, DIPs.
     pub gap: f32,
     pub font: String,
+    pub heading_font: String,
     /// Font for icons: Segoe Fluent Icons on Windows 11.
     pub icon_font: String,
     /// Body text size, DIPs.
@@ -179,7 +180,8 @@ impl Default for Theme {
             border_width: 0.0,
             radius: 16.0,
             gap: 6.0,
-            font: "Segoe UI Variable Text".into(),
+            font: mochi_core::config::FONT.into(),
+            heading_font: mochi_core::config::HEADING_FONT.into(),
             icon_font: "Segoe Fluent Icons".into(),
             font_size: 13.0,
             motion: true,
