@@ -13,8 +13,8 @@ Optional Bits add running apps, tray icons, quick settings and notifications.
 ![The Bar: the window in front, the Blob at rest, media, processor and memory, clock and power](docs/screenshots/bar.png)
 
 <p>
-<img src="docs/screenshots/blob.png" alt="The Blob at rest, with two live activities, peeking a notification, and open on the media tab" width="38%">
-<img src="docs/screenshots/bits.png" alt="Open looks of the media, calendar, timers, clipboard, Pocket and system Bits" width="60%">
+<img src="docs/screenshots/blob.png" alt="The Blob at rest, with two live activities, peeking a notification, and open on the media tab with its cover" width="30%">
+<img src="docs/screenshots/bits.png" alt="Open looks of the media, calendar, timers, clipboard, Pocket and system Bits" width="68%">
 </p>
 
 ![Puff pop-ups for volume, brightness, battery, Caps Lock, a USB drive and the microphone](docs/screenshots/puff.png)
