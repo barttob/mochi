@@ -6,9 +6,9 @@ mod view;
 
 use mochi_core::events::{ClipEntry, Event, Need};
 use mochi_core::time::LocalTime;
-use mochi_ui::Node;
+use mochi_ui::{Node, glyph};
 
-use crate::bit::{Bit, BitContext, Kind};
+use crate::bit::{Bit, BitContext, Glance, Kind, Tile};
 use crate::options::{OptionError, Options};
 
 pub const KIND: Kind = Kind {
@@ -87,6 +87,18 @@ impl Bit for Clipboard {
 
     fn open(&self) -> Option<Node> {
         Some(view::open(&self.id, &self.search, &self.entries, &self.page))
+    }
+
+    fn glance(&self) -> Vec<Glance> {
+        let line = self.entries.first().map(|entry| match entry.secret {
+            true => view::HIDDEN,
+            false => logic::first_line(&entry.text),
+        });
+        vec![Glance::Tile(Tile {
+            line: line.unwrap_or("Nothing copied yet").into(),
+            idle: line.is_none(),
+            ..Tile::new(glyph::CLIPBOARD, "Clipboard")
+        })]
     }
 
     fn command(&mut self, name: &str, arg: Option<&str>) -> bool {

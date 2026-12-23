@@ -383,8 +383,10 @@ impl Inner {
         if popup.surface.size() != pixels {
             popup.surface.resize(pixels.0, pixels.1)?;
         }
-        let mut ops = std::mem::take(&mut look.ops);
-        ops.extend(DrawOp::border(RectF::new(0.0, 0.0, w / s, h / s), theme.radius, theme));
+        let bounds = RectF::new(0.0, 0.0, w / s, h / s);
+        let mut ops = DrawOp::wash(bounds, theme.radius, theme);
+        ops.append(&mut look.ops);
+        ops.extend(DrawOp::border(bounds, theme.radius, theme));
         self.painter.draw(&popup.surface, &ops, s)?;
 
         let mut wanted = view::targets(&self.state, &look.layout);

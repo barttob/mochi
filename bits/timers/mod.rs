@@ -9,7 +9,7 @@ use mochi_core::events::{Event, Need};
 use mochi_core::time::LocalTime;
 use mochi_ui::{Node, glyph};
 
-use crate::bit::{Activity, Bit, BitContext, Kind, Level};
+use crate::bit::{Activity, Bit, BitContext, Glance, Kind, Level, Tile};
 use crate::options::{OptionError, Options};
 use logic::{Focus, Lengths, Phase, Stopwatch, Timer};
 
@@ -197,6 +197,26 @@ impl Bit for Timers {
             }
             _ => false,
         }
+    }
+
+    fn glance(&self) -> Vec<Glance> {
+        let tile = |icon, title: &str, line: Option<String>, otherwise: &str| {
+            let idle = line.is_none();
+            Glance::Tile(Tile { line: line.unwrap_or_else(|| otherwise.into()), idle, ..Tile::new(icon, title) })
+        };
+        let now = self.now();
+        let timer = self.timer.left(now).map(|left| {
+            let paused = if self.timer.paused() { " · paused" } else { "" };
+            format!("{}{paused}", logic::clock(left))
+        });
+        let focus = self.focus.as_ref().map(|focus| self.focus_labels(focus).0);
+        // The stopwatch takes the place of a timer that is not set, so there are always two.
+        let first = if timer.is_none() && !self.stopwatch.idle() {
+            tile(glyph::STOPWATCH, "Stopwatch", Some(logic::clock(self.stopwatch.elapsed(now))), "")
+        } else {
+            tile(glyph::CLOCK, "Timer", timer, "Start one")
+        };
+        vec![first, tile(glyph::BELL_OFF, "Focus", focus, "Start a session")]
     }
 
     fn focusing(&self) -> bool {

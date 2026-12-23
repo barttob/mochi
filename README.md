@@ -4,16 +4,16 @@ A small, fast desktop shell for Windows 11, written in native Rust. Mochi adds a
 Blob, an island at the top of the screen that grows into media controls, a calendar, timers, clipboard history and
 Pocket, a shelf for files, Pop, a launcher, Flip, a window switcher on Alt+Tab, Box, a start menu on the Win key,
 Spread, every window and desktop at once on Win+Tab, and Snap, zones for windows.
-Optional Bits add running apps, tray icons, quick settings and notifications.
+The Bar has your running apps, tray icons and quick settings, and everything takes its colour from your wallpaper.
 
 > **Alpha.** Mochi hides the Windows taskbar by default and restores it on exit.
 > Run `mochi --show-taskbar` to keep the Windows taskbar alongside Mochi. Expect rough edges, and
 > please [report them](https://github.com/barttob/mochi/issues/new/choose).
 
-![The Bar: the window in front, the Blob at rest, media, processor and memory, clock and power](docs/screenshots/bar.png)
+![The Bar: the launcher, the window in front, the Blob at rest, media, processor and memory, quick settings and the clock](docs/screenshots/bar.png)
 
 <p>
-<img src="docs/screenshots/blob.png" alt="The Blob at rest, with two live activities, peeking a notification, and open on the media tab with its cover" width="30%">
+<img src="docs/screenshots/blob.png" alt="The Blob at rest, with two live activities, peeking a notification, and open on the home tab" width="30%">
 <img src="docs/screenshots/bits.png" alt="Open looks of the media, calendar, timers, clipboard, Pocket and system Bits" width="68%">
 </p>
 
@@ -26,7 +26,8 @@ Optional Bits add running apps, tray icons, quick settings and notifications.
 - **Bar** with Bits: the window in front, media, processor/memory/network, clock with a calendar, power, and your
   own Bits fed by a command, a file or a web address.
 - **[AI usage](docs/config.md#ai)** shows subscription usage and resets for Codex and Claude Code.
-- **Blob**: activities side by side (music, timers, reminders), short notifications, and tabs for media with lyrics
+- **Blob**: the date and time, activities side by side (music, timers, reminders) and short notifications. It opens on
+  your day at a glance: the song, this week, timers, clipboard and Pocket, with tabs for media with lyrics
   and output devices, a calendar with ICS feeds and plain-words reminders ("call Ana tomorrow 5pm"), timers and
   focus sessions, clipboard history with search and pins, and Pocket.
 - **Pocket**: drag files, text, links and pictures onto the Blob, and drag them out again, in named pockets.

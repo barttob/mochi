@@ -651,21 +651,32 @@ impl Inner {
         self.tabs().iter().position(|&i| self.entries[i].id == id)
     }
 
+    /// Whether the home tab is the chosen one.
+    fn at_home(&self) -> bool {
+        self.tabs().get(self.tab).is_some_and(|&i| self.entries[i].kind == mochi_bits::home::KIND.name)
+    }
+
     /// Tells the shown tab's Bit its open look is being opened, so it can reset what it shows, and refreshes its
-    /// services' data when it asks for that.
+    /// services' data when it asks for that. The home tab shows something of every tab, so all of them are told.
     fn opening(&mut self) {
-        let Some(&index) = self.tabs().get(self.tab) else { return };
-        let entry = &mut self.entries[index];
-        let event = Event::Command(Invocation::new(format!("bit.{}.open", entry.id)));
-        entry.bit.update(&event);
-        if entry.bit.refresh_on_open() {
-            let refresh = Action::command(format!("bit.{}.refresh", entry.id));
-            self.emit(Outgoing::Action(refresh));
+        let tabs = self.tabs();
+        let shown = if self.at_home() { tabs } else { tabs.get(self.tab).copied().into_iter().collect() };
+        for index in shown {
+            let entry = &mut self.entries[index];
+            let event = Event::Command(Invocation::new(format!("bit.{}.open", entry.id)));
+            entry.bit.update(&event);
+            if entry.bit.refresh_on_open() {
+                let refresh = Action::command(format!("bit.{}.refresh", entry.id));
+                self.emit(Outgoing::Action(refresh));
+            }
         }
     }
 
-    /// Opens on `tab` (or the last one shown); `by_hover` opens without taking keyboard focus.
+    /// Opens on `tab`, else on the tab of the Bit shown at rest, else on the last one shown; `by_hover` opens without
+    /// taking keyboard focus.
     fn open_at(&mut self, tab: Option<usize>, by_hover: bool) {
+        let resting = || self.rest.filter(|_| !self.open).and_then(|rest| self.tabs().iter().position(|&i| i == rest));
+        let tab = tab.or_else(resting);
         let Some(island) = &self.island else { return };
         if !by_hover && (!self.open || self.by_hover) {
             self.previous = toplevel::foreground().filter(|w| *w != island.window.id());
@@ -767,6 +778,13 @@ impl Inner {
                 }
                 let content = match (item, bit) {
                     (Some(look), _) => look,
+                    (None, Some(bit)) if self.at_home() => {
+                        let cards = tabs.iter().flat_map(|&i| {
+                            let entry = &self.entries[i];
+                            entry.bit.glance().into_iter().map(|card| (entry.id.clone(), card))
+                        });
+                        mochi_bits::home::with_cards(bit.open().unwrap_or(Node::Spacer(0.0)), cards)
+                    }
                     (None, Some(bit)) => {
                         bit.open().unwrap_or_else(|| view::without_open_look(bit.closed(), bit.tooltip()))
                     }
@@ -858,6 +876,10 @@ impl Inner {
             drag.preview(&self.laid, &mut ops, offset, &self.theme);
         }
         ops.extend(view::rim(self.rim, self.radius, mode, self.pointer_inside, &self.theme));
+        // A closed notch stays as black as the edge of the screen it hangs from.
+        if mode == Mode::Open || !self.island.as_ref().is_some_and(|i| i.placement.is_notch()) {
+            ops.splice(0..0, DrawOp::wash(self.rim, self.radius, &self.theme));
+        }
         if let Some(rect) = self.viewport.thumb(self.offset.0 + self.laid.width + 5.0) {
             ops.push(DrawOp::Fill { rect, radius: 1.5, colour: self.theme.palette.text_muted });
         }

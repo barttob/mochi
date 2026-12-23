@@ -9,6 +9,7 @@ use mochi_ui::{Align, Node, Tone, glyph};
 
 use super::logic;
 use super::lyrics::{self, Lyrics};
+use crate::home::CARD;
 use crate::lane;
 
 /// Leave room for the player card and open panel insets.
@@ -68,6 +69,58 @@ pub fn live(state: &MediaState, moving: bool) -> Node {
         row.push(bars(state, 14.0));
     }
     Node::Row { children: row, gap: Some(8.0) }
+}
+
+/// The home tab's card: the cover, title and artist, the transport buttons, and how far the track is.
+pub fn glance(id: &str, state: &MediaState, position: Option<u64>) -> Node {
+    const SMALL: f32 = 44.0;
+    let buttons: Vec<Node> =
+        logic::buttons(state).into_iter().map(|(g, label, action)| Node::icon_button(g, label, action)).collect();
+    // An icon button with a body-sized glyph is 35 DIPs wide.
+    let room = CARD - 16.0 - SMALL - 10.0 - 35.0 * buttons.len() as f32;
+    let (title, artist) = (state.title.trim(), state.artist.trim());
+    let headline = if title.is_empty() { logic::label(state) } else { title.into() };
+    let mut words = vec![Node::text(headline).bold().max_width(room).into()];
+    if !title.is_empty() && !artist.is_empty() {
+        words.push(Node::text(artist).size(TextSize::Caption).tone(Tone::Muted).max_width(room).into());
+    }
+    let note = lane(SMALL, Node::icon_sized(glyph::MUSIC, TextSize::Title, Tone::Accent), Align::Centre);
+    let song = Node::Row {
+        children: vec![
+            cover(state, SMALL, 8.0, note),
+            lane(room, Node::Column { children: words, gap: Some(1.0), align: Align::Start }, Align::Start),
+        ],
+        gap: Some(10.0),
+    };
+    let open = Action::Command(Invocation::with_arg("blob.tab", id));
+    let mut top = vec![Node::button(song, logic::label(state), open)];
+    top.extend(buttons);
+    let mut rows = vec![Node::Row { children: top, gap: Some(0.0) }];
+    if let (Some(value), Some(duration)) = (logic::seek_fraction(state, position), state.duration_ms) {
+        let time = |ms, align| {
+            let text = Node::text(mochi_ui::controls::clock(ms)).size(TextSize::Caption).tone(Tone::Muted);
+            lane(44.0, text.max_width(44.0).into(), align)
+        };
+        rows.push(Node::Row {
+            children: vec![
+                time(position.unwrap_or(0).min(duration), Align::Start),
+                Node::progress(value, CARD - 16.0 - 88.0),
+                time(duration, Align::End),
+            ],
+            gap: Some(0.0),
+        });
+    }
+    let card =
+        Node::card(lane(CARD, Node::Column { children: rows, gap: Some(4.0), align: Align::Centre }, Align::Centre));
+    match colour(state) {
+        Some(colour) => Node::Glow {
+            content: Box::new(card),
+            colour: colour.with_alpha(GLOW_ALPHA),
+            centre: (SMALL, SMALL * 0.8),
+            reach: GLOW * 0.8,
+        },
+        None => card,
+    }
 }
 
 fn music_tile() -> Node {

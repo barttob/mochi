@@ -12,7 +12,7 @@ use mochi_core::events::{Event, Need, Reminder, Source};
 use mochi_core::time::{LocalTime, LocaleNames};
 use mochi_ui::Node;
 
-use crate::bit::{Activity, Bit, BitContext, Click, Kind, Level, Response};
+use crate::bit::{Activity, Bit, BitContext, Click, Glance, Kind, Level, Response};
 use crate::options::{OptionError, Options};
 use config::Config;
 use logic::{DAY, Date};
@@ -94,7 +94,7 @@ struct Calendar {
     /// Soonest first.
     reminders: Vec<Reminder>,
     feeds: Vec<Feed>,
-    /// Occurrences in the shown month and the next two days, soonest first.
+    /// Occurrences in the shown month and the week either side of today, soonest first.
     items: Vec<Item>,
     /// The reminder field's text.
     draft: String,
@@ -134,7 +134,7 @@ impl Calendar {
         }
     }
 
-    /// Recomputes `items` from the feeds for the shown month and the next two days.
+    /// Recomputes `items` from the feeds for the shown month and the week either side of today.
     fn expand(&mut self) {
         self.items.clear();
         let Some(now) = self.now else { return };
@@ -250,6 +250,17 @@ impl Calendar {
         }
         entries.sort_by_key(|(order, _)| *order);
         entries.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    /// `Wednesday 16 December`.
+    fn heading(&self, day: Date, now: &LocalTime) -> String {
+        let weekday = usize::from(logic::midnight(day, now).weekday % 7);
+        format!("{} {} {}", self.locale.days[weekday], day.2, self.locale.months[usize::from(day.1 - 1)])
+    }
+
+    /// What the reminder field's text would make, while it has some.
+    fn preview(&self, now: &LocalTime) -> Option<(String, bool)> {
+        (!self.draft.trim().is_empty()).then(|| logic::preview(&self.draft, now, &self.locale))
     }
 
     /// The next thing today: `11:00 Design review`.
@@ -381,24 +392,31 @@ impl Bit for Calendar {
             marked,
             locale: &self.locale,
         };
-        let day = self.selected.map(|day| {
-            let date = logic::midnight(day, &now);
-            let heading = format!(
-                "{} {} {}",
-                self.locale.days[usize::from(date.weekday % 7)],
-                day.2,
-                self.locale.months[usize::from(day.1 - 1)]
-            );
-            (heading, self.day_entries(day, &now))
-        });
+        let day = self.selected.map(|day| (self.heading(day, &now), self.day_entries(day, &now)));
         let problems: Vec<String> = self
             .feeds
             .iter()
             .enumerate()
             .filter_map(|(n, f)| f.error.as_ref().map(|e| format!("Calendar {}: {e}", n + 1)))
             .collect();
-        let preview = (!self.draft.trim().is_empty()).then(|| logic::preview(&self.draft, &now, &self.locale));
-        Some(view::open(&month, day, &problems, &self.draft, preview))
+        Some(view::open(&month, day, &problems, &self.draft, self.preview(&now)))
+    }
+
+    fn glance(&self) -> Vec<Glance> {
+        let (Some(now), Some(today)) = (self.now, self.today()) else { return Vec::new() };
+        let this_week = logic::week(today, self.locale.first_weekday, &now);
+        let chosen = self.selected.filter(|day| this_week.contains(day)).unwrap_or(today);
+        let week = this_week.iter().enumerate().map(|(i, &date)| view::WeekDay {
+            date,
+            name: self.locale.days_short[(usize::from(self.locale.first_weekday) + i) % 7].clone(),
+            today: date == today,
+            selected: date == chosen,
+            marked: !self.day_entries(date, &now).is_empty(),
+        });
+        let heading = if chosen == today { "Today".into() } else { self.heading(chosen, &now) };
+        let entries = self.day_entries(chosen, &now);
+        let card = view::glance(&self.id, heading, week.collect(), entries, &self.draft, self.preview(&now));
+        vec![Glance::Wide(card)]
     }
 
     fn tooltip(&self) -> Option<String> {
@@ -529,6 +547,23 @@ mod tests {
         bit.command("previous_month", None);
         assert!(bit.update(&Event::Command(Invocation::new("bit.calendar.open"))));
         assert!(bit.open().unwrap().texts().contains(&"December 2026"));
+    }
+
+    #[test]
+    fn the_home_card_follows_the_day_chosen_this_week() {
+        let mut bit = linked();
+        let card = |bit: &dyn Bit| match bit.glance().remove(0) {
+            Glance::Wide(node) => node,
+            other => panic!("{other:?}"),
+        };
+        let today = card(bit.as_ref());
+        assert!(today.texts().contains(&"Today") && today.texts().contains(&"Design review"));
+        assert!(today.texts().contains(&"14") && today.texts().contains(&"20"), "Monday to Sunday");
+        assert!(bit.command("day", Some("2026-12-18")));
+        let friday = card(bit.as_ref());
+        assert!(friday.texts().contains(&"Friday 18 December") && friday.texts().contains(&"Buy wrapping paper"));
+        bit.command("day", Some("2027-02-03"));
+        assert!(card(bit.as_ref()).texts().contains(&"Today"), "another week's day is for the calendar's own tab");
     }
 
     #[test]

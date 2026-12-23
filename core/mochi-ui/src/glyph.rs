@@ -1,6 +1,7 @@
 //! Icon glyphs in Segoe Fluent Icons (Windows 11), by meaning.
 
 pub const POWER: char = '\u{E7E8}';
+pub const HOME: char = '\u{E80F}';
 pub const LOCK: char = '\u{E72E}';
 pub const SLEEP: char = '\u{E708}';
 pub const RESTART: char = '\u{E777}';

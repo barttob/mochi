@@ -13,6 +13,7 @@ pub mod clipboard;
 pub mod clock;
 pub mod custom;
 pub mod desktops;
+pub mod home;
 pub mod launcher;
 pub mod media;
 pub mod pings;
@@ -26,7 +27,7 @@ pub mod timers;
 pub mod tray;
 pub mod window;
 
-pub use bit::{Activity, Bit, BitContext, Click, Kind, Level, Response};
+pub use bit::{Activity, Bit, BitContext, Click, Glance, Kind, Level, Response, Tile};
 
 /// Reserve a column without adding height or stretching the content's own hit targets.
 fn lane(width: f32, content: mochi_ui::Node, align: mochi_ui::Align) -> mochi_ui::Node {
@@ -47,6 +48,7 @@ pub const KINDS: &[Kind] = &[
     timers::KIND,
     clipboard::KIND,
     pocket::KIND,
+    home::KIND,
     calendar::KIND,
     tasks::KIND,
     tray::KIND,

@@ -1,7 +1,7 @@
 //! The clock Bit: the time and date in a Windows picture, with a month calendar when open.
 
 mod config;
-mod logic;
+pub(crate) mod logic;
 mod view;
 
 use mochi_core::events::{Event, Need};

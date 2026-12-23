@@ -31,7 +31,7 @@ pub fn layout(node: &Node, max_width: f32, theme: &Theme, measure: &dyn Measure)
 }
 
 /// `colour` as light behind text: never so bright on a dark surface, or so dark on a light one, that words get lost.
-fn soft(colour: Rgba, scheme: Scheme) -> Rgba {
+pub(crate) fn soft(colour: Rgba, scheme: Scheme) -> Rgba {
     const BRIGHTEST: f32 = 160.0;
     match scheme {
         Scheme::Dark => {
@@ -384,7 +384,7 @@ fn group_pad(style: GroupStyle, max_width: f32) -> f32 {
         GroupStyle::Card => 10.0,
         GroupStyle::Segments => 3.0,
         GroupStyle::Tile(_) => 6.0,
-        GroupStyle::Raised => 0.0,
+        GroupStyle::Raised | GroupStyle::Cell => 0.0,
     };
     pad.min(max_width / 2.0)
 }
@@ -393,8 +393,11 @@ fn frame(out: &mut Laid, rect: RectF, style: GroupStyle, ctx: &Ctx) {
     let theme = ctx.theme;
     let p = theme.palette;
     let (radius, colour) = match style {
+        // Without an outline the fill alone has to set a card apart.
+        GroupStyle::Card if theme.border_width == 0.0 => (button_radius(theme), p.raised.with_alpha(20)),
         GroupStyle::Card => (theme.radius * 1.2, p.raised.with_alpha(10)),
         GroupStyle::Segments => (theme.radius * 0.9, p.raised.with_alpha(16)),
+        GroupStyle::Cell => (button_radius(theme), p.raised.with_alpha(20)),
         GroupStyle::Raised => (button_radius(theme), p.raised),
         GroupStyle::Tile(tone) => (theme.radius, ctx.colour(tone).with_alpha(28)),
     };
@@ -520,6 +523,25 @@ pub(crate) mod tests {
             assert!(laid.ops.iter().any(|op| matches!(op, DrawOp::Bars { moving, .. } if *moving == motion)));
         }
         assert_eq!(soft(Rgba::rgb(0, 0, 0), Scheme::Dark), Rgba::rgb(0, 0, 0));
+    }
+
+    #[test]
+    fn the_wash_stays_in_its_panel_and_is_as_bright_from_a_dark_wallpaper() {
+        let panel = RectF::new(4.0, 4.0, 200.0, 28.0);
+        let light = |wash| DrawOp::wash(panel, 14.0, &Theme { wash, ..Theme::default() });
+        assert!(light(None).is_empty());
+        let (dark, bright) = (Rgba::rgb(10, 30, 40), Rgba::rgb(60, 180, 240));
+        let ops = light(Some([dark, bright]));
+        let colours: Vec<_> = ops
+            .iter()
+            .map(|op| {
+                let DrawOp::Glow { colour, within, .. } = op else { panic!("{op:?}") };
+                assert_eq!(*within, Some((panel, 14.0)));
+                colour.with_alpha(255)
+            })
+            .collect();
+        assert_eq!(colours, [Rgba::rgb(40, 120, 160); 2]);
+        assert_eq!(light(Some([Rgba::rgb(0, 0, 0); 2])).len(), 2, "a black wallpaper gives no colour, and no error");
     }
 
     #[test]

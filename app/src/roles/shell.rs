@@ -29,7 +29,7 @@ use mochi_core::profile::{self, Profile, Situation};
 use mochi_core::snap::Dir;
 use mochi_core::time::LocaleNames;
 use mochi_flip::Flip;
-use mochi_glaze::{Rgba, Theme, dominant};
+use mochi_glaze::{Rgba, Theme, dominants};
 use mochi_pop::Pop;
 use mochi_puff::Puff;
 use mochi_services::Services;
@@ -77,8 +77,8 @@ struct Controller {
     /// Hands results of background work (update checks) back to this thread as events.
     sink: mochi_services::Sink,
     events: Receiver<Event>,
-    wallpaper_tx: Sender<Rgba>,
-    wallpaper_rx: Receiver<Rgba>,
+    wallpaper_tx: Sender<[Rgba; 2]>,
+    wallpaper_rx: Receiver<[Rgba; 2]>,
     config_path: PathBuf,
     config: Option<Config>,
     /// The mochi.toml text last applied, to skip saves that change nothing.
@@ -275,8 +275,8 @@ impl Controller {
                     }
                 }
             }
-            while let Ok(colour) = self.wallpaper_rx.try_recv() {
-                self.system.wallpaper = Some(colour);
+            while let Ok(colours) = self.wallpaper_rx.try_recv() {
+                self.system.wallpaper = Some(colours);
                 self.retheme(false);
             }
             let mut outgoing = self.host.take_outgoing();
@@ -598,8 +598,8 @@ impl Controller {
         let tx = self.wallpaper_tx.clone();
         let waker: Waker = self.window.waker();
         std::thread::spawn(move || {
-            if let Some(colour) = colours::wallpaper_pixels().and_then(|pixels| dominant(&pixels))
-                && tx.send(colour).is_ok()
+            if let Some(colours) = colours::wallpaper_pixels().and_then(|pixels| dominants(&pixels))
+                && tx.send(colours).is_ok()
             {
                 waker.wake();
             }

@@ -3,7 +3,7 @@
 use mochi_core::command::Action;
 use mochi_core::drag::Drag;
 use mochi_core::events::{IconRef, Picture};
-use mochi_glaze::{Rgba, Theme};
+use mochi_glaze::{Rgba, Scheme, Theme};
 
 /// A rectangle in DIPs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -94,6 +94,26 @@ pub fn bars(rect: RectF, moving: bool) -> impl Iterator<Item = (RectF, f32)> {
 }
 
 impl DrawOp {
+    /// The theme's light on a panel, to draw under everything else on it; empty when the theme has none. Small
+    /// panels are lit evenly, large ones from two corners.
+    pub fn wash(bounds: RectF, radius: f32, theme: &Theme) -> Vec<Self> {
+        let Some([first, second]) = theme.wash else { return Vec::new() };
+        let (strong, faint) = match theme.palette.scheme {
+            Scheme::Dark => (96, 72),
+            Scheme::Light => (80, 60),
+        };
+        let light = |x: f32, y: f32, wide: f32, high: f32, colour: Rgba, alpha: u8| {
+            let (rx, ry) = ((bounds.w * wide).max(80.0), (bounds.h * high).max(60.0));
+            let rect = RectF::new(bounds.x + bounds.w * x - rx, bounds.y + bounds.h * y - ry, 2.0 * rx, 2.0 * ry);
+            // A dark wallpaper gives as much light as a bright one, in its own hue.
+            let most = f32::from(colour.r.max(colour.g).max(colour.b).max(1));
+            let lit = |v: u8| (f32::from(v) * 255.0 / most).round() as u8;
+            let colour = Rgba::rgb(lit(colour.r), lit(colour.g), lit(colour.b));
+            let colour = crate::layout::soft(colour, theme.palette.scheme).with_alpha(alpha);
+            Self::Glow { rect, colour, within: Some((bounds, radius)) }
+        };
+        vec![light(0.2, 0.0, 0.85, 0.7, first, strong), light(1.0, 1.0, 0.8, 0.65, second, faint)]
+    }
     /// Place the entire decorative stroke inside the fill, including at rounded corners.
     /// A zero-width Direct2D stroke is a hairline, so omit disabled borders altogether.
     pub fn border(bounds: RectF, radius: f32, theme: &Theme) -> Option<Self> {

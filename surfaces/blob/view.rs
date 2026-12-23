@@ -19,6 +19,7 @@ pub struct Tab<'a> {
 
 fn icon(kind: &str) -> char {
     match kind {
+        "home" => glyph::HOME,
         "media" => glyph::MUSIC,
         "clock" => glyph::CLOCK,
         "calendar" => glyph::CALENDAR,

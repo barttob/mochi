@@ -20,3 +20,4 @@ to check the hook and reinstalls it every 30 s (decision 0003).
 | 2026-12-16 | 6713994-dirty | `shell` (defaults: Bar, Blob with Media, Calendar, Timers, Clipboard) | 15.5 MB | 0.010 % | 1.21 MB | 398 ms |
 | 2026-12-16 | 4d0994a-dirty | `shell` (defaults: Bar, Blob with Media, Calendar, Timers, Clipboard, Pocket) | 15.9 MB | 0.010 % | 1.28 MB | 710 ms |
 | 2026-12-17 | 4d0994a-dirty | `shell` (defaults: Bar, Blob with five tabs, Puff with the volume keys) | 16.3 MB | 0.026 % | 1.34 MB | 583 ms |
+| 2026-12-23 | 35965c8-dirty | `shell` (defaults: Bar with tasks, tray and status on two screens, Blob with home, Puff, Pop, Flip, Box, Spread, Snap) | 27.5 MB | 0.036 % | 3.41 MB | 910 ms |

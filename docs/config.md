@@ -15,8 +15,9 @@ One table per Bar. Without any, there is one Bar called `main` with the defaults
 | --- | --- | --- |
 | `edge` | `"top"` | `top`, `bottom`, `left`, `right` |
 | `screens` | `"all"` | `all` shows the Bar on every monitor; `main` shows it only on the Windows primary monitor. In Tune, choose **Bar layout → Bar monitors → Main only**. |
-| `left`, `centre`, `right` | `["window"]`, `["blob"]`, `["system", "clock", "power"]` | Bit ids, and `blob` for the Blob's place |
+| `left`, `centre`, `right` | `["launcher", "tasks"]`, `["blob"]`, `["tray", "system", "status", "clock"]` | Bit ids, and `blob` for the Blob's place |
 | `rail` | `"transparent"` | `transparent`, `solid`, `glass`: what is drawn behind the whole Bar |
+| `pills` | `"separate"` | `separate` gives each Bit a pill of its own; `joined` puts the Bits of a zone in one pill with fine dividers |
 | `reserve` | `true` | `true` keeps maximised windows out of the Bar's space; `false` lets them go under it |
 | `thickness` | `36` | Height on top and bottom Bars, width on side Bars, in DIPs (24 to 96) |
 | `max_width` | `0` | Top and bottom Bars: `0` for full width, or 320 to 32768 DIPs |
@@ -28,7 +29,8 @@ screens. On narrower screens it uses the space between the margins. Oversized ic
 the Bar's thickness. If the zones would overlap, Bits and gaps shrink together, keeping the Blob's width.
 With `reserve = true`, Windows still reserves a strip across the whole screen.
 
-Bits in the same zone share a background with fine dividers. Each still has its own click target and keyboard stop.
+With `pills = "joined"`, or with `gap = 0` under `[glaze]`, Bits in the same zone share a background with fine
+dividers. Each still has its own click target and keyboard stop.
 On a left or right Bar, a pill's content is stacked instead of laid out in a row.
 
 ## `[blob]`
@@ -37,7 +39,7 @@ Put `"blob"` in any zone of one Bar to enable the Blob on the main screen. On a 
 zone. With a left or right Bar it stays horizontal, centred at the top or bottom of the screen without leaving a gap
 in the Bar. If the taskbar occupies that edge, the Blob sits just inside it. Choose **Style → Blob edge** in
 Tune or set `edge` under `[blob]`. Leave `"blob"` out of every zone
-to switch it off. It rests (the line, or a Bit's Bar look),
+to switch it off. It rests (the date and time, another Bit's Bar look, or the line),
 shows up to two activities side by side while something runs (a song playing, a Custom Bit with `live`), peeks for a
 moment when something happens, and opens into its Bits as tabs.
 
@@ -46,15 +48,16 @@ moment when something happens, and opens into its Bits as tabs.
 | `style` | `"pill"` | `pill` floats in the gap; `notch` hangs from the screen edge; `hidden` stays out of sight until the pointer touches the edge, a peek arrives or it is opened |
 | `surface` | `"black"` | `black` is plain black without a border, whatever `[glaze]` says; `glaze` takes its colour, glass and border. `[glaze.blob]` changes either: `border_width = 1` brings a border back, `tint_opacity = 60` makes smoked glass |
 | `edge` | `"top"` | `top` or `bottom` when the Bar is on the left or right. A horizontal Bar always sets the Blob's edge. |
-| `bits` | `["media", "calendar", "timers", "clipboard", "pocket"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
-| `rest` | `"line"` | `line` marks the tab that will reopen with its icon and an elongated dot when space allows. Set a Bit id instead to show its Bar look. |
+| `bits` | `["home", "media", "calendar", "timers", "clipboard", "pocket"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
+| `rest` | `"home"` | A Bit id shows that Bit's Bar look; `home` shows the date and time. `line` marks the tab that will reopen with its icon and an elongated dot when space allows. |
 | `width` | `160` | 60 to 400 DIPs: the Blob at rest, and the gap the Bar keeps |
 | `priority` | `[]` | Bit ids from `bits` whose activities win, first first; the rest go by how much each matters (an alert, then something running, then a song), then tab order |
 | `mute` | `[]` | Bit ids from `bits` whose activities and peeks never show |
 | `peek` | `"4s"` | how long a peek stays, `1s` to `60s` |
 | `open_on_hover` | `false` | `true` opens the Blob when the pointer rests on it and closes it shortly after the pointer leaves, unless clicked |
 
-Click the Blob, or press the `blob.open` shortcut (Win+Alt+O), to open it; click an activity or a peek to open its
+Click the Blob, or press the `blob.open` shortcut (Win+Alt+O), to open it on the tab of the Bit shown at rest (with
+`rest = "line"`, on the last tab); click an activity or a peek to open its
 Bit's tab. The tabs are the icons at the top left; the open one shows its name. Open, Ctrl+Tab and Ctrl+Shift+Tab switch tabs, Tab and the arrows move between controls, Enter or Space
 clicks, and the close button, Escape or a click elsewhere closes it. Middle click on a song plays or pauses it. Peeks that arrive
 while the Blob is open are dropped. Use the wheel to scroll a long tab, or Tab to bring the next control into view.
@@ -426,14 +429,14 @@ that colour for contrast. This also applies to the colours exported from Tune.
 
 | Option | Default | Values |
 | --- | --- | --- |
-| `colour` | `"system"` | `system` (Windows dark or light mode), `dark`, `light`, `accent`, `wallpaper`, `"#rrggbb"`. Accent and wallpaper colours tint the Windows light or dark background and highlight controls. A hex colour sets the shell background directly; Tune uses it as a tint. |
+| `colour` | `"wallpaper"` | `wallpaper`, `accent`, `system` (Windows dark or light mode), `dark`, `light`, `"#rrggbb"`. Wallpaper and accent give nearly black surfaces (nearly white in Windows' light mode), lit in that colour, with controls in a clear version of it. A hex colour sets the shell background directly; Tune uses it as a tint. |
 | `surface` | `"glass"` | `glass`, `solid`, `transparent`: what pills and popovers are made of |
 | `blur` | `18` | 0 to 60 DIPs of extra blur over Windows' glass backdrop |
-| `tint_opacity` | `68` | 0 to 100 percent of the surface colour over glass; 100 is opaque |
-| `border_width` | `1` | 0 to 4 DIPs, including fractional widths; 0 hides decorative borders |
+| `tint_opacity` | `84` | 0 to 100 percent of the surface colour over glass; 100 is opaque |
+| `border_width` | `0` | 0 to 4 DIPs, including fractional widths; 0 hides decorative borders |
 | `border_opacity` | `18` | 0 to 100 percent; 0 hides decorative borders |
 | `border_colour` | `"auto"` | `auto` (white on dark, black on light), `accent`, `white`, `black` or `"#rrggbb"` |
-| `radius` | `10` | 0 to 48 DIPs |
+| `radius` | `16` | 0 to 48 DIPs |
 | `gap` | `6` | 0 to 32 DIPs between pills |
 | `font` | `"Segoe UI Variable Text"` | any installed font family |
 | `font_size` | `13` | 9 to 24 DIPs |
@@ -445,6 +448,9 @@ unavailable, Mochi uses the system backdrop. Solid panels ignore both glass sett
 
 Borders apply to the Bar rail and Bit groups, popovers, cards, text fields, the Blob, Puff and Pop.
 Keyboard focus rings stay visible with borders off. The Blob uses the accent colour for hover and peeks.
+
+`wallpaper` and `accent` light every panel in that colour, from two corners. The wallpaper gives two colours when it
+has two that stand out. The Blob is lit too, except a closed notch.
 
 Override `blur`, `tint_opacity`, `border_width`, `border_opacity` and `border_colour` independently.
 Each omitted value follows `[glaze]`, not the Bar underneath. Set `border_width = 0` to hide just one border.
@@ -507,10 +513,10 @@ flavour = "kuro"
 
 | Flavour | What it changes |
 | --- | --- |
-| `mochi` | nothing: Windows' colours and glass pills (the default) |
+| `mochi` | nothing: nearly black glass lit by your wallpaper (the default) |
 | `matcha` | deep green `colour`, `solid` surface, radius 14; Bars get a `solid` rail |
 | `sakura` | pale pink `colour`, `glass` surface, radius 18, gap 10, font Segoe UI Variable Display; Bars get margin 6 |
-| `kuro` | `dark` colour, `solid` surface, radius 4, gap 3; Bars get a `solid` rail; the Blob's style is `notch` |
+| `kuro` | `dark` colour, `solid` surface, radius 4, gap 3; Bars get a `solid` rail and `joined` pills; the Blob's style is `notch` |
 | `yuzu` | warm yellow `colour`, `glass` surface; Bars get a `glass` rail; the Blob's style is `notch`; Puff at `top-right` |
 
 Settings are laid in this order, each over the one before: the defaults, the flavour, your own mochi.toml, then the
@@ -676,6 +682,18 @@ DAILY, WEEKLY (BYDAY), MONTHLY and YEARLY rules with INTERVAL, COUNT, UNTIL and 
 the first time.
 
 **Online:** each link is fetched every `every`. Nothing is fetched without links.
+
+### home
+
+No options. The Blob's first tab: a greeting, the date and the time, over a card from each other tab that has one:
+
+- **media**: the song with its cover, transport buttons and how far it is, while there is one;
+- **calendar**: this week, the chosen day's first three events and reminders, and the reminder field;
+- **timers**: the timer (or the stopwatch, while it has time on it and no timer is set) and the focus session;
+- **clipboard**, **pocket** and **pings**: the newest entry, and how many Pocket and Pings hold.
+
+Click a card to open its tab. The cards are in the order of the tabs, and a tab you switch off takes its card with it.
+At rest home shows the date and time. It works only in the Blob; on a Bar, use `clock`.
 
 ### timers
 

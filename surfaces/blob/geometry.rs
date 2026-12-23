@@ -10,7 +10,7 @@ use crate::logic::Mode;
 
 /// Widest and tallest the Blob gets, DIPs: its window is this big and a margin more, and empty where the shape is not.
 pub const MAX_WIDTH: f32 = 560.0;
-pub const MAX_HEIGHT: f32 = 560.0;
+pub const MAX_HEIGHT: f32 = 620.0;
 /// Corner radius of the Blob when it is taller than a pill, DIPs.
 pub const OPEN_RADIUS: f32 = 24.0;
 /// Corner radius of a notch no taller than the Bar, DIPs.

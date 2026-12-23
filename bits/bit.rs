@@ -57,6 +57,32 @@ pub struct Activity {
     pub level: Level,
 }
 
+/// What a Bit says at a glance on the Blob's home tab.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Glance {
+    /// A small card; a click on it opens the Bit's tab.
+    Tile(Tile),
+    /// A card of the Bit's own, as wide as the tab.
+    Wide(Node),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    pub icon: char,
+    pub title: String,
+    /// A word or two at the right of the title, such as a count.
+    pub note: String,
+    pub line: String,
+    /// `line` says that nothing is going on.
+    pub idle: bool,
+}
+
+impl Tile {
+    pub fn new(icon: char, title: &str) -> Self {
+        Self { icon, title: title.into(), note: String::new(), line: String::new(), idle: false }
+    }
+}
+
 /// A widget. Bits hold only plain data and never call Windows: services feed them `Event`s, and the host turns
 /// their `Node`s into pixels and their `Action`s into effects.
 pub trait Bit: Send {
@@ -111,6 +137,11 @@ pub trait Bit: Send {
     /// returned true; a Bit hands each peek out only once.
     fn take_peek(&mut self) -> Option<Activity> {
         None
+    }
+
+    /// Its cards on the Blob's home tab, while it is one of the Blob's tabs.
+    fn glance(&self) -> Vec<Glance> {
+        Vec::new()
     }
 
     /// Whether the user is in a focus session's focus phase (the Timers Bit), so other Bits keep quiet: the

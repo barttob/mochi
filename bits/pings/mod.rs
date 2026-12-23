@@ -9,9 +9,9 @@ use std::collections::HashSet;
 
 use mochi_core::events::{Event, Need, Ping, PingRule, PingsAccess, PingsState};
 use mochi_core::time::LocalTime;
-use mochi_ui::Node;
+use mochi_ui::{Node, glyph};
 
-use crate::bit::{Activity, Bit, BitContext, Kind, Level};
+use crate::bit::{Activity, Bit, BitContext, Glance, Kind, Level, Tile};
 use crate::options::{OptionError, Options};
 
 use self::logic::Quiet;
@@ -192,6 +192,23 @@ impl Bit for Pings {
             history_limit: self.history_limit,
         };
         Some(view::open(&look, self.page))
+    }
+
+    fn glance(&self) -> Vec<Glance> {
+        let groups = logic::groups(&self.state.pings, &self.state.rules, "");
+        let newest = groups.first().map(|group| (logic::app_name(group.app_name), group.pings[0]));
+        let line = match newest {
+            Some((app, ping)) if ping.title.trim().is_empty() => app.to_string(),
+            Some((app, ping)) => format!("{app}: {}", ping.title.trim()),
+            None if self.state.access != PingsAccess::Allowed => "No access yet".into(),
+            None => "Nothing new".into(),
+        };
+        let note = match logic::count(&self.state.pings, &self.state.rules) {
+            0 => String::new(),
+            n => n.to_string(),
+        };
+        let icon = if self.quiet().is_some() { glyph::BELL_OFF } else { glyph::BELL };
+        vec![Glance::Tile(Tile { note, line, idle: newest.is_none(), ..Tile::new(icon, "Pings") })]
     }
 
     fn tooltip(&self) -> Option<String> {

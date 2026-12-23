@@ -12,10 +12,11 @@ use mochi_core::time::LocaleNames;
 use toml::Spanned;
 
 /// The Blob's tabs Tune switches, in their usual order.
-pub const TABS: [&str; 5] = ["media", "calendar", "timers", "clipboard", "pocket"];
+pub const TABS: [&str; 6] = ["home", "media", "calendar", "timers", "clipboard", "pocket"];
 
-/// The Bar Bits Tune switches.
-pub const BAR_BITS: [&str; 4] = ["window", "system", "clock", "power"];
+/// The Bar Bits Tune switches: those that go at the left, then those at the right, in their usual order.
+pub const BAR_BITS: [&str; 8] = ["launcher", "tasks", "window", "tray", "system", "status", "clock", "power"];
+const LEFT_BITS: usize = 3;
 
 /// A Bar's zones, as mochi.toml names them, in order.
 pub const ZONES: [&str; 3] = ["left", "centre", "right"];
@@ -663,10 +664,11 @@ fn edited(
         Edit::Snap(on) => edit::set(text, &scope.table("snap"), "enabled", if *on { "true" } else { "false" }),
         Edit::BarBit(id, true) if bar_bit_on(config, id) => text.to_string(),
         Edit::BarBit(id, true) => {
-            if id == "window" {
-                insert_usual(&mut zone_lists[0], id, &["window"]);
+            let (left, right) = BAR_BITS.split_at(LEFT_BITS);
+            if left.contains(&id.as_str()) {
+                insert_usual(&mut zone_lists[0], id, left);
             } else {
-                insert_usual(&mut zone_lists[2], id, &["system", "clock", "power"]);
+                insert_usual(&mut zone_lists[2], id, right);
             }
             write_zones(text, config, scope, &before, &zone_lists)
         }
@@ -851,7 +853,7 @@ mod tests {
         assert!(!blob_on(&c));
         assert_eq!(zone(&c, "centre"), Vec::<String>::new());
         let (_, c) = run("", Edit::Tab("pocket".into(), false));
-        assert_eq!(tab_ids(&c), ["media", "calendar", "timers", "clipboard"]);
+        assert_eq!(tab_ids(&c), ["home", "media", "calendar", "timers", "clipboard"]);
         let (text, c) = run("", Edit::Puff(false));
         assert!(!puff_on(&c));
         let (_, c) = run(&text, Edit::Puff(true));
@@ -877,8 +879,8 @@ mod tests {
         let (_, c) = run(&text, Edit::Snap(true));
         assert_eq!(c.snap, Config::default().snap);
         let (_, c) = run("", Edit::BarBit("clock".into(), false));
-        assert_eq!(zone(&c, "right"), ["system", "power"]);
-        assert_eq!(zone(&c, "left"), ["window"], "other zones keep their defaults");
+        assert_eq!(zone(&c, "right"), ["tray", "system", "status"]);
+        assert_eq!(zone(&c, "left"), ["launcher", "tasks"], "other zones keep their defaults");
         let (_, c) = run("", Edit::Choice(Choice::Edge, "bottom".into()));
         assert_eq!(Choice::Edge.current(&c), "bottom");
         let (text, _) = run("", Edit::Choice(Choice::MaxWidth, "1440".into()));
@@ -1019,17 +1021,17 @@ mod tests {
 
     #[test]
     fn moves_bits_between_zones() {
-        // Default zones: [window] [blob] [system, clock, power].
-        let (text, c) = run("", Edit::Move { from: (2, 1), to: landing((2, 1), (0, 0)) });
-        assert_eq!(zones(&c), [vec!["clock", "window"], vec!["blob"], vec!["system", "power"]]);
-        let (text, c) = run(&text, Edit::Move { from: (0, 0), to: landing((0, 0), (0, 2)) });
-        assert_eq!(zone(&c, "left"), ["window", "clock"], "dropped past the end of its own zone");
+        // Default zones: [launcher, tasks] [blob] [tray, system, status, clock].
+        let (text, c) = run("", Edit::Move { from: (2, 3), to: landing((2, 3), (0, 0)) });
+        assert_eq!(zones(&c), [vec!["clock", "launcher", "tasks"], vec!["blob"], vec!["tray", "system", "status"]]);
+        let (text, c) = run(&text, Edit::Move { from: (0, 0), to: landing((0, 0), (0, 3)) });
+        assert_eq!(zone(&c, "left"), ["launcher", "tasks", "clock"], "dropped past the end of its own zone");
         let (text, c) = run(&text, Edit::Unplace(1, 0));
         assert!(!blob_on(&c));
         let (text, c) = run(&text, Edit::Place("blob".into(), 1));
         assert!(blob_on(&c));
         let (_, c) = run(&text, Edit::Place("media".into(), 2));
-        assert_eq!(zone(&c, "right"), ["system", "power", "media"]);
+        assert_eq!(zone(&c, "right"), ["tray", "system", "status", "media"]);
         assert_eq!(landing((2, 0), (2, 2)), (2, 1), "in front of the third, once the first has gone");
         assert_eq!(landing((2, 2), (2, 0)), (2, 0));
     }
@@ -1052,7 +1054,7 @@ mod tests {
         assert!(is_set(text, &config, &Scope::Everyday, &Global, &colour));
         assert!(!is_set(text, &config, &Scope::Everyday, &Global, &Setting::Puff));
         let (text, c) = run(text, Edit::Reset(colour.clone()));
-        assert_eq!(Choice::Colour.current(&c), "system");
+        assert_eq!(Choice::Colour.current(&c), "wallpaper");
         assert!(!c.glaze.motion, "the rest stays");
         assert!(!is_set(&text, &c, &Scope::Everyday, &Global, &colour));
 
@@ -1132,7 +1134,7 @@ mod tests {
         assert!(!c.glaze.motion, "what the flavour leaves alone stays");
         assert!(overridden(&out, &Config::parse(&out).unwrap()).is_empty());
         let (out, c) = run(&out, Edit::Flavour("mochi".into()));
-        assert!(!out.contains("flavour") && Choice::Colour.current(&c) == "system", "{out}");
+        assert!(!out.contains("flavour") && Choice::Colour.current(&c) == "wallpaper", "{out}");
     }
 
     #[test]
@@ -1167,7 +1169,7 @@ mod tests {
         let (out, _) = run(&out, import);
         assert_eq!(out.matches("[flavours.night]").count(), 1, "{out}");
         let (out, c) = run(&out, Edit::RemoveFlavour("night".into()));
-        assert!(!out.contains("night") && Choice::Colour.current(&c) == "system", "{out}");
+        assert!(!out.contains("night") && Choice::Colour.current(&c) == "wallpaper", "{out}");
     }
 
     #[test]

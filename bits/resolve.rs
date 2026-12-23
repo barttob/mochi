@@ -136,6 +136,13 @@ pub fn resolve(config: &Config, text: &str, locale: &LocaleNames) -> Result<BTre
         specs.insert(name.clone(), spec);
     }
 
+    for id in config.bar.values().flat_map(|bar| bar.bit_ids()) {
+        if specs.get(id.get_ref()).is_some_and(|spec| spec.kind.name == "home") {
+            let message = format!("\"{}\" is a tab for the Blob; for the time on a Bar use \"clock\"", id.get_ref());
+            return Err(ConfigError::at(text, id.span().start, message));
+        }
+    }
+
     for (command, shortcut) in config.keys.iter().filter(|(_, shortcut)| !shortcut.get_ref().is_empty()) {
         let invocation = Invocation::parse(command);
         if let Some(id) = invocation.name.strip_prefix("bit.").and_then(|rest| rest.rsplit_once('.')).map(|(id, _)| id)
@@ -161,7 +168,20 @@ mod tests {
         let specs = run("").unwrap();
         assert_eq!(
             specs.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["calendar", "clipboard", "clock", "media", "pocket", "power", "system", "timers", "window"]
+            [
+                "calendar",
+                "clipboard",
+                "clock",
+                "home",
+                "launcher",
+                "media",
+                "pocket",
+                "status",
+                "system",
+                "tasks",
+                "timers",
+                "tray"
+            ]
         );
     }
 
@@ -184,6 +204,10 @@ mod tests {
         let error = run("[bar.main]\nright = [\"vpn\"]\n\n[bit.vpn]\ntype = \"vpn\"\n").unwrap_err();
         assert_eq!(error.line, 4, "{error}");
         assert!(error.message.contains("no Bit kind \"vpn\""), "{error}");
+
+        let error = run("[bar.main]\nright = [\"clock\",\n \"home\"]\n").unwrap_err();
+        assert_eq!(error.line, 3, "{error}");
+        assert!(error.message.contains("a tab for the Blob"), "{error}");
 
         let error = run("[bit.clock]\non_click = 5\n").unwrap_err();
         assert!(error.message.contains("on_click: must be text"), "{error}");

@@ -972,7 +972,7 @@ impl Settings {
                 titled("Blob", on_off("Blob", edits::blob_on(c), |v| set(&Edit::Blob(v))), zones.as_ref()),
             ),
             Entry::new(
-                "blob tabs media calendar timers clipboard pocket",
+                "blob tabs home media calendar timers clipboard pocket",
                 titled(
                     "Blob tabs",
                     toggles(TABS.iter().map(|id| {
@@ -1083,7 +1083,7 @@ impl Settings {
         let placed: Vec<&String> = zones.iter().flatten().collect();
         let mut offered: Vec<String> = Vec::new();
         let candidates = std::iter::once(BLOB)
-            .chain(KINDS.iter().map(|k| k.name).filter(|name| *name != "custom"))
+            .chain(KINDS.iter().map(|k| k.name).filter(|name| !matches!(*name, "custom" | "home")))
             .chain(self.config.bit.keys().map(String::as_str));
         for id in candidates {
             if !placed.iter().any(|p| *p == id) && !offered.iter().any(|o| o == id) {
@@ -2338,15 +2338,15 @@ mod tests {
     #[test]
     fn dragging_and_selecting_move_bits() {
         let mut s = on_file("layout", "");
-        s.dropped("2:1", "0:0");
-        assert_eq!(edits::zones(&s.config)[0], ["clock", "window"]);
+        s.dropped("2:3", "0:0");
+        assert_eq!(edits::zones(&s.config)[0], ["clock", "launcher", "tasks"]);
         assert_eq!(s.selected, Some((0, 0)), "the moved Bit stays chosen");
         s.item("0:0");
         assert_eq!(s.selected, None, "choosing it again lets go");
         s.item("2:0");
         s.item("end:0");
-        assert_eq!(edits::zones(&s.config)[0], ["clock", "window", "system"]);
-        assert_eq!(s.selected, Some((0, 2)));
+        assert_eq!(edits::zones(&s.config)[0], ["clock", "launcher", "tasks", "tray"]);
+        assert_eq!(s.selected, Some((0, 3)));
         let reset = s.reset(Setting::Zones).expect("the zones are written");
         s.change(&Edit::Reset(reset));
         assert_eq!(edits::zones(&s.config), edits::zones(&Config::default()));
@@ -2357,7 +2357,7 @@ mod tests {
     fn previews_show_each_bit_without_controls() {
         let s = on_file("looks", "");
         let theme = Theme::default();
-        for id in ["window", "system", "clock", "power"] {
+        for id in edits::BAR_BITS {
             let look = s.look(id);
             let laid = mochi_ui::layout(&look, 400.0, &theme, &FixedMeasure);
             assert!(laid.width > 0.0, "{id} shows something");
@@ -2378,7 +2378,7 @@ mod tests {
         assert_eq!(s.section, Section::Elements);
         s.change(&Edit::Choice(Choice::Colour, "dark".into()));
         assert!(file(&s).contains("[profile.evening.glaze]"), "{}", file(&s));
-        assert_eq!(Choice::Colour.current(&s.base), "system");
+        assert_eq!(Choice::Colour.current(&s.base), "wallpaper");
         assert_eq!(Choice::Colour.current(&s.config), "dark");
         s.change(&Edit::RemoveProfile("evening".into()));
         assert_eq!(s.scope, Scope::Everyday, "a removed profile is no longer edited");
@@ -2515,16 +2515,16 @@ mod tests {
         s.selected = Some((2, 0));
         let label = |laid: &Laid, i: usize| laid.hits[i].label.clone();
         let (before, _) = lay_out(&s, 700.0, 520.0, &theme, &FixedMeasure);
-        let at = (0..before.hits.len()).find(|&i| label(&before, i) == "Move system right");
+        let at = (0..before.hits.len()).find(|&i| label(&before, i) == "Move tray right");
         let HitTarget::Action(Action::Command(invocation)) = before.hits[at.unwrap()].target.clone() else {
             panic!("a button")
         };
         // The move also brings an Undo button into the sidebar, above every control of the section.
         s.act(invocation);
-        assert_eq!(edits::zones(&s.config)[2], ["clock", "system", "power"]);
+        assert_eq!(edits::zones(&s.config)[2], ["system", "tray", "status", "clock"]);
         let (after, _) = lay_out(&s, 700.0, 520.0, &theme, &FixedMeasure);
         let moved = crate::kit::follow(&before, &after, at).unwrap();
-        assert_eq!(label(&after, moved), "Move system right");
+        assert_eq!(label(&after, moved), "Move tray right");
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
     }
 

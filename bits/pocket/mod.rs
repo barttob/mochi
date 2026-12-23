@@ -5,9 +5,9 @@ mod logic;
 mod view;
 
 use mochi_core::events::{Event, Need, PocketItem, PocketKind, PocketState};
-use mochi_ui::Node;
+use mochi_ui::{Node, glyph};
 
-use crate::bit::{Bit, BitContext, Kind};
+use crate::bit::{Bit, BitContext, Glance, Kind, Tile};
 use crate::options::{OptionError, Options};
 
 pub const KIND: Kind = Kind {
@@ -97,6 +97,21 @@ impl Bit for Pocket {
             }
             _ => false,
         }
+    }
+
+    fn glance(&self) -> Vec<Glance> {
+        let newest = self.state.items.first().map(logic::name);
+        let note = match self.state.items.len() {
+            0 => String::new(),
+            1 => "1 item".into(),
+            n => format!("{n} items"),
+        };
+        vec![Glance::Tile(Tile {
+            note,
+            line: newest.unwrap_or("Drop things here").into(),
+            idle: newest.is_none(),
+            ..Tile::new(glyph::POCKET, "Pocket")
+        })]
     }
 
     fn takes_drops(&self) -> bool {

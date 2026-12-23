@@ -284,7 +284,8 @@ impl Inner {
         // Centred in the bubble, which may be wider than its content.
         let dy = ((bounds.h - laid.height) / 2.0).round();
         let dx = ((bounds.w - laid.width) / 2.0).round();
-        let mut ops: Vec<DrawOp> = laid.ops.into_iter().map(|op| op.offset(dx, dy)).collect();
+        let mut ops = DrawOp::wash(bounds, theme.radius, theme);
+        ops.extend(laid.ops.into_iter().map(|op| op.offset(dx, dy)));
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         self.painter.draw(&bubble.surface, &ops, s)?;
         if !arrived {

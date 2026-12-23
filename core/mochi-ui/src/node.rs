@@ -90,6 +90,8 @@ pub enum GroupStyle {
     Card,
     Segments,
     Raised,
+    /// A card around one button that fills it: no padding of its own, and corners like the button's hover.
+    Cell,
     /// Compact tinted backing for a glyph or status label.
     Tile(Tone),
 }
@@ -250,6 +252,10 @@ impl Node {
 
     pub fn raised(content: Node) -> Self {
         Self::Group { content: Box::new(content), style: GroupStyle::Raised }
+    }
+
+    pub fn cell(content: Node) -> Self {
+        Self::Group { content: Box::new(content), style: GroupStyle::Cell }
     }
 
     pub fn button(content: Node, label: impl Into<String>, action: Action) -> Self {

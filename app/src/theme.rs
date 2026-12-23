@@ -8,18 +8,23 @@ use mochi_glaze::{Material, Palette, Rgba, Scheme, Theme};
 pub struct SystemColours {
     pub dark: bool,
     pub accent: Rgba,
-    /// The wallpaper's dominant colour, once known.
-    pub wallpaper: Option<Rgba>,
+    /// The wallpaper's main colour and one to go with it, once known.
+    pub wallpaper: Option<[Rgba; 2]>,
 }
 
 pub fn theme(glaze: &GlazeConfig, system: &SystemColours, animations: bool) -> Theme {
     let accent = system.accent;
     let scheme = if system.dark { Scheme::Dark } else { Scheme::Light };
-    let mut palette = match glaze.colour.get_ref().as_str() {
+    let name = glaze.colour.get_ref().as_str();
+    let wash = match name {
+        "accent" => Some([accent; 2]),
+        "wallpaper" => Some(system.wallpaper.unwrap_or([accent; 2])),
+        _ => None,
+    };
+    let mut palette = match name {
         "dark" => Palette::new(Scheme::Dark, accent),
         "light" => Palette::new(Scheme::Light, accent),
-        "accent" => Palette::toned(scheme, accent),
-        "wallpaper" => Palette::toned(scheme, system.wallpaper.unwrap_or(accent)),
+        "accent" | "wallpaper" => Palette::toned(scheme, wash.map_or(accent, |[main, _]| main)),
         hex => match parse_hex(hex) {
             Some([r, g, b]) => Palette::tinted(Rgba::rgb(r, g, b), Rgba::rgb(r, g, b)),
             None => Palette::new(scheme, accent),
@@ -29,6 +34,7 @@ pub fn theme(glaze: &GlazeConfig, system: &SystemColours, animations: bool) -> T
     palette.border = border.with_alpha((glaze.border_opacity.get_ref() * 255.0 / 100.0).round() as u8);
     Theme {
         palette,
+        wash,
         blur: *glaze.blur.get_ref(),
         tint_opacity: *glaze.tint_opacity.get_ref(),
         border_width: *glaze.border_width.get_ref(),
@@ -90,7 +96,7 @@ mod tests {
             let system = SystemColours { dark, ..LIGHT_SYSTEM };
             let fallback = theme(&g, &system, true).palette;
             assert_eq!(fallback, theme(&accent, &system, true).palette);
-            let known = SystemColours { wallpaper: Some(Rgba::rgb(40, 60, 30)), ..system };
+            let known = SystemColours { wallpaper: Some([Rgba::rgb(40, 60, 30), Rgba::rgb(90, 40, 20)]), ..system };
             let wallpaper = theme(&g, &known, true).palette;
             assert_ne!(wallpaper.accent, fallback.accent);
             for p in [fallback, wallpaper] {
@@ -100,6 +106,20 @@ mod tests {
                 assert!(p.on_accent.contrast(p.accent) >= 4.5);
             }
         }
+    }
+
+    #[test]
+    fn only_desktop_colours_light_the_panels() {
+        let light = |text: &str, system: &SystemColours| theme(&glaze(text), system, true).wash;
+        let colours = [Rgba::rgb(40, 60, 90), Rgba::rgb(200, 150, 20)];
+        let known = SystemColours { dark: true, wallpaper: Some(colours), ..LIGHT_SYSTEM };
+        assert_eq!(light("", &known), Some(colours), "the wallpaper, by default");
+        assert_eq!(light("[glaze]\ncolour = 'accent'", &known), Some([known.accent; 2]));
+        for plain in ["system", "dark", "light", "#102030"] {
+            assert_eq!(light(&format!("[glaze]\ncolour = '{plain}'"), &known), None);
+        }
+        let config = Config::default();
+        assert_eq!(blob(&theme(&config.glaze, &known, true), &config).wash, Some(colours), "the black Blob too");
     }
 
     #[test]

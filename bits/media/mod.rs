@@ -10,7 +10,7 @@ use mochi_core::command::Action;
 use mochi_core::events::{AudioDevice, AudioState, Event, MediaState, Need, Picture, Source};
 use mochi_ui::Node;
 
-use crate::bit::{Activity, Bit, BitContext, Click, Kind, Level, Response};
+use crate::bit::{Activity, Bit, BitContext, Click, Glance, Kind, Level, Response};
 use crate::options::{OptionError, Options};
 use lyrics::Lyrics;
 
@@ -71,6 +71,7 @@ fn sample_cover() -> Picture {
 fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionError> {
     let config = config::read(options)?;
     Ok(Box::new(Media {
+        id: ctx.id.to_string(),
         bars: config.bars,
         lyrics_key: config.lyrics.then(|| format!("{}:lyrics", ctx.id)),
         state: None,
@@ -93,6 +94,7 @@ struct PendingSeek {
 }
 
 struct Media {
+    id: String,
     /// Bars move beside what plays.
     bars: bool,
     /// The Output key lyrics arrive under; None with lyrics off.
@@ -217,6 +219,11 @@ impl Bit for Media {
     fn live(&self) -> Option<Activity> {
         let state = self.state.as_ref().filter(|s| s.playing)?;
         Some(Activity { look: view::live(state, self.bars), level: Level::Ambient })
+    }
+
+    fn glance(&self) -> Vec<Glance> {
+        let song = self.state.as_ref().map(|state| Glance::Wide(view::glance(&self.id, state, self.position())));
+        song.into_iter().collect()
     }
 
     fn update(&mut self, event: &Event) -> bool {

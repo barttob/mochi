@@ -29,7 +29,7 @@ pub const BUILT_IN: [&str; 5] = ["mochi", "matcha", "sakura", "kuro", "yuzu"];
 
 /// The built-in flavours as TOML: a description, then their changes.
 const BUILT_IN_TEXT: [&str; 5] = [
-    r#"description = "Mochi's own look: Windows' colours, glass pills.""#,
+    r#"description = "Mochi's own look: nearly black glass, lit by your wallpaper.""#,
     r##"description = "Deep green: solid pills on a solid rail, with softer corners."
 [glaze]
 colour = "#24553a"
@@ -56,6 +56,7 @@ radius = 4
 gap = 3
 [bar]
 rail = "solid"
+pills = "joined"
 [blob]
 style = "notch"
 "#,
@@ -535,7 +536,7 @@ colour = "light"
         let text = "flavour = \"kuro\"\n[glaze]\nradius = 20\n";
         let written = Config::parse(text).unwrap();
         assert_eq!(written.flavour_name(), "kuro");
-        assert_eq!(written.glaze.colour.get_ref(), "system", "as written");
+        assert_eq!(written.glaze.colour.get_ref(), "wallpaper", "as written");
         assert_eq!(line_of(text, written.glaze.radius.span().start), 3);
 
         let (config, _) = Config::with_profiles(&format!("flavour = \"kuro\"\n{BUSY}"), &["laptop"]).unwrap();

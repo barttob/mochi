@@ -156,7 +156,8 @@ impl Peek {
         }
         let bounds = RectF::new(0.0, 0.0, w as f32 / s, h as f32 / s);
         let radius = (theme.radius * 0.6).round();
-        let mut ops = controls::draw(&self.laid, self.hover, None, (PAD, PAD), radius, theme);
+        let mut ops = DrawOp::wash(bounds, (theme.radius * 0.8).round(), theme);
+        ops.extend(controls::draw(&self.laid, self.hover, None, (PAD, PAD), radius, theme));
         ops.extend(DrawOp::border(bounds, (theme.radius * 0.8).round(), theme));
         env.painter.draw(&self.surface, &ops, s)?;
         if sync_previews {

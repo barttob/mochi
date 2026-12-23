@@ -421,7 +421,8 @@ impl Inner {
             popup.surface.resize(pixels.0, pixels.1)?;
         }
         let bounds = RectF::new(0.0, 0.0, w / s, h / s);
-        let mut ops = look.ops;
+        let mut ops = DrawOp::wash(bounds, theme.radius, theme);
+        ops.extend(look.ops);
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         popup.tiles = look.tiles;
         popup.buttons = look.buttons;

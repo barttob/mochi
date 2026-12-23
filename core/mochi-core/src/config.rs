@@ -86,6 +86,16 @@ pub enum Rail {
     Glass,
 }
 
+/// Whether Bits side by side in a zone have a pill each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pills {
+    #[default]
+    Separate,
+    /// One pill for the zone, with fine dividers.
+    Joined,
+}
+
 /// What each pill (and popover) is made of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -152,11 +162,11 @@ impl Default for BlobConfig {
             style: BlobStyle::Pill,
             surface: BlobSurface::Black,
             edge: spanned(Edge::Top),
-            bits: ["media", "calendar", "timers", "clipboard", "pocket"]
+            bits: ["home", "media", "calendar", "timers", "clipboard", "pocket"]
                 .into_iter()
                 .map(|id| spanned(id.to_string()))
                 .collect(),
-            rest: spanned("line".into()),
+            rest: spanned("home".into()),
             width: spanned(160.0),
             priority: Vec::new(),
             mute: Vec::new(),
@@ -193,6 +203,7 @@ pub struct BarConfig {
     pub centre: Vec<Spanned<String>>,
     pub right: Vec<Spanned<String>>,
     pub rail: Rail,
+    pub pills: Pills,
     /// Keep maximised windows out of the Bar's space; false lets them go under it.
     pub reserve: bool,
     /// Height of a horizontal Bar or width of a vertical one, in DIPs.
@@ -211,10 +222,11 @@ impl Default for BarConfig {
         Self {
             edge: Edge::Top,
             screens: Screens::All,
-            left: ids(&["window"]),
+            left: ids(&["launcher", "tasks"]),
             centre: ids(&[BLOB]),
-            right: ids(&["system", "clock", "power"]),
+            right: ids(&["tray", "system", "status", "clock"]),
             rail: Rail::Transparent,
+            pills: Pills::Separate,
             reserve: true,
             thickness: spanned(36.0),
             max_width: spanned(0.0),
@@ -666,11 +678,11 @@ pub struct GlazeConfig {
 impl Default for GlazeConfig {
     fn default() -> Self {
         Self {
-            colour: spanned("system".into()),
+            colour: spanned("wallpaper".into()),
             surface: Surface::Glass,
             blur: spanned(18.0),
-            tint_opacity: spanned(68.0),
-            border_width: spanned(1.0),
+            tint_opacity: spanned(84.0),
+            border_width: spanned(0.0),
             border_opacity: spanned(18.0),
             border_colour: spanned("auto".into()),
             bar: BTreeMap::new(),
@@ -678,7 +690,7 @@ impl Default for GlazeConfig {
             blob: EffectOverrides::default(),
             pop: EffectOverrides::default(),
             puff: EffectOverrides::default(),
-            radius: spanned(10.0),
+            radius: spanned(16.0),
             gap: spanned(6.0),
             font: "Segoe UI Variable Text".into(),
             font_size: spanned(13.0),
@@ -1146,15 +1158,16 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 
 # Bits for left, centre and right:
 #   window  clock  system  power  status  tasks  tray  pings  launcher  desktops  snap  ai
-#   media  calendar  timers  clipboard  pocket   (also the Blob's tabs)
+#   media  calendar  timers  clipboard  pocket   (also the Blob's tabs; so is home, only there)
 #   and "blob", the Blob's place, in one zone. Add your own with type = "custom" (end of this file).
 # [bar.main]
 # edge = "top"                  # top | bottom | left | right
 # screens = "all"               # all | main
-# left = ["window"]             # Bit ids, in order (see the list above)
+# left = ["launcher", "tasks"]  # Bit ids, in order (see the list above)
 # centre = ["blob"]             # "blob" enables the Blob; any zone of one Bar
-# right = ["system", "clock", "power"]
+# right = ["tray", "system", "status", "clock"]
 # rail = "transparent"          # behind the whole Bar: transparent | solid | glass
+# pills = "separate"            # separate | joined: a pill for each Bit, or one for all Bits of a zone
 # reserve = true                # keep maximised windows out of the Bar's space
 # thickness = 36                # height on top/bottom, width on left/right (24 to 96 DIPs)
 # max_width = 0                 # top/bottom: 0 for full width, or 320 to 32768 to centre a narrower Bar
@@ -1165,8 +1178,8 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # style = "pill"                # pill | notch | hidden
 # surface = "black"             # black | glaze: plain black, or the colour, glass and border of [glaze]
 # edge = "top"                  # top | bottom when the Bar is on the left or right
-# bits = ["media", "calendar", "timers", "clipboard", "pocket"]   # tabs, in order; their activities and peeks show too
-# rest = "line"                 # line | a Bit id, shown at rest
+# bits = ["home", "media", "calendar", "timers", "clipboard", "pocket"]   # tabs, in order; their activities and peeks show too
+# rest = "home"                 # a Bit id, shown at rest (home: the date and time) | line
 # width = 160                   # 60 to 400: at rest, and the gap the Bar keeps
 # priority = []                 # Bit ids whose activities win, first first
 # mute = []                     # Bit ids whose activities and peeks never show
@@ -1233,14 +1246,14 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # check = "manual"              # manual | daily: look for a newer Mochi on GitHub once a day
 
 # [glaze]
-# colour = "system"             # system | dark | light | accent | wallpaper | "#rrggbb"
+# colour = "wallpaper"          # wallpaper | accent | system | dark | light | "#rrggbb"
 # surface = "glass"             # glass | solid | transparent
 # blur = 18                     # 0 to 60 DIPs of extra blur over Windows' backdrop
-# tint_opacity = 68             # 0 to 100 percent; 100 is opaque
-# border_width = 1              # 0 to 4 DIPs; 0 hides borders
+# tint_opacity = 84             # 0 to 100 percent; 100 is opaque
+# border_width = 0              # 0 to 4 DIPs; 0 hides borders
 # border_opacity = 18           # 0 to 100 percent
 # border_colour = "auto"        # auto | accent | white | black | "#rrggbb"
-# radius = 10                   # 0 to 48
+# radius = 16                   # 0 to 48
 # gap = 6                       # 0 to 32, between pills
 # font = "Segoe UI Variable Text" # any installed font
 # font_size = 13                # 9 to 24
@@ -1437,7 +1450,7 @@ radius = 14
         let rest = Config::parse("[blob]\nrest = \"system\"\n").unwrap();
         assert_eq!(
             rest.blob.bit_ids().map(|id| id.get_ref().as_str()).collect::<Vec<_>>(),
-            ["media", "calendar", "timers", "clipboard", "pocket", "system"]
+            ["home", "media", "calendar", "timers", "clipboard", "pocket", "system"]
         );
         assert!(!Config::parse("[bar.main]\ncentre = []\n").unwrap().has_blob());
     }
@@ -1531,7 +1544,20 @@ radius = 14
         assert_eq!(settings.web.len(), POP_WEB.len());
         assert_eq!(
             settings.bits,
-            ["window", "system", "clock", "power", "media", "calendar", "timers", "clipboard", "pocket"]
+            [
+                "launcher",
+                "tasks",
+                "tray",
+                "system",
+                "status",
+                "clock",
+                "home",
+                "media",
+                "calendar",
+                "timers",
+                "clipboard",
+                "pocket"
+            ]
         );
         assert_eq!(config.keys["pop.open"].get_ref(), "Alt+Space");
 

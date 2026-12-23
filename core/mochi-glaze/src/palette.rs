@@ -39,6 +39,20 @@ pub(crate) fn readable(colour: Rgba, background: Rgba) -> Rgba {
     (1..20).map(|step| colour.mix(target, step as f32 / 20.0)).find(|c| c.contrast(background) >= 4.5).unwrap_or(target)
 }
 
+/// The same hue as bright as it goes, and pale enough to look like light rather than paint. Black stays black.
+fn vivid(colour: Rgba) -> Rgba {
+    const BRIGHT: f32 = 242.0;
+    const PALEST: f32 = 128.0;
+    let max = colour.r.max(colour.g).max(colour.b);
+    if max == 0 {
+        return colour;
+    }
+    let lift = |v: u8| (f32::from(v) * BRIGHT / f32::from(max)).round() as u8;
+    let bright = Rgba { r: lift(colour.r), g: lift(colour.g), b: lift(colour.b), a: colour.a };
+    let min = f32::from(bright.r.min(bright.g).min(bright.b));
+    bright.mix(WHITE, ((PALEST - min) / (255.0 - min)).max(0.0))
+}
+
 fn foreground(base: Rgba) -> Rgba {
     if INK.contrast(base) >= 4.5 {
         INK
@@ -83,9 +97,14 @@ impl Palette {
         Self::tinted(Self::neutral(scheme), accent)
     }
 
-    /// A hint of the desktop colour on large surfaces, with the full hue reserved for controls.
-    pub fn toned(scheme: Scheme, accent: Rgba) -> Self {
-        Self::tinted(Self::neutral(scheme).mix(accent, 0.06), accent)
+    /// Nearly black (or white) surfaces with a hint of `hue`, and controls in a clear version of it. The light that
+    /// `Theme::wash` lays over them carries the rest of the colour.
+    pub fn toned(scheme: Scheme, hue: Rgba) -> Self {
+        let base = match scheme {
+            Scheme::Dark => Rgba::rgb(9, 9, 11).mix(hue, 0.09),
+            Scheme::Light => Rgba::rgb(247, 247, 249).mix(hue, 0.07),
+        };
+        Self::tinted(base, vivid(hue))
     }
 
     /// Colours over a base colour (an accent, a wallpaper's, or the user's own): the scheme and text colour are
@@ -118,6 +137,11 @@ impl Palette {
 /// The colour that best represents an image: the average of its most common vivid hue, or of all pixels when the
 /// image is nearly grey. `pixels` is typically a 32×32 thumbnail.
 pub fn dominant(pixels: &[Rgba]) -> Option<Rgba> {
+    dominants(pixels).map(|[first, _]| first)
+}
+
+/// `dominant`, and the most common vivid hue well apart from it; the same colour twice when there is none.
+pub fn dominants(pixels: &[Rgba]) -> Option<[Rgba; 2]> {
     if pixels.is_empty() {
         return None;
     }
@@ -142,13 +166,22 @@ pub fn dominant(pixels: &[Rgba]) -> Option<Rgba> {
     let average = |sum: [f32; 3], n: f32| {
         Rgba::rgb((sum[0] / n).round() as u8, (sum[1] / n).round() as u8, (sum[2] / n).round() as u8)
     };
-    let (weight, sum) = bins.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let heaviest = |far: &dyn Fn(usize) -> bool| {
+        (0..bins.len()).filter(|&i| far(i)).max_by(|&a, &b| bins[a].0.total_cmp(&bins[b].0))
+    };
     // A vivid hue must cover a fair share of the picture to stand for it.
-    if weight > pixels.len() as f32 * 0.05 {
-        Some(average(sum, weight))
-    } else {
-        Some(average(all, pixels.len() as f32))
-    }
+    let fair = |i: usize, share: f32| {
+        let (weight, sum) = bins[i];
+        (weight > pixels.len() as f32 * share).then(|| average(sum, weight))
+    };
+    let first = heaviest(&|_| true)?;
+    let Some(colour) = fair(first, 0.05) else {
+        let grey = average(all, pixels.len() as f32);
+        return Some([grey, grey]);
+    };
+    let apart = |i: usize| i.abs_diff(first).min(bins.len() - i.abs_diff(first)) >= 2;
+    let second = heaviest(&apart).and_then(|i| fair(i, 0.02));
+    Some([colour, second.unwrap_or(colour)])
 }
 
 fn hsv([r, g, b]: [f32; 3]) -> (f32, f32, f32) {
@@ -216,6 +249,31 @@ mod tests {
         pixels.extend(vec![Rgba::rgb(200, 40, 40); 300]);
         pixels.extend(vec![Rgba::rgb(40, 40, 200); 100]);
         assert_eq!(dominant(&pixels), Some(Rgba::rgb(200, 40, 40)));
+    }
+
+    #[test]
+    fn a_second_hue_counts_only_when_apart_and_common_enough() {
+        let red = vec![Rgba::rgb(200, 40, 40); 300];
+        let with = |other: Rgba, n: usize| dominants(&[red.clone(), vec![other; n]].concat()).unwrap();
+        let (blue, orange) = (Rgba::rgb(40, 40, 200), Rgba::rgb(200, 160, 40));
+        assert_eq!(with(blue, 100), [red[0], blue]);
+        assert_eq!(with(orange, 100), [red[0]; 2], "a neighbouring hue is the same light");
+        assert_eq!(with(blue, 3), [red[0]; 2], "a speck does not colour the shell");
+    }
+
+    #[test]
+    fn toned_surfaces_are_nearly_black_or_white_and_their_accent_is_bright() {
+        for hue in [Rgba::rgb(48, 70, 120), Rgba::rgb(20, 60, 30), Rgba::rgb(230, 190, 40), Rgba::rgb(0, 0, 0)] {
+            let dark = Palette::toned(Scheme::Dark, hue);
+            assert_eq!(dark.scheme, Scheme::Dark);
+            assert!(dark.surface.luminance() < 0.02, "{:?}", dark.surface);
+            assert!(dark.accent.contrast(dark.surface) >= 4.5 && dark.on_accent.contrast(dark.accent) >= 4.5);
+            let light = Palette::toned(Scheme::Light, hue);
+            assert_eq!(light.scheme, Scheme::Light);
+            assert!(light.surface.luminance() > 0.7 && light.accent.contrast(light.surface) >= 4.5);
+        }
+        let blue = Palette::toned(Scheme::Dark, Rgba::rgb(48, 70, 120)).accent;
+        assert!(blue.b > 230 && blue.b > blue.r + 60, "still blue: {blue:?}");
     }
 
     #[test]

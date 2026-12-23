@@ -8,6 +8,7 @@ use mochi_ui::node::GroupStyle;
 use mochi_ui::{Align, Node, Tone, glyph};
 
 use super::logic::{self, Date};
+use crate::home::CARD;
 use crate::lane;
 
 const WIDTH: f32 = 376.0;
@@ -85,20 +86,110 @@ pub fn open(
             Node::text(p).tone(Tone::Muted).max_width(300.0).into(),
         ])
     }));
-    let id = month.id;
-    let input = Node::input(draft, "Remind me… e.g. call Ana tomorrow 5pm", format!("bit.{id}.draft"), WIDTH - 40.0);
-    // Submitting clears the field. Keep an unparsed reminder editable instead of silently discarding it.
-    let input = if matches!(preview, Some((_, true))) { input.on_submit("reminders.add") } else { input };
+    let input = reminder_field(month.id, draft, preview.as_ref(), WIDTH - 40.0);
     let bell = Node::icon_sized(glyph::BELL, TextSize::Body, Tone::Accent);
     children.push(Node::Row {
         children: vec![Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(bell) }, input],
         gap: Some(9.0),
     });
-    if let Some((line, understood)) = preview {
-        let tone = if understood { Tone::Normal } else { Tone::Warning };
-        children.push(Node::text(line).size(TextSize::Caption).tone(tone).max_width(WIDTH).into());
-    }
+    children.extend(preview.map(|preview| understood(preview, WIDTH)));
     Node::Column { children, gap: Some(10.0), align: Align::Centre }
+}
+
+fn reminder_field(id: &str, draft: &str, preview: Option<&(String, bool)>, width: f32) -> Node {
+    let input = Node::input(draft, "Remind me… e.g. call Ana tomorrow 5pm", format!("bit.{id}.draft"), width);
+    // Submitting clears the field. Keep an unparsed reminder editable instead of silently discarding it.
+    if matches!(preview, Some((_, true))) { input.on_submit("reminders.add") } else { input }
+}
+
+/// What the field's text would make, or why it cannot.
+fn understood((line, understood): (String, bool), width: f32) -> Node {
+    let tone = if understood { Tone::Normal } else { Tone::Warning };
+    Node::text(line).size(TextSize::Caption).tone(tone).max_width(width).into()
+}
+
+/// A day of the home tab's week.
+pub struct WeekDay {
+    pub date: Date,
+    pub name: String,
+    pub today: bool,
+    pub selected: bool,
+    pub marked: bool,
+}
+
+/// How many of the chosen day's entries the home tab lists.
+const GLANCE_ENTRIES: usize = 3;
+
+/// The home tab's card: this week, what the chosen day holds, and the reminder field.
+pub fn glance(
+    id: &str,
+    heading: String,
+    week: Vec<WeekDay>,
+    entries: Vec<Entry>,
+    draft: &str,
+    preview: Option<(String, bool)>,
+) -> Node {
+    let title = Node::Row {
+        children: vec![
+            Node::icon_sized(glyph::CALENDAR, TextSize::Caption, Tone::Accent),
+            lane(
+                CARD - 16.0 - 44.0,
+                Node::text(heading).size(TextSize::Caption).tone(Tone::Muted).bold().max_width(CARD - 60.0).into(),
+                Align::Start,
+            ),
+            Node::icon_sized(glyph::CHEVRON_RIGHT, TextSize::Caption, Tone::Muted),
+        ],
+        gap: Some(6.0),
+    };
+    let open = Action::Command(Invocation::with_arg("blob.tab", id));
+    let days = week.into_iter().map(|day| {
+        let number = Node::text(day.date.2.to_string()).bold();
+        let number = if day.today { number.tone(Tone::Accent) } else { number };
+        let name = Node::text(day.name).size(TextSize::Caption).tone(Tone::Muted).max_width(32.0);
+        let dot =
+            if day.marked { Node::Progress { value: 1.0, width: 4.0, tone: Tone::Accent } } else { Node::Spacer(4.0) };
+        let face = Node::Column {
+            children: vec![lane(32.0, name.into(), Align::Centre), number.into(), dot],
+            gap: Some(1.0),
+            align: Align::Centre,
+        };
+        let date = logic::format_day(day.date);
+        let button = Node::button(face, &date, Action::Command(Invocation::with_arg(format!("bit.{id}.day"), &date)));
+        if day.selected { Node::raised(button) } else { button }
+    });
+    let mut children =
+        vec![Node::button(title, "Calendar", open), Node::Row { children: days.collect(), gap: Some(1.0) }];
+    let more = entries.len().saturating_sub(GLANCE_ENTRIES);
+    if entries.is_empty() {
+        let line = Node::text("Nothing planned").tone(Tone::Muted).into();
+        children.push(lane(CARD - 16.0, line, Align::Start));
+    }
+    children.extend(entries.into_iter().take(GLANCE_ENTRIES).map(|entry| {
+        let join = match entry.button {
+            Some(EntryButton::Link(label, url)) => Some(Node::Button {
+                content: Box::new(Node::text(label).size(TextSize::Caption).bold().into()),
+                label: label.into(),
+                action: Action::Open(url),
+                filled: true,
+            }),
+            _ => None,
+        };
+        let room = CARD - 16.0 - 58.0 - if join.is_some() { 60.0 } else { 0.0 };
+        let time = Node::text(entry.time).size(TextSize::Caption).tone(Tone::Muted).max_width(56.0).into();
+        let mut row = vec![
+            lane(58.0, time, Align::Start),
+            lane(room, Node::text(entry.text).bold().max_width(room).into(), Align::Start),
+        ];
+        row.extend(join.map(|join| lane(60.0, join, Align::End)));
+        Node::Row { children: row, gap: Some(0.0) }
+    }));
+    if more > 0 {
+        let line = Node::text(format!("{more} more")).size(TextSize::Caption).tone(Tone::Muted).into();
+        children.push(lane(CARD - 16.0, line, Align::Start));
+    }
+    children.push(reminder_field(id, draft, preview.as_ref(), CARD));
+    children.extend(preview.map(|preview| understood(preview, CARD - 16.0)));
+    Node::card(Node::Column { children, gap: Some(5.0), align: Align::Centre })
 }
 
 fn grid(month: &Month) -> Node {

@@ -4,7 +4,7 @@
 mod palette;
 pub mod templates;
 
-pub use palette::{Palette, Scheme, dominant};
+pub use palette::{Palette, Scheme, dominant, dominants};
 
 /// A colour with straight (not premultiplied) alpha.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +101,8 @@ pub enum TextSize {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     pub palette: Palette,
+    /// Two colours of light on every panel, from its top left and its bottom right; None leaves panels plain.
+    pub wash: Option<[Rgba; 2]>,
     pub material: Material,
     /// Standard deviation of the additional glass blur in DIPs.
     pub blur: f32,
@@ -170,11 +172,12 @@ impl Default for Theme {
     fn default() -> Self {
         Self {
             palette: Palette::new(Scheme::Dark, Rgba::rgb(0x4c, 0xc2, 0xff)),
+            wash: None,
             material: Material::Glass,
             blur: 18.0,
-            tint_opacity: 68.0,
-            border_width: 1.0,
-            radius: 10.0,
+            tint_opacity: 84.0,
+            border_width: 0.0,
+            radius: 16.0,
             gap: 6.0,
             font: "Segoe UI Variable Text".into(),
             icon_font: "Segoe Fluent Icons".into(),

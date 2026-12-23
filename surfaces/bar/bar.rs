@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use mochi_bits::resolve::{Overrides, Spec};
 use mochi_bits::{Bit, Click};
 use mochi_core::command::{Action, Outgoing};
-use mochi_core::config::{BLOB, BarConfig, BlobConfig, BlobStyle, EffectOverrides, GlazeConfig, Rail};
+use mochi_core::config::{BLOB, BarConfig, BlobConfig, BlobStyle, EffectOverrides, GlazeConfig, Pills, Rail};
 use mochi_core::events::{Event, Need};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::time::LocaleNames;
@@ -235,7 +235,15 @@ struct Backdrop {
     fill: Option<Fill>,
 }
 
-fn backdrops(pills: &[Pill], rail: Rail, bounds: RectF, base: &Theme, rail_theme: &Theme, scale: f32) -> Vec<Backdrop> {
+fn backdrops(
+    pills: &[Pill],
+    joined: bool,
+    rail: Rail,
+    bounds: RectF,
+    base: &Theme,
+    rail_theme: &Theme,
+    scale: f32,
+) -> Vec<Backdrop> {
     let mut panels = Vec::new();
     let rail_fill = match rail {
         Rail::Transparent => None,
@@ -247,7 +255,7 @@ fn backdrops(pills: &[Pill], rail: Rail, bounds: RectF, base: &Theme, rail_theme
     }
     if base.material != Material::Transparent {
         let mut start = 0;
-        for group in pills.chunk_by(Pill::joins) {
+        for group in pills.chunk_by(|a, b| joined && a.joins(b)) {
             let pill = &group[0];
             if !pill.is_blob() {
                 let first = pill.rect;
@@ -650,6 +658,11 @@ impl Bar {
         }
     }
 
+    /// Pills that would touch are one pill.
+    fn joined(&self, theme: &Theme) -> bool {
+        self.config.pills == Pills::Joined || theme.gap <= 0.0
+    }
+
     fn corner_radius(&self, theme: &Theme) -> f32 {
         self.config.radius.as_ref().map_or(theme.radius, |r| *r.get_ref())
     }
@@ -663,7 +676,8 @@ impl Bar {
 
     fn update_panels(&mut self, theme: &Theme, scale: f32, bounds: RectF) {
         let rail_theme = self.rail_theme.as_deref().unwrap_or(theme);
-        let panels = backdrops(&self.pills, self.config.rail, bounds, theme, rail_theme, scale);
+        let joined = self.joined(theme);
+        let panels = backdrops(&self.pills, joined, self.config.rail, bounds, theme, rail_theme, scale);
         if panels == self.backdrops {
             return;
         }
@@ -697,6 +711,10 @@ impl Bar {
         for panel in &self.backdrops {
             let r = panel.rect;
             let radius = self.panel_radius(theme, r, panel.pill.is_none());
+            // A rail is lit as a whole; pills on it stand out by their fill alone.
+            if panel.pill.is_none() || self.config.rail == Rail::Transparent {
+                ops.extend(DrawOp::wash(r, radius, theme));
+            }
             let effects = match panel.pill {
                 None => self.rail_theme.as_deref().unwrap_or(theme),
                 Some(i) => {
@@ -709,7 +727,7 @@ impl Bar {
             };
             ops.extend(DrawOp::border(r, radius, effects));
         }
-        if theme.material != Material::Transparent {
+        if theme.material != Material::Transparent && self.joined(theme) {
             for pair in self.pills.windows(2).filter(|pair| pair[0].joins(&pair[1])) {
                 let rect = divider(pair[0].rect, pair[1].rect, horizontal, scale);
                 ops.push(DrawOp::Fill { rect, radius: 0.0, colour: p.text.with_alpha(46) });
@@ -1281,7 +1299,9 @@ mod tests {
             })
             .collect();
         let bounds = RectF::new(0.0, 0.0, 24.0, 80.0);
-        let shared = backdrops(&pills, Rail::Glass, bounds, &base, &base, 1.5);
+        let apart = backdrops(&pills, false, Rail::Transparent, bounds, &base, &base, 1.5);
+        assert_eq!(apart.iter().map(|p| p.rect).collect::<Vec<_>>(), pills.iter().map(|p| p.rect).collect::<Vec<_>>());
+        let shared = backdrops(&pills, true, Rail::Glass, bounds, &base, &base, 1.5);
         let inherited = Fill::glass(&base, 1.5);
         assert_eq!(shared.iter().map(|p| p.fill).collect::<Vec<_>>(), [Some(inherited), None, Some(inherited), None]);
         assert_eq!(shared[1].rect, RectF::new(4.0, 0.0, 16.0, 27.0));
@@ -1292,7 +1312,7 @@ mod tests {
 
         // A differently tinted rail cannot supply the inherited Bits' glass.
         let rail = base.with_effects(&config.glaze.bar["main"]);
-        let separate = backdrops(&pills, Rail::Glass, bounds, &base, &rail, 1.5);
+        let separate = backdrops(&pills, true, Rail::Glass, bounds, &base, &rail, 1.5);
         assert_eq!(separate[0].fill, Some(Fill::Glass { tint: base.palette.surface.with_alpha(51), blur: 0.0 }));
         assert!(separate[1..].iter().all(|p| p.fill == Some(inherited)));
     }

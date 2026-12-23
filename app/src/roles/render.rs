@@ -12,7 +12,7 @@ use mochi_blob::view;
 use mochi_core::geometry::Rect;
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Palette, Rgba, Scheme, Theme};
-use mochi_ui::{DrawOp, Laid, Measure, RectF, layout};
+use mochi_ui::{DrawOp, Laid, Measure, Node, RectF, layout};
 use mochi_windows::paint::{TextMeasurer, render_png};
 
 use crate::args::RenderOptions;
@@ -21,10 +21,10 @@ use crate::args::RenderOptions;
 const PILL_PAD: f32 = mochi_bar::geometry::PILL_PAD;
 const POPOVER_PAD: f32 = 14.0;
 const MAX_WIDTH: f32 = 420.0;
-/// The Blob as it sits in the default Bar's gap: a pill 28 DIPs tall and 160 wide, in its 560 by 560 window.
+/// The Blob as it sits in the default Bar's gap: a pill 28 DIPs tall and 160 wide, in its 560 by 620 window.
 const BLOB_BASE: f32 = 28.0;
 const BLOB_REST_WIDTH: f32 = 160.0;
-const BLOB_ROOM: (f32, f32) = (560.0, 524.0);
+const BLOB_ROOM: (f32, f32) = (560.0, 584.0);
 
 pub fn run(options: RenderOptions) -> crate::Result {
     let out = PathBuf::from(&options.out);
@@ -99,7 +99,9 @@ pub fn run(options: RenderOptions) -> crate::Result {
 }
 
 pub fn sample_theme(scheme: Scheme) -> Theme {
-    Theme { palette: Palette::new(scheme, Rgba::rgb(0x4c, 0xc2, 0xff)), ..Theme::default() }
+    // The colours of a sunset over water, as a wallpaper gives them.
+    let wallpaper = [Rgba::rgb(62, 92, 168), Rgba::rgb(214, 122, 74)];
+    Theme { palette: Palette::toned(scheme, wallpaper[0]), wash: Some(wallpaper), ..Theme::default() }
 }
 
 /// A Bit of `kind` with `options` and its sample events applied.
@@ -160,12 +162,21 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
     let mut media_options = Options::new();
     media_options.insert("lyrics".into(), true.into());
     let media = sample_bit(&mochi_bits::media::KIND, media_options).expect("media");
+    let others = ["calendar", "timers", "clipboard", "pocket", "pings"].map(|name| {
+        let kind = mochi_bits::resolve::kind(name).expect("a kind");
+        (name.to_string(), sample_bit(kind, Options::new()).expect("a Bit"))
+    });
+    let home = sample_bit(&mochi_bits::home::KIND, Options::new()).expect("home");
+    let cards = media.glance().into_iter().map(|card| ("media".to_string(), card));
+    let cards = cards.chain(others.iter().flat_map(|(id, bit)| bit.glance().into_iter().map(|c| (id.clone(), c))));
+    let overview = mochi_bits::home::with_cards(home.open().expect("an open look"), cards);
     let mut live = Options::new();
     live.insert("live".into(), true.into());
     let custom = sample_bit(&mochi_bits::custom::KIND, live).expect("custom");
     let sourced = |id: &str, bit: &dyn Bit| Sourced { id: Some(id.into()), activity: bit.live().expect("live") };
     let activities = [sourced("media", media.as_ref()), sourced("custom", custom.as_ref())];
     let tabs = [
+        view::Tab { id: "home", kind: "home", title: home.title() },
         view::Tab { id: "media", kind: "media", title: media.title() },
         view::Tab { id: "calendar", kind: "calendar", title: "Calendar".into() },
         view::Tab { id: "timers", kind: "timers", title: "Timers".into() },
@@ -174,14 +185,18 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
     ];
     let ping = Sourced { id: Some("pings".into()), activity: ping_peek() };
     let player = media.open().expect("an open look");
-    let width = layout(&player, geometry::content_room(Mode::Open, BLOB_ROOM), theme, measure).width;
-    let open = view::open(&tabs, 0, player, geometry::open_width(width));
+    let opened = |chosen, content: Node| {
+        let width = layout(&content, geometry::content_room(Mode::Open, BLOB_ROOM), theme, measure).width;
+        view::open(&tabs, chosen, content, geometry::open_width(width))
+    };
     let looks = [
-        ("rest", Mode::Rest, view::line(Some(tabs[0].kind), tabs.len(), 0, BLOB_REST_WIDTH)),
+        ("rest", Mode::Rest, home.closed()),
+        ("rest-line", Mode::Rest, view::line(Some(tabs[0].kind), tabs.len(), 0, BLOB_REST_WIDTH)),
         ("live", Mode::Live, view::live(&activities)),
         ("peek", Mode::Peek, view::peek(&Sourced { id: None, activity: view::text_peek("Download finished") })),
         ("peek-ping", Mode::Peek, view::peek(&ping)),
-        ("open", Mode::Open, open),
+        ("home", Mode::Open, opened(0, overview)),
+        ("open", Mode::Open, opened(1, player)),
     ];
     looks
         .into_iter()
@@ -219,6 +234,7 @@ fn render_blob(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         let bounds = RectF::new(0.0, 0.0, boxed.width, boxed.height);
         let mut ops =
             vec![DrawOp::Fill { rect: bounds, radius: boxed.radius, colour: theme.palette.surface.with_alpha(255) }];
+        ops.extend(DrawOp::wash(bounds, boxed.radius, theme));
         ops.extend(laid.ops.into_iter().map(|op| match op.offset(boxed.offset.0, boxed.offset.1) {
             // On screen the Blob's shape clips it.
             DrawOp::Glow { rect, colour, .. } => DrawOp::Glow { rect, colour, within: Some((bounds, boxed.radius)) },
@@ -253,6 +269,7 @@ fn render_puff(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         let bounds = RectF::new(0.0, 0.0, w, h);
         let mut ops =
             vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: theme.palette.surface.with_alpha(255) }];
+        ops.extend(DrawOp::wash(bounds, theme.radius, theme));
         ops.extend(laid.ops.into_iter().map(|op| op.offset(pad, pad)));
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("puff-{name}@{}.png", (scale * 100.0).round()));
@@ -286,6 +303,7 @@ fn render_pop(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> c
         let bounds = RectF::new(0.0, 0.0, width, look.height);
         let p = &theme.palette;
         let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
+        ops.extend(DrawOp::wash(bounds, theme.radius, theme));
         ops.extend(look.ops);
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("pop-{name}@{}.png", (scale * 100.0).round()));
@@ -324,6 +342,7 @@ fn render_flip(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         let bounds = RectF::new(0.0, 0.0, look.width, look.height);
         let p = &theme.palette;
         let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
+        ops.extend(DrawOp::wash(bounds, theme.radius, theme));
         ops.extend(stand_ins(look.ops, p.text_muted.with_alpha(60)));
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("flip-{name}@{}.png", (scale * 100.0).round()));
@@ -354,6 +373,7 @@ fn render_box(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> c
         let bounds = RectF::new(0.0, 0.0, w, h);
         let p = &theme.palette;
         let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
+        ops.extend(DrawOp::wash(bounds, theme.radius, theme));
         ops.extend(look.ops);
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("box-{name}@{}.png", (scale * 100.0).round()));
@@ -420,6 +440,7 @@ fn render(
     let bounds = RectF::new(0.0, 0.0, w, h);
     let radius = if open { theme.radius } else { theme.radius.min(h / 2.0) };
     let mut ops = vec![DrawOp::Fill { rect: bounds, radius, colour: theme.palette.surface.with_alpha(255) }];
+    ops.extend(DrawOp::wash(bounds, radius, theme));
     let dy = if open { pad } else { ((h - laid.height) / 2.0).round() };
     ops.extend(laid.ops.into_iter().map(|op| op.offset(pad, dy)));
     ops.extend(DrawOp::border(bounds, radius, theme));

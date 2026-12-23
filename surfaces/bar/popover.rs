@@ -227,6 +227,7 @@ impl Popover {
             ops.push(DrawOp::Fill { rect, radius: 1.5, colour: p.text_muted.with_alpha(160) });
         }
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
+        ops.splice(0..0, DrawOp::wash(bounds, theme.radius, theme));
         for op in &mut ops {
             // The panel is drawn under the content and does not clip it.
             if let DrawOp::Glow { within, .. } = op {

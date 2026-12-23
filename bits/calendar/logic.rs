@@ -31,13 +31,20 @@ pub fn midnight((year, month, day): Date, now: &LocalTime) -> LocalTime {
     LocalTime { utc_offset_minutes: now.utc_offset_minutes, ..t }
 }
 
-/// The spans to expand repeating events over: the shown month and today with the next two days, joined when they
-/// touch.
+/// The seven days of the week `day` is in, starting on `first_weekday` (0 is Sunday).
+pub fn week(day: Date, first_weekday: u8, now: &LocalTime) -> [Date; 7] {
+    let day = midnight(day, now);
+    let back = i64::from((day.weekday + 7 - first_weekday % 7) % 7);
+    std::array::from_fn(|i| date_of(&day.plus_seconds((i as i64 - back) * DAY)))
+}
+
+/// The spans to expand repeating events over: the shown month and the week either side of today (which holds this
+/// week, whichever day it starts on), joined when they touch.
 pub fn windows(shown: (u16, u8), now: &LocalTime) -> Vec<(LocalTime, LocalTime)> {
     let (next_year, next_month) = time::step_month(shown.0, shown.1, 1);
     let month = (midnight((shown.0, shown.1, 1), now), midnight((next_year, next_month, 1), now));
     let today = now.start_of_day();
-    let soon = (today, today.plus_seconds(3 * DAY));
+    let soon = (today.plus_seconds(-6 * DAY), today.plus_seconds(7 * DAY));
     let (first, second) = if month.0.epoch_seconds() <= soon.0.epoch_seconds() { (month, soon) } else { (soon, month) };
     if second.0.epoch_seconds() <= first.1.epoch_seconds() {
         let end = if first.1.epoch_seconds() >= second.1.epoch_seconds() { first.1 } else { second.1 };
@@ -133,13 +140,26 @@ mod tests {
         let now = at("2026-12-30T10:30");
         let iso = |w: Vec<(LocalTime, LocalTime)>| w.iter().map(|(a, b)| (a.to_iso(), b.to_iso())).collect::<Vec<_>>();
         let s = |t: &str| t.to_string();
-        assert_eq!(iso(windows((2026, 12), &now)), [(s("2026-12-01T00:00"), s("2027-01-02T00:00"))]);
-        assert_eq!(iso(windows((2027, 1), &now)), [(s("2026-12-30T00:00"), s("2027-02-01T00:00"))]);
+        assert_eq!(iso(windows((2026, 12), &now)), [(s("2026-12-01T00:00"), s("2027-01-06T00:00"))]);
+        assert_eq!(iso(windows((2027, 1), &now)), [(s("2026-12-24T00:00"), s("2027-02-01T00:00"))]);
         assert_eq!(
             iso(windows((2027, 3), &now)),
-            [(s("2026-12-30T00:00"), s("2027-01-02T00:00")), (s("2027-03-01T00:00"), s("2027-04-01T00:00"))]
+            [(s("2026-12-24T00:00"), s("2027-01-06T00:00")), (s("2027-03-01T00:00"), s("2027-04-01T00:00"))]
         );
         assert_eq!(windows((2026, 12), &now)[0].0.utc_offset_minutes, 60);
+    }
+
+    #[test]
+    fn weeks_start_where_the_locale_says_and_cross_the_year() {
+        let now = at("2026-12-30T10:30");
+        let ends = |day, first| {
+            let week = week(day, first, &now);
+            (week[0], week[6])
+        };
+        assert_eq!(ends((2026, 12, 30), 1), ((2026, 12, 28), (2027, 1, 3)));
+        assert_eq!(ends((2026, 12, 30), 0), ((2026, 12, 27), (2027, 1, 2)));
+        assert_eq!(ends((2026, 12, 27), 1), ((2026, 12, 21), (2026, 12, 27)), "Sunday ends a Monday week");
+        assert_eq!(ends((2026, 12, 27), 0).0, (2026, 12, 27));
     }
 
     #[test]
