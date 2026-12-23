@@ -189,6 +189,9 @@ impl Island {
             None => self.morph.set(shape)?,
         }
         self.boxed = p.visible(look.width, height);
+        if spring.is_none() {
+            self.put_away()?;
+        }
         let mut region: Vec<Rect> = Vec::new();
         if look.shown {
             region.push(if look.lifted { p.with_shadow(self.boxed) } else { self.boxed });
@@ -214,9 +217,19 @@ impl Island {
     pub fn settle(&self) {
         self.window.kill_timer(REGION_TIMER);
         self.window.set_region(Some(&self.region));
-        if let Err(error) = self.surfaces[1 - self.current].resize(1, 1) {
+        if let Err(error) = self.put_away() {
             eprintln!("mochi: blob: {error}");
         }
+    }
+
+    /// Empties the pictures that are out of sight, so nothing goes on moving there: the one before the latest look,
+    /// and that one too while the Blob is hidden.
+    fn put_away(&self) -> mochi_windows::Result<()> {
+        self.surfaces[1 - self.current].resize(1, 1)?;
+        if self.boxed.height == 0 {
+            self.surfaces[self.current].resize(1, 1)?;
+        }
+        Ok(())
     }
 }
 

@@ -3,6 +3,9 @@
 //! Every service runs off the interface thread and reports through `Event`s; Bits declare `Need`s, and a service
 //! runs exactly while at least one Bit on screen needs it.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+
 use crate::command::Invocation;
 use crate::drag::{Carried, Effect};
 use crate::time::LocalTime;
@@ -160,6 +163,60 @@ pub struct WindowSummary {
     pub topmost: bool,
 }
 
+/// A small square picture, such as a song's cover. Cheap to clone; the same pixels are the same picture.
+#[derive(Clone)]
+pub struct Picture(Arc<Pixels>);
+
+struct Pixels {
+    /// Made from the pixels, so a painter can keep what it made of them.
+    id: u64,
+    side: u32,
+    /// Blue, green, red and alpha of each pixel, row by row, the colours already multiplied by alpha.
+    bytes: Vec<u8>,
+    colour: Option<[u8; 3]>,
+}
+
+impl Picture {
+    /// `bytes` holds `side` × `side` pixels of four bytes; `colour` is the one that stands for the whole picture.
+    pub fn new(side: u32, bytes: Vec<u8>, colour: Option<[u8; 3]>) -> Self {
+        debug_assert_eq!(bytes.len(), (side * side * 4) as usize);
+        let mut hasher = DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        Self(Arc::new(Pixels { id: hasher.finish(), side, bytes, colour }))
+    }
+
+    pub fn id(&self) -> u64 {
+        self.0.id
+    }
+
+    pub fn side(&self) -> u32 {
+        self.0.side
+    }
+
+    pub fn pixels(&self) -> &[u8] {
+        &self.0.bytes
+    }
+
+    /// Red, green and blue of the colour that stands for it.
+    pub fn colour(&self) -> Option<[u8; 3]> {
+        self.0.colour
+    }
+}
+
+impl PartialEq for Picture {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.id == other.0.id
+    }
+}
+
+impl Eq for Picture {}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Picture({:x}, {} px)", self.0.id, self.0.side)
+    }
+}
+
 /// What the current media session is playing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MediaState {
@@ -168,6 +225,8 @@ pub struct MediaState {
     pub title: String,
     pub artist: String,
     pub album: String,
+    /// The cover, when the app gives one.
+    pub art: Option<Picture>,
     pub playing: bool,
     pub can_previous: bool,
     pub can_next: bool,

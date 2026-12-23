@@ -661,11 +661,8 @@ mod tests {
             let look = snapshot.look(&theme, &Fixed);
             let width = f32::from(snapshot.width);
             for op in &look.ops {
-                let rect = match op {
-                    DrawOp::Fill { rect, .. } | DrawOp::Stroke { rect, .. } | DrawOp::Text { rect, .. } => rect,
-                    DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
-                };
-                assert!(inside(*rect, width, look.height), "{name}: {op:?} sticks out");
+                let rect = op.rect();
+                assert!(inside(rect, width, look.height), "{name}: {op:?} sticks out");
             }
             for row in &look.rows {
                 assert!(inside(row.rect, width, look.height), "{name}: row {} at {:?}", row.index, row.rect);

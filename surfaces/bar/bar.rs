@@ -1208,7 +1208,14 @@ fn fit_op(mut op: DrawOp, factor: f32) -> DrawOp {
             *width *= factor;
             rect
         }
-        DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
+        DrawOp::Picture { rect, radius, .. } => {
+            *radius *= factor;
+            rect
+        }
+        DrawOp::AppIcon { rect, .. }
+        | DrawOp::Thumbnail { rect, .. }
+        | DrawOp::Glow { rect, .. }
+        | DrawOp::Bars { rect, .. } => rect,
     };
     *rect = scaled(*rect, factor);
     op

@@ -219,7 +219,11 @@ fn render_blob(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         let bounds = RectF::new(0.0, 0.0, boxed.width, boxed.height);
         let mut ops =
             vec![DrawOp::Fill { rect: bounds, radius: boxed.radius, colour: theme.palette.surface.with_alpha(255) }];
-        ops.extend(laid.ops.into_iter().map(|op| op.offset(boxed.offset.0, boxed.offset.1)));
+        ops.extend(laid.ops.into_iter().map(|op| match op.offset(boxed.offset.0, boxed.offset.1) {
+            // On screen the Blob's shape clips it.
+            DrawOp::Glow { rect, colour, .. } => DrawOp::Glow { rect, colour, within: Some((bounds, boxed.radius)) },
+            op => op,
+        }));
         ops.extend(view::rim(bounds, boxed.radius, mode, false, theme));
         let path = out.join(format!("blob-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, boxed.width, boxed.height, scale, None, &path)?;
@@ -661,11 +665,8 @@ mod tests {
                         r.x >= 0.0 && r.y >= 0.0 && r.right() <= width + 0.5 && r.bottom() <= look.height + 0.5
                     };
                     for op in &look.ops {
-                        let rect = match op {
-                            DrawOp::Fill { rect, .. } | DrawOp::Stroke { rect, .. } | DrawOp::Text { rect, .. } => rect,
-                            DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
-                        };
-                        assert!(inside(*rect), "{name} at {scale}: {op:?} sticks out");
+                        let rect = op.rect();
+                        assert!(inside(rect), "{name} at {scale}: {op:?} sticks out");
                     }
                     for row in &look.rows {
                         assert!(inside(row.rect), "{name} at {scale}: row {} at {:?}", row.index, row.rect);
@@ -713,12 +714,7 @@ mod tests {
                             "{name} at {scale}: {rect:?} outside {work:?}"
                         );
                         for op in &look.ops {
-                            let r = match op {
-                                DrawOp::Fill { rect, .. } | DrawOp::Stroke { rect, .. } | DrawOp::Text { rect, .. } => {
-                                    rect
-                                }
-                                DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
-                            };
+                            let r = op.rect();
                             let inside = r.x >= 0.0
                                 && r.y >= 0.0
                                 && r.right() <= look.width + 0.5
@@ -750,10 +746,7 @@ mod tests {
             for size in [(1280.0, 680.0), (2293.0, 912.0)] {
                 for (name, look) in spread_looks(&theme, &measure, size) {
                     for op in &look.ops {
-                        let r = match op {
-                            DrawOp::Fill { rect, .. } | DrawOp::Stroke { rect, .. } | DrawOp::Text { rect, .. } => rect,
-                            DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
-                        };
+                        let r = op.rect();
                         let inside =
                             r.x >= 0.0 && r.y >= 0.0 && r.right() <= size.0 + 0.5 && r.bottom() <= size.1 + 0.5;
                         assert!(inside, "{name}: {op:?} sticks out of {size:?}");
@@ -782,12 +775,7 @@ mod tests {
                     for (name, (w, h), look) in box_looks(&theme, &measure, work, scale) {
                         assert!(w * scale <= work.width as f32 && h * scale <= work.height as f32);
                         for op in &look.ops {
-                            let r = match op {
-                                DrawOp::Fill { rect, .. } | DrawOp::Stroke { rect, .. } | DrawOp::Text { rect, .. } => {
-                                    rect
-                                }
-                                DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
-                            };
+                            let r = op.rect();
                             let inside = r.x >= 0.0 && r.y >= 0.0 && r.right() <= w + 0.5 && r.bottom() <= h + 0.5;
                             assert!(inside, "{name} at {scale}: {op:?} sticks out of {w} by {h}");
                         }

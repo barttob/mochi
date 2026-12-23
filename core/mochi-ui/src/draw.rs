@@ -2,7 +2,7 @@
 
 use mochi_core::command::Action;
 use mochi_core::drag::Drag;
-use mochi_core::events::IconRef;
+use mochi_core::events::{IconRef, Picture};
 use mochi_glaze::{Rgba, Theme};
 
 /// A rectangle in DIPs.
@@ -62,6 +62,35 @@ pub enum DrawOp {
     /// Where a live preview of `window` goes. Painters draw nothing; the surface asks Windows to show the preview
     /// there.
     Thumbnail { rect: RectF, window: isize },
+    /// A picture filling `rect`, with rounded corners.
+    Picture { rect: RectF, radius: f32, picture: Picture },
+    /// Light of one colour, brightest in the middle of `rect` and gone at its edges. `within`, a rounded rectangle
+    /// and its radius, keeps it inside a panel that does not clip what is drawn on it.
+    Glow { rect: RectF, colour: Rgba, within: Option<(RectF, f32)> },
+    /// Upright bars beside each other, as of a level meter. `moving` ones are animated by Windows' compositor on a
+    /// surface, and still in a picture file.
+    Bars { rect: RectF, colour: Rgba, moving: bool },
+}
+
+/// How high each of `DrawOp::Bars`' bars is while still, as a share of the whole.
+const STILL: [f32; 5] = [0.25, 0.4, 0.3, 0.45, 0.25];
+/// How high each bar goes while moving: a round that ends where it began, and how long it takes in ms. Different
+/// lengths keep them from ever moving together.
+pub const MOVES: [([f32; 5], u32); 5] = [
+    ([0.35, 0.9, 0.5, 1.0, 0.35], 1500),
+    ([0.8, 0.4, 1.0, 0.55, 0.8], 1300),
+    ([0.5, 1.0, 0.35, 0.75, 0.5], 1700),
+    ([1.0, 0.55, 0.8, 0.3, 1.0], 1400),
+    ([0.4, 0.75, 0.45, 0.9, 0.4], 1600),
+];
+
+/// The places of the bars in `rect` at their full height, and how high each is at first.
+pub fn bars(rect: RectF, moving: bool) -> impl Iterator<Item = (RectF, f32)> {
+    let step = rect.w / (STILL.len() as f32 - 0.4);
+    (0..STILL.len()).map(move |i| {
+        let full = RectF::new(rect.x + i as f32 * step, rect.y, step * 0.6, rect.h);
+        (full, if moving { MOVES[i].0[0] } else { STILL[i] })
+    })
 }
 
 impl DrawOp {
@@ -89,6 +118,26 @@ impl DrawOp {
             }
             Self::AppIcon { rect, icon } => Self::AppIcon { rect: rect.offset(dx, dy), icon },
             Self::Thumbnail { rect, window } => Self::Thumbnail { rect: rect.offset(dx, dy), window },
+            Self::Picture { rect, radius, picture } => Self::Picture { rect: rect.offset(dx, dy), radius, picture },
+            Self::Glow { rect, colour, within } => {
+                let within = within.map(|(inside, radius)| (inside.offset(dx, dy), radius));
+                Self::Glow { rect: rect.offset(dx, dy), colour, within }
+            }
+            Self::Bars { rect, colour, moving } => Self::Bars { rect: rect.offset(dx, dy), colour, moving },
+        }
+    }
+
+    /// The box it is drawn in. A glow's may reach past what it lights.
+    pub fn rect(&self) -> RectF {
+        match self {
+            Self::Fill { rect, .. }
+            | Self::Stroke { rect, .. }
+            | Self::Text { rect, .. }
+            | Self::AppIcon { rect, .. }
+            | Self::Thumbnail { rect, .. }
+            | Self::Picture { rect, .. }
+            | Self::Glow { rect, .. }
+            | Self::Bars { rect, .. } => *rect,
         }
     }
 }

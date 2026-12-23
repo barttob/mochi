@@ -38,6 +38,8 @@ cookies of its own. Like any web request, it shows the server your IP address.
   address, with what you typed in it. Typing alone sends nothing: Pop's apps, files, bookmarks, history and answers
   come from this PC (the Start menu, Everything or Windows' search index, and the browsers' own files, read without
   changing them).
+- **Covers.** The media Bit shows the picture a player hands to Windows for what it plays. Mochi asks Windows for it
+  and keeps it in memory only; it does not look covers up itself. A player may fetch its own picture when asked.
 - **Notifications.** The pings Bit reads the notifications apps show through Windows (only after Windows asked you
   and you allowed it), to list them on this PC. Its identity package, which lets Windows ask, is registered from the
   installer's own copy; registering it goes nowhere.

@@ -32,6 +32,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0025](0025-spread.md) | Spread: every window on Win+Tab, virtual desktops through the registry and Windows' own shortcuts | Accepted |
 | [0026](0026-snap.md) | Snap: named zones by Shift-drag or keyboard, and sets of windows kept by app | Accepted |
 | [0027](0027-blob-shape.md) | The Blob's shape and motion: plain black, a notch with ears, measured springs | Accepted, amends 0010 |
+| [0028](0028-covers.md) | Covers: pictures from the media session, their light behind the player, bars Windows moves | Accepted |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.

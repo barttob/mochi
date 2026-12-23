@@ -3,7 +3,7 @@
 
 use mochi_core::command::{Action, Invocation};
 use mochi_core::events::{AudioState, MediaState};
-use mochi_glaze::TextSize;
+use mochi_glaze::{Rgba, TextSize};
 use mochi_ui::node::GroupStyle;
 use mochi_ui::{Align, Node, Tone, glyph};
 
@@ -17,25 +17,57 @@ const LINE: f32 = 360.0;
 /// Plain (unsynced) lyrics show only their first lines: without times there is no telling which line is sung.
 const PLAIN_LINES: usize = 3;
 
-pub fn closed(state: Option<&MediaState>) -> Node {
+/// The cover in the open look, DIPs.
+const COVER: f32 = 64.0;
+/// How far the cover's light reaches in the open look, DIPs, and how strong it is, of 255.
+const GLOW: f32 = 260.0;
+const GLOW_ALPHA: u8 = 150;
+
+/// The colour that stands for the cover.
+fn colour(state: &MediaState) -> Option<Rgba> {
+    let [r, g, b] = state.art.as_ref()?.colour()?;
+    Some(Rgba::rgb(r, g, b))
+}
+
+/// The cover, or `otherwise` when there is none.
+fn cover(state: &MediaState, size: f32, radius: f32, otherwise: Node) -> Node {
+    match &state.art {
+        Some(art) => Node::Picture { picture: art.clone(), size, radius },
+        None => otherwise,
+    }
+}
+
+/// Bars in the cover's colour, moving while something plays.
+fn bars(state: &MediaState, size: f32) -> Node {
+    Node::Bars { size, playing: state.playing, colour: colour(state) }
+}
+
+pub fn closed(state: Option<&MediaState>, moving: bool) -> Node {
     match state {
         None => Node::icon_sized(glyph::MUSIC, TextSize::Body, Tone::Muted),
         Some(state) => {
             let tone = if state.playing { Tone::Accent } else { Tone::Muted };
-            Node::row([
-                Node::icon_sized(logic::state_glyph(state), TextSize::Body, tone),
-                Node::text(logic::label(state)).max_width(260.0).into(),
-            ])
+            let glyph = Node::icon_sized(logic::state_glyph(state), TextSize::Body, tone);
+            let mut row = vec![cover(state, 18.0, 4.0, glyph), Node::text(logic::label(state)).max_width(260.0).into()];
+            // With a cover in place of the glyph, still bars are what says it is paused.
+            if state.art.is_some() && (moving || !state.playing) {
+                row.push(bars(state, 12.0));
+            }
+            Node::row(row)
         }
     }
 }
 
 /// What the Blob shows while something plays.
-pub fn live(state: &MediaState) -> Node {
-    Node::row([
-        Node::icon_sized(glyph::MUSIC, TextSize::Body, Tone::Accent),
+pub fn live(state: &MediaState, moving: bool) -> Node {
+    let mut row = vec![
+        cover(state, 20.0, 5.0, Node::icon_sized(glyph::MUSIC, TextSize::Body, Tone::Accent)),
         Node::text(logic::label(state)).bold().max_width(210.0).into(),
-    ])
+    ];
+    if moving {
+        row.push(bars(state, 14.0));
+    }
+    Node::Row { children: row, gap: Some(8.0) }
 }
 
 fn music_tile() -> Node {
@@ -53,10 +85,16 @@ fn card(children: Vec<Node>, align: Align) -> Node {
     Node::card(lane(LINE, stack, align))
 }
 
-/// Track details at `position`, transport buttons, the lyrics (None: off or not fetched yet) and output devices.
-pub fn open(state: Option<&MediaState>, position: Option<u64>, lyrics: Option<&Lyrics>, audio: &AudioState) -> Node {
+/// Track details at `position`, with bars when `moving`, transport buttons, the lyrics (None: off or not fetched yet) and output devices.
+pub fn open(
+    state: Option<&MediaState>,
+    position: Option<u64>,
+    lyrics: Option<&Lyrics>,
+    audio: &AudioState,
+    moving: bool,
+) -> Node {
     let player = match state {
-        Some(state) => track(state, position),
+        Some(state) => track(state, position, moving),
         None => card(
             vec![
                 Node::Spacer(4.0),
@@ -76,15 +114,26 @@ pub fn open(state: Option<&MediaState>, position: Option<u64>, lyrics: Option<&L
     if !audio.devices.is_empty() {
         children.push(outputs(audio));
     }
-    Node::Column { children, gap: Some(10.0), align: Align::Centre }
+    let content = Node::Column { children, gap: Some(10.0), align: Align::Centre };
+    match state.and_then(colour) {
+        // From behind the cover, a little towards the middle.
+        Some(colour) => Node::Glow {
+            content: Box::new(content),
+            colour: colour.with_alpha(GLOW_ALPHA),
+            centre: (COVER, COVER * 0.8),
+            reach: GLOW,
+        },
+        None => content,
+    }
 }
 
-fn track(state: &MediaState, position: Option<u64>) -> Node {
+fn track(state: &MediaState, position: Option<u64>, moving: bool) -> Node {
     let title = state.title.trim();
     let artist = state.artist.trim();
     let headline = if title.is_empty() { logic::label(state) } else { title.into() };
     let mut details = Vec::with_capacity(3);
-    let width = LINE - 76.0;
+    let meter = if moving { 44.0 } else { 0.0 };
+    let width = LINE - COVER - 12.0 - meter;
     details.push(Node::text(headline).size(TextSize::Title).bold().max_width(width).into());
     if !title.is_empty() && !artist.is_empty() {
         details.push(Node::text(artist).size(TextSize::Subtitle).max_width(width).into());
@@ -100,8 +149,13 @@ fn track(state: &MediaState, position: Option<u64>) -> Node {
         details.push(Node::text(source).size(TextSize::Caption).tone(Tone::Muted).max_width(width).into());
     }
     let header = Node::Row {
-        children: vec![music_tile(), Node::Column { children: details, gap: Some(2.0), align: Align::Start }],
-        gap: Some(12.0),
+        children: vec![
+            cover(state, COVER, 10.0, music_tile()),
+            Node::Spacer(12.0),
+            lane(width, Node::Column { children: details, gap: Some(2.0), align: Align::Start }, Align::Start),
+            lane(meter, if moving { bars(state, 20.0) } else { Node::Spacer(0.0) }, Align::End),
+        ],
+        gap: Some(0.0),
     };
     let mut children = vec![lane(LINE, header, Align::Start)];
     let buttons = logic::buttons(state);

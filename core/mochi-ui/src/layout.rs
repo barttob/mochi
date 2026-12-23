@@ -3,7 +3,7 @@
 //! Every element takes its natural size, never wider than the width it is offered. Rows centre their children
 //! vertically; text that does not fit is cut with an ellipsis by the painter.
 
-use mochi_glaze::{Rgba, TextSize, Theme};
+use mochi_glaze::{Rgba, Scheme, TextSize, Theme};
 
 use crate::draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, RectF};
 use crate::node::{Align, GroupStyle, ItemState, ListItem, Node, Text, Tone};
@@ -24,7 +24,23 @@ struct Ctx<'a> {
 
 /// Lays `node` out at its natural size, never wider than `max_width`.
 pub fn layout(node: &Node, max_width: f32, theme: &Theme, measure: &dyn Measure) -> Laid {
-    lay(node, max_width.max(0.0), &Ctx { theme, measure, on_fill: None })
+    let mut laid = lay(node, max_width.max(0.0), &Ctx { theme, measure, on_fill: None });
+    // Light goes behind everything, whatever came before it in the tree.
+    laid.ops.sort_by_key(|op| !matches!(op, DrawOp::Glow { .. }));
+    laid
+}
+
+/// `colour` as light behind text: never so bright on a dark surface, or so dark on a light one, that words get lost.
+fn soft(colour: Rgba, scheme: Scheme) -> Rgba {
+    const BRIGHTEST: f32 = 160.0;
+    match scheme {
+        Scheme::Dark => {
+            let by = (BRIGHTEST / f32::from(colour.r.max(colour.g).max(colour.b))).min(1.0);
+            let dim = |v: u8| (f32::from(v) * by).round() as u8;
+            Rgba { r: dim(colour.r), g: dim(colour.g), b: dim(colour.b), a: colour.a }
+        }
+        Scheme::Light => colour.mix(Rgba::rgb(255, 255, 255), 0.45),
+    }
 }
 
 impl Ctx<'_> {
@@ -65,6 +81,28 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let side = size.min(max_width);
             let rect = RectF::new(0.0, 0.0, side, side);
             Laid { width: side, height: side, ops: vec![DrawOp::AppIcon { rect, icon: *icon }], hits: Vec::new() }
+        }
+        Node::Picture { picture, size, radius } => {
+            let side = size.min(max_width);
+            let rect = RectF::new(0.0, 0.0, side, side);
+            let op = DrawOp::Picture { rect, radius: *radius, picture: picture.clone() };
+            Laid { width: side, height: side, ops: vec![op], hits: Vec::new() }
+        }
+        Node::Bars { size, playing, colour } => {
+            let side = size.min(max_width);
+            let rect = RectF::new(0.0, 0.0, side, side);
+            let colour = match colour {
+                Some(colour) if ctx.on_fill.is_none() => ctx.theme.palette.on_surface(*colour),
+                _ => ctx.colour(if *playing { Tone::Accent } else { Tone::Muted }),
+            };
+            let op = DrawOp::Bars { rect, colour, moving: *playing && ctx.theme.motion };
+            Laid { width: side, height: side, ops: vec![op], hits: Vec::new() }
+        }
+        Node::Glow { content, colour, centre: (x, y), reach } => {
+            let mut out = lay(content, max_width, ctx);
+            let rect = RectF::new(x - reach, y - reach, 2.0 * reach, 2.0 * reach);
+            out.ops.push(DrawOp::Glow { rect, colour: soft(*colour, ctx.theme.palette.scheme), within: None });
+            out
         }
         Node::Row { children, gap } => lay_row(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
         Node::Wrap { children, gap } => lay_wrap(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
@@ -460,6 +498,28 @@ pub(crate) mod tests {
         fn text(&self, text: &str, font: &Font) -> (f32, f32) {
             (text.chars().count() as f32 * font.size * 0.5, font.size * 1.3)
         }
+    }
+
+    #[test]
+    fn light_goes_under_what_came_before_it_and_bars_stop_without_motion() {
+        let lit = Node::Glow {
+            content: Box::new(Node::Bars { size: 12.0, playing: true, colour: None }),
+            colour: Rgba::rgb(240, 120, 0).with_alpha(150),
+            centre: (5.0, 5.0),
+            reach: 50.0,
+        };
+        let above = Node::text("above").into();
+        let node = Node::Column { children: vec![above, lit], gap: Some(0.0), align: Align::Start };
+        for motion in [true, false] {
+            let laid = layout(&node, 300.0, &Theme { motion, ..Theme::default() }, &FixedMeasure);
+            let DrawOp::Glow { rect, colour, .. } = laid.ops[0] else { panic!("{:?} is first", laid.ops[0]) };
+            assert_eq!((rect.x, rect.w), (-45.0, 100.0));
+            let unlit = layout(&Node::text("above").into(), 300.0, &Theme::default(), &FixedMeasure);
+            assert_eq!((laid.width, laid.height), (unlit.width, unlit.height + 12.0), "light takes no room");
+            assert_eq!(colour, Rgba::rgb(160, 80, 0).with_alpha(150), "dimmed for the text on it, its hue kept");
+            assert!(laid.ops.iter().any(|op| matches!(op, DrawOp::Bars { moving, .. } if *moving == motion)));
+        }
+        assert_eq!(soft(Rgba::rgb(0, 0, 0), Scheme::Dark), Rgba::rgb(0, 0, 0));
     }
 
     #[test]

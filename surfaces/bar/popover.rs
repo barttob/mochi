@@ -227,6 +227,12 @@ impl Popover {
             ops.push(DrawOp::Fill { rect, radius: 1.5, colour: p.text_muted.with_alpha(160) });
         }
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
+        for op in &mut ops {
+            // The panel is drawn under the content and does not clip it.
+            if let DrawOp::Glow { within, .. } = op {
+                *within = Some((bounds, theme.radius));
+            }
+        }
         env.painter.draw(&self.surface, &ops, s)?;
         if sync {
             self.previews.sync(&self.window, &ops, s);

@@ -138,7 +138,10 @@ impl Scroll {
                 | DrawOp::Fill { rect, .. }
                 | DrawOp::Stroke { rect, .. }
                 | DrawOp::AppIcon { rect, .. }
-                | DrawOp::Thumbnail { rect, .. } => rect,
+                | DrawOp::Thumbnail { rect, .. }
+                | DrawOp::Picture { rect, .. }
+                | DrawOp::Glow { rect, .. }
+                | DrawOp::Bars { rect, .. } => rect,
             };
             rect.y += delta;
         }

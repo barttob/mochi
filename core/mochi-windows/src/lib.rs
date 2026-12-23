@@ -29,6 +29,7 @@ pub mod monitors;
 pub mod network;
 pub mod notifications;
 pub mod paint;
+pub mod pictures;
 pub mod pipe;
 pub mod placement;
 pub mod power;

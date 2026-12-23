@@ -66,6 +66,11 @@ impl Palette {
         colour.with_alpha(self.border.a)
     }
 
+    /// `colour` for text and marks on this surface: as it is where it can be read, else lighter or darker.
+    pub fn on_surface(&self, colour: Rgba) -> Rgba {
+        readable(colour.with_alpha(255), self.surface.with_alpha(255))
+    }
+
     fn neutral(scheme: Scheme) -> Rgba {
         match scheme {
             Scheme::Dark => Rgba::rgb(32, 32, 36),

@@ -18,13 +18,7 @@ pub fn item(
     let fill = DrawOp::Fill { rect: bounds, radius, colour: theme.palette.raised };
     let edge = DrawOp::Stroke { rect: bounds.inset(1.0), radius, colour: theme.palette.accent, width: 2.0 };
     let content = source.iter().filter(move |op| {
-        let r = match op {
-            DrawOp::Fill { rect, .. }
-            | DrawOp::Stroke { rect, .. }
-            | DrawOp::Text { rect, .. }
-            | DrawOp::AppIcon { rect, .. }
-            | DrawOp::Thumbnail { rect, .. } => rect,
-        };
+        let r = op.rect();
         // Exclude enclosing backgrounds, even if centred on this item. Allow for layout rounding.
         r.x >= rect.x - 0.5
             && r.y >= rect.y - 0.5

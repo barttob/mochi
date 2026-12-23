@@ -442,11 +442,8 @@ mod tests {
                     r.x >= -0.01 && r.y >= -0.01 && r.right() <= look.width + 0.5 && r.bottom() <= look.height + 0.5
                 };
                 for op in &look.ops {
-                    let rect = match op {
-                        DrawOp::Fill { rect, .. } | DrawOp::Stroke { rect, .. } | DrawOp::Text { rect, .. } => rect,
-                        DrawOp::AppIcon { rect, .. } | DrawOp::Thumbnail { rect, .. } => rect,
-                    };
-                    assert!(inside(rect), "{name} in {room:?}: {op:?} sticks out of {}x{}", look.width, look.height);
+                    let rect = op.rect();
+                    assert!(inside(&rect), "{name} in {room:?}: {op:?} sticks out of {}x{}", look.width, look.height);
                 }
                 if let Some(selected) = snapshot.state.selected {
                     assert!(look.tiles.iter().any(|t| t.index == selected), "{name} in {room:?}: chosen not shown");

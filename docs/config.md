@@ -638,9 +638,11 @@ state and offers Minimise, Maximise or Restore, Keep on top or Unpin, and Close.
 
 | Option | Default | Values |
 | --- | --- | --- |
+| `bars` | `true` | `false` leaves out the bars that move beside what plays. They are for show and do not follow the sound; Windows redraws them all the time while music plays, which `false` saves |
 | `lyrics` | `false` | `true` shows synced lyrics in the open look: the previous, current and next line |
 
-Shows what is playing; left click opens playback controls, a seek slider with elapsed time on the left and
+Shows what is playing with its cover, when the player gives Windows one; left click opens playback controls lit in the
+cover's colour, a seek slider with elapsed time on the left and
 duration on the right, and the audio
 output devices (the default one filled; a click makes another the default for every use, as Windows' sound settings
 do, `media.output <id>`); middle click plays or pauses. In the Blob, a playing song is an activity.

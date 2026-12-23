@@ -34,8 +34,8 @@ taken over, no code or artwork.
   with its content as the source it drew the animated shape in the wrong place.
 - **A second, click-through window for the shadow.** It would allow one at rest, at the price of keeping two windows
   together through every move, screen change and restacking.
-- **Album art and a tint from it, moving bars beside a song, the time at rest.** They are content, not shape:
-  `rest = "clock"` shows the time.
+- **The time at rest.** It is content, not shape: `rest = "clock"` shows it. Covers, their light and moving bars came
+  with the media Bit, see [0028](0028-covers.md).
 
 ## Measured
 

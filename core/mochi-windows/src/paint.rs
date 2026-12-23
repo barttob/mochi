@@ -5,21 +5,27 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::com::Com;
-use mochi_core::events::IconRef;
+use mochi_core::events::{IconRef, Picture};
 use mochi_glaze::Rgba;
+use mochi_ui::draw::{MOVES, bars};
 use mochi_ui::{DrawOp, Font, Measure, RectF};
+use windows::Foundation::TimeSpan;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
-use windows::UI::Composition::{CompositionGraphicsDevice, CompositionStretch, SpriteVisual};
+use windows::UI::Color;
+use windows::UI::Composition::{
+    AnimationIterationBehavior, CompositionGraphicsDevice, CompositionStretch, SpriteVisual,
+};
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, E_POINTER, GENERIC_WRITE, HMODULE, POINT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-    D2D1_FACTORY_TYPE_MULTI_THREADED, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Bitmap, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
-    ID2D1Factory1, ID2D1RenderTarget,
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_PROPERTIES, D2D1_BRUSH_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_FACTORY_TYPE_MULTI_THREADED, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory,
+    ID2D1Bitmap, ID2D1Device, ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
@@ -36,20 +42,22 @@ use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVIC
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppPBGRA,
     IWICBitmapSource, IWICFormatConverter, IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapDitherTypeNone,
-    WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom,
+    WICBitmapEncoderNoCache, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::WinRT::Composition::{
     ICompositionDrawingSurfaceInterop, ICompositionGraphicsDeviceInterop, ICompositorInterop,
 };
 use windows::Win32::UI::WindowsAndMessaging::HICON;
-use windows::core::{GUID, HRESULT, HSTRING, Interface, w};
-use windows_numerics::{Matrix3x2, Vector2};
+use windows::core::{GUID, HRESULT, HSTRING, Interface, h, w};
+use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
 /// Text formats kept by a measurer; the oldest is dropped beyond this.
 const FORMAT_CACHE: usize = 32;
 /// Icon bitmaps kept by a painter; the cache starts over beyond this.
 const ICON_CACHE: usize = 64;
+/// Scaled pictures kept by a painter: the sizes of the current song's cover and of the one before.
+const PICTURE_CACHE: usize = 6;
 /// Layout width used to measure a line's natural width; far wider than any screen, so nothing is trimmed.
 const UNBOUNDED: f32 = 1.0e6;
 
@@ -161,7 +169,12 @@ impl Painter {
         let visual = self.compositor.CreateSpriteVisual()?;
         visual.SetBrush(&brush)?;
         visual.SetSize(Vector2 { X: width_px as f32, Y: height_px as f32 })?;
-        Ok(Surface { interop: drawing.cast()?, visual, size: Cell::new((width_px, height_px)) })
+        Ok(Surface {
+            interop: drawing.cast()?,
+            visual,
+            size: Cell::new((width_px, height_px)),
+            bars: RefCell::default(),
+        })
     }
 
     /// Clears `surface` to transparent and paints `ops` (DIPs) scaled by `scale` (physical px per DIP).
@@ -175,10 +188,53 @@ impl Painter {
         match self.draw_once(surface, ops, scale) {
             Err(error) if device_lost(error.code()) => {
                 self.replace_device()?;
-                self.draw_once(surface, ops, scale)
+                self.draw_once(surface, ops, scale)?;
             }
-            done => done,
+            done => done?,
         }
+        self.animate_bars(surface, ops, scale)
+    }
+
+    /// Puts the moving bars of `ops` on `surface` as visuals of their own, which Windows animates. The ones already
+    /// moving there go on undisturbed.
+    fn animate_bars(&self, surface: &Surface, ops: &[DrawOp], scale: f32) -> crate::Result<()> {
+        let bottom = surface.size().1 as f32 / scale;
+        let wanted: Vec<(RectF, Rgba)> = ops
+            .iter()
+            .filter_map(|op| match op {
+                DrawOp::Bars { rect, colour, moving: true } if rect.y >= 0.0 && rect.bottom() <= bottom => {
+                    Some((*rect, *colour))
+                }
+                _ => None,
+            })
+            .collect();
+        if *surface.bars.borrow() == wanted {
+            return Ok(());
+        }
+        let c = &self.compositor;
+        let children = surface.visual.Children()?;
+        children.RemoveAll()?;
+        for (rect, colour) in &wanted {
+            let brush = c.CreateColorBrushWithColor(Color { A: colour.a, R: colour.r, G: colour.g, B: colour.b })?;
+            for ((full, _), (heights, ms)) in bars(*rect, true).zip(MOVES) {
+                let size = Vector2 { X: (full.w * scale).round().max(1.0), Y: full.h * scale };
+                let bar = c.CreateSpriteVisual()?;
+                bar.SetBrush(&brush)?;
+                bar.SetSize(size)?;
+                bar.SetOffset(Vector3 { X: (full.x * scale).round(), Y: full.y * scale, Z: 0.0 })?;
+                bar.SetCenterPoint(Vector3 { X: 0.0, Y: size.Y / 2.0, Z: 0.0 })?;
+                let moves = c.CreateScalarKeyFrameAnimation()?;
+                for (i, height) in heights.iter().enumerate() {
+                    moves.InsertKeyFrame(i as f32 / (heights.len() - 1) as f32, *height)?;
+                }
+                moves.SetDuration(TimeSpan { Duration: i64::from(ms) * 10_000 })?;
+                moves.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+                bar.StartAnimation(h!("Scale.Y"), &moves)?;
+                children.InsertAtTop(&bar)?;
+            }
+        }
+        *surface.bars.borrow_mut() = wanted;
+        Ok(())
     }
 
     fn draw_once(&self, surface: &Surface, ops: &[DrawOp], scale: f32) -> crate::Result<()> {
@@ -195,6 +251,7 @@ impl Painter {
             ops,
             &self.measurer,
             &mut self.icons.borrow_mut(),
+            true,
         );
         let ended = unsafe { surface.interop.EndDraw() };
         painted.and(ended)
@@ -203,6 +260,7 @@ impl Painter {
     /// Makes new Direct3D and Direct2D devices and hands them to composition; bitmaps of the old device are dropped.
     fn replace_device(&self) -> crate::Result<()> {
         self.icons.borrow_mut().bitmaps.clear();
+        self.icons.borrow_mut().pictures.clear();
         let device = rendering_device(&self.factory)?;
         let interop: ICompositionGraphicsDeviceInterop = self.graphics.cast()?;
         unsafe { interop.SetRenderingDevice(&device) }
@@ -214,10 +272,13 @@ pub struct Surface {
     interop: ICompositionDrawingSurfaceInterop,
     visual: SpriteVisual,
     size: Cell<(u32, u32)>,
+    /// The moving bars on it, which are visuals under its own.
+    bars: RefCell<Vec<(RectF, Rgba)>>,
 }
 
 impl Surface {
-    /// Resizes the surface and its visual; the content is undefined until the next `Painter::draw`.
+    /// Resizes the surface and its visual; the content is undefined until the next `Painter::draw`, and nothing
+    /// moves on it.
     pub fn resize(&self, width_px: u32, height_px: u32) -> crate::Result<()> {
         if self.size.get() == (width_px, height_px) {
             return Ok(());
@@ -225,6 +286,9 @@ impl Surface {
         unsafe { self.interop.Resize(SIZE { cx: width_px as i32, cy: height_px as i32 })? };
         self.visual.SetSize(Vector2 { X: width_px as f32, Y: height_px as f32 })?;
         self.size.set((width_px, height_px));
+        if !std::mem::take(&mut *self.bars.borrow_mut()).is_empty() {
+            self.visual.Children()?.RemoveAll()?;
+        }
         Ok(())
     }
 
@@ -304,6 +368,7 @@ pub(crate) fn render_bitmap(
         ops,
         &measurer,
         &mut icons,
+        false,
     );
     let ended = unsafe { target.EndDraw(None, None) };
     painted.and(ended)?;
@@ -313,7 +378,8 @@ pub(crate) fn render_bitmap(
 }
 
 /// The one drawing routine behind both `Painter::draw` and `render_png`. `origin` and `size` are in DIPs of the
-/// target; everything outside them is left untouched.
+/// target; everything outside them is left untouched. With `animated`, moving bars are left to `animate_bars`.
+#[allow(clippy::too_many_arguments)]
 fn paint(
     target: &ID2D1RenderTarget,
     origin: Vector2,
@@ -322,6 +388,7 @@ fn paint(
     ops: &[DrawOp],
     measurer: &TextMeasurer,
     icons: &mut Icons,
+    animated: bool,
 ) -> crate::Result<()> {
     let bounds = D2D_RECT_F { left: 0.0, top: 0.0, right: size.X, bottom: size.Y };
     unsafe { target.SetTransform(&Matrix3x2::translation(origin.X, origin.Y)) };
@@ -330,7 +397,7 @@ fn paint(
     unsafe { target.PushAxisAlignedClip(&bounds, D2D1_ANTIALIAS_MODE_ALIASED) };
     let clear = background.map_or(D2D1_COLOR_F::default(), colour);
     unsafe { target.Clear(Some(&clear)) };
-    let drawn = draw_ops(target, ops, measurer, icons, size.Y);
+    let drawn = draw_ops(target, ops, measurer, icons, size.Y, animated);
     unsafe { target.PopAxisAlignedClip() };
     drawn
 }
@@ -341,6 +408,7 @@ fn draw_ops(
     measurer: &TextMeasurer,
     icons: &mut Icons,
     height: f32,
+    animated: bool,
 ) -> crate::Result<()> {
     let brush = unsafe { target.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)? };
     for op in ops {
@@ -384,21 +452,121 @@ fn draw_ops(
             }
             // The surface shows a live preview there itself.
             DrawOp::Thumbnail { .. } => {}
+            DrawOp::Picture { rect, radius, picture } => {
+                if rect.w > 0.0 && rect.bottom() > 0.0 && rect.y < height {
+                    let bitmap = icons.picture(target, picture, *rect)?;
+                    let actual = unsafe { bitmap.GetSize() };
+                    let place = D2D1_BRUSH_PROPERTIES {
+                        opacity: 1.0,
+                        transform: Matrix3x2 {
+                            M11: rect.w / actual.width,
+                            M12: 0.0,
+                            M21: 0.0,
+                            M22: rect.h / actual.height,
+                            M31: rect.x,
+                            M32: rect.y,
+                        },
+                    };
+                    let look = D2D1_BITMAP_BRUSH_PROPERTIES {
+                        extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                        extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                        interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    };
+                    let picture = unsafe { target.CreateBitmapBrush(&bitmap, Some(&look), Some(&place))? };
+                    unsafe { target.FillRoundedRectangle(&rounded(*rect, *radius), &picture) };
+                }
+            }
+            DrawOp::Glow { rect, colour: light, within } => {
+                // Falls off quickly at first and slowly at the end, so no edge shows.
+                let stop = |position, share: f32| {
+                    let alpha = (f32::from(light.a) * share).round() as u8;
+                    D2D1_GRADIENT_STOP { position, color: colour(light.with_alpha(alpha)) }
+                };
+                let stops = [stop(0.0, 1.0), stop(0.35, 0.62), stop(0.7, 0.18), stop(1.0, 0.0)];
+                let stops =
+                    unsafe { target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)? };
+                let place = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: Vector2 { X: rect.x + rect.w / 2.0, Y: rect.y + rect.h / 2.0 },
+                    gradientOriginOffset: Vector2::default(),
+                    radiusX: rect.w / 2.0,
+                    radiusY: rect.h / 2.0,
+                };
+                let glow = unsafe { target.CreateRadialGradientBrush(&place, None, &stops)? };
+                let (area, radius) = within.unwrap_or((*rect, 0.0));
+                unsafe { target.FillRoundedRectangle(&rounded(area, radius), &glow) };
+            }
+            DrawOp::Bars { moving: true, .. } if animated => {}
+            DrawOp::Bars { rect, colour: ink, moving } => {
+                unsafe { brush.SetColor(&colour(*ink)) };
+                for (full, high) in bars(*rect, *moving) {
+                    let bar = RectF { y: full.y + full.h * (1.0 - high) / 2.0, h: full.h * high, ..full };
+                    unsafe { target.FillRoundedRectangle(&rounded(bar, bar.w / 2.0), &brush) };
+                }
+            }
         }
     }
     Ok(())
 }
 
-/// Application icons turned into Direct2D bitmaps, keyed by HICON value and serial.
+/// Application icons and pictures turned into Direct2D bitmaps.
 struct Icons {
     wic: IWICImagingFactory,
+    /// By HICON value and serial.
     bitmaps: HashMap<IconRef, ID2D1Bitmap>,
+    /// By picture and size in pixels, each scaled once and well.
+    pictures: HashMap<(u64, u32), ID2D1Bitmap>,
 }
 
 impl Icons {
     fn new() -> crate::Result<Self> {
         let wic = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
-        Ok(Self { wic, bitmaps: HashMap::new() })
+        Ok(Self { wic, bitmaps: HashMap::new(), pictures: HashMap::new() })
+    }
+
+    /// `picture` as large as it shows in `rect` (DIPs).
+    fn picture(&mut self, target: &ID2D1RenderTarget, picture: &Picture, rect: RectF) -> crate::Result<ID2D1Bitmap> {
+        let (mut dpi, mut dpi_y) = (96.0, 96.0);
+        unsafe { target.GetDpi(&mut dpi, &mut dpi_y) };
+        let side = ((rect.w * dpi / 96.0).round() as u32).clamp(1, picture.side());
+        if let Some(bitmap) = self.pictures.get(&(picture.id(), side)) {
+            return Ok(bitmap.clone());
+        }
+        let whole = picture.side();
+        let source = unsafe {
+            self.wic.CreateBitmapFromMemory(
+                whole,
+                whole,
+                &GUID_WICPixelFormat32bppPBGRA,
+                whole * 4,
+                picture.pixels(),
+            )?
+        };
+        let scaler = unsafe { self.wic.CreateBitmapScaler()? };
+        unsafe { scaler.Initialize(&source, side, side, WICBitmapInterpolationModeFant)? };
+        let mut pixels = vec![0u8; (side * side * 4) as usize];
+        unsafe { scaler.CopyPixels(std::ptr::null(), side * 4, &mut pixels)? };
+        let properties = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        // SAFETY: `pixels` holds `side` rows of `side` four-byte pixels, and Direct2D copies them.
+        let bitmap = unsafe {
+            target.CreateBitmap(
+                D2D_SIZE_U { width: side, height: side },
+                Some(pixels.as_ptr().cast()),
+                side * 4,
+                &properties,
+            )?
+        };
+        if self.pictures.len() >= PICTURE_CACHE {
+            self.pictures.clear();
+        }
+        self.pictures.insert((picture.id(), side), bitmap.clone());
+        Ok(bitmap)
     }
 
     /// The bitmap for `icon`, or `None` when the handle no longer names an icon (its window closed meanwhile).

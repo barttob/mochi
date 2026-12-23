@@ -1280,6 +1280,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # on_right_click = "ms-settings:dateandtime"
 
 # [bit.media]
+# bars = true                   # bars that move beside what plays
 # lyrics = false                # true sends artist, title, album and length to lrclib.net
 
 # [bit.calendar]

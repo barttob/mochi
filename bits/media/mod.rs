@@ -7,7 +7,7 @@ mod lyrics;
 mod view;
 
 use mochi_core::command::Action;
-use mochi_core::events::{AudioDevice, AudioState, Event, MediaState, Need, Source};
+use mochi_core::events::{AudioDevice, AudioState, Event, MediaState, Need, Picture, Source};
 use mochi_ui::Node;
 
 use crate::bit::{Activity, Bit, BitContext, Click, Kind, Level, Response};
@@ -16,7 +16,7 @@ use lyrics::Lyrics;
 
 pub const KIND: Kind = Kind {
     name: "media",
-    summary: "What is playing, with previous, play/pause, next, a position slider, lyrics and the output device when \
+    summary: "What is playing and its cover, with previous, play/pause, next, a position slider, lyrics and the output device when \
               open",
     create,
     sample: || {
@@ -26,6 +26,7 @@ pub const KIND: Kind = Kind {
                 title: "Teardrop".into(),
                 artist: "Massive Attack".into(),
                 album: "Mezzanine".into(),
+                art: Some(sample_cover()),
                 playing: true,
                 can_previous: true,
                 can_next: true,
@@ -54,9 +55,23 @@ pub const KIND: Kind = Kind {
     },
 };
 
+/// A made-up cover: a violet disc on a sky that goes from blue to teal.
+fn sample_cover() -> Picture {
+    const SIDE: u32 = 128;
+    let pixel = |i: u32| {
+        let (x, y) = ((i % SIDE) as f32 / SIDE as f32, (i / SIDE) as f32 / SIDE as f32);
+        if (x - 0.6).hypot(y - 0.45) < 0.28 {
+            return [235, 110, 160, 255];
+        }
+        [(180.0 - 60.0 * y) as u8, (70.0 + 110.0 * y) as u8, (60.0 * x) as u8, 255]
+    };
+    Picture::new(SIDE, (0..SIDE * SIDE).flat_map(pixel).collect(), Some([140, 90, 225]))
+}
+
 fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionError> {
     let config = config::read(options)?;
     Ok(Box::new(Media {
+        bars: config.bars,
         lyrics_key: config.lyrics.then(|| format!("{}:lyrics", ctx.id)),
         state: None,
         since: None,
@@ -78,6 +93,8 @@ struct PendingSeek {
 }
 
 struct Media {
+    /// Bars move beside what plays.
+    bars: bool,
     /// The Output key lyrics arrive under; None with lyrics off.
     lyrics_key: Option<String>,
     state: Option<MediaState>,
@@ -125,6 +142,7 @@ impl Media {
             && next.title == old.title
             && next.artist == old.artist
             && next.album == old.album
+            && next.art == old.art
             && next.duration_ms == old.duration_ms
             && next.playing == old.playing
             && next.position_ms.is_some_and(|ms| {
@@ -198,7 +216,7 @@ impl Bit for Media {
 
     fn live(&self) -> Option<Activity> {
         let state = self.state.as_ref().filter(|s| s.playing)?;
-        Some(Activity { look: view::live(state), level: Level::Ambient })
+        Some(Activity { look: view::live(state, self.bars), level: Level::Ambient })
     }
 
     fn update(&mut self, event: &Event) -> bool {
@@ -245,7 +263,7 @@ impl Bit for Media {
     }
 
     fn closed(&self) -> Node {
-        view::closed(self.state.as_ref())
+        view::closed(self.state.as_ref(), self.bars)
     }
 
     fn open(&self) -> Option<Node> {
@@ -253,7 +271,7 @@ impl Bit for Media {
             return None;
         }
         let lyrics = self.lyrics.as_ref().filter(|_| self.state.is_some());
-        Some(view::open(self.state.as_ref(), self.position(), lyrics, &self.audio))
+        Some(view::open(self.state.as_ref(), self.position(), lyrics, &self.audio, self.bars))
     }
 
     fn tooltip(&self) -> Option<String> {
@@ -347,6 +365,47 @@ mod tests {
         state.playing = false;
         bit.update(&Event::Media(Some(state)));
         assert_eq!(bit.live(), None);
+    }
+
+    #[test]
+    fn the_cover_lights_the_open_look_and_bars_move_only_while_playing() {
+        /// The covers, lights and bars in a look, the bars as whether they move.
+        fn parts(node: &Node) -> (usize, usize, Vec<bool>) {
+            let (mut covers, mut lights, mut bars) = (0, 0, Vec::new());
+            node.visit(&mut |node| match node {
+                Node::Picture { .. } => covers += 1,
+                Node::Glow { .. } => lights += 1,
+                Node::Bars { playing, .. } => bars.push(*playing),
+                _ => {}
+            });
+            (covers, lights, bars)
+        }
+        let mut bit = bit();
+        let mut state = sample_state();
+        bit.update(&Event::Media(Some(state.clone())));
+        assert_eq!(parts(&bit.live().unwrap().look), (1, 0, vec![true]));
+        assert_eq!(parts(&bit.open().unwrap()), (1, 1, vec![true]));
+        assert_eq!(parts(&bit.closed()), (1, 0, vec![true]));
+        state.playing = false;
+        bit.update(&Event::Media(Some(state.clone())));
+        assert_eq!(parts(&bit.closed()), (1, 0, vec![false]), "still bars say it is paused");
+        // Covers often come a moment after the title, and must show even while a seek waits for its answer.
+        state.art = None;
+        assert!(bit.update(&Event::Media(Some(state.clone()))));
+        assert_eq!(parts(&bit.open().unwrap()), (0, 0, vec![false]));
+        bit.update(&Event::Command(mochi_core::command::Invocation::with_arg("media.seek", "0.9")));
+        state.art = Some(sample_cover());
+        assert!(bit.update(&Event::Media(Some(state.clone()))));
+        assert_eq!(parts(&bit.open().unwrap()).0, 1);
+
+        let locale = mochi_core::time::LocaleNames::english();
+        let options = toml::from_str("bars = false").unwrap();
+        let mut still = create(&options, &BitContext { id: "media", locale: &locale }).unwrap();
+        state.playing = true;
+        still.update(&Event::Media(Some(state)));
+        for look in [still.live().unwrap().look, still.open().unwrap(), still.closed()] {
+            assert_eq!(parts(&look).2, Vec::<bool>::new());
+        }
     }
 
     #[test]

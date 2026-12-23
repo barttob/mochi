@@ -3,8 +3,8 @@
 
 use mochi_core::command::Action;
 use mochi_core::drag::Drag;
-use mochi_core::events::IconRef;
-use mochi_glaze::TextSize;
+use mochi_core::events::{IconRef, Picture};
+use mochi_glaze::{Rgba, TextSize};
 
 /// Which palette colour text or an icon takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -107,6 +107,27 @@ pub enum Node {
     AppIcon {
         icon: IconRef,
         size: f32,
+    },
+    /// A picture `size` DIPs square with rounded corners.
+    Picture {
+        picture: Picture,
+        size: f32,
+        radius: f32,
+    },
+    /// Bars as of a level meter, `size` DIPs square, in `colour` as far as it can be read (else the accent). They move
+    /// while `playing` unless animations are off.
+    Bars {
+        size: f32,
+        playing: bool,
+        colour: Option<Rgba>,
+    },
+    /// `content` lit from behind by `colour`: brightest at `centre` in the content and gone `reach` DIPs from it.
+    /// The light goes under everything else and takes no room.
+    Glow {
+        content: Box<Node>,
+        colour: Rgba,
+        centre: (f32, f32),
+        reach: f32,
     },
     /// Children side by side, centred vertically. `gap` None takes the theme's gap.
     Row {
@@ -298,6 +319,9 @@ impl Node {
             Node::List(items) => Node::List(
                 items.into_iter().map(|i| ListItem { content: i.content.inert(), action: None, ..i }).collect(),
             ),
+            Node::Glow { content, colour, centre, reach } => {
+                Node::Glow { content: Box::new(content.inert()), colour, centre, reach }
+            }
             Node::Badged { base, badge } => {
                 Node::Badged { base: Box::new(base.inert()), badge: Box::new(badge.inert()) }
             }
@@ -340,7 +364,7 @@ impl Node {
             | Node::Wrap { children, .. }
             | Node::Column { children, .. }
             | Node::Grid { cells: children, .. } => children.iter().for_each(|c| c.visit(f)),
-            Node::Group { content, .. } => content.visit(f),
+            Node::Group { content, .. } | Node::Glow { content, .. } => content.visit(f),
             Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.visit(f),
             Node::Badged { base, badge } => {
                 base.visit(f);
