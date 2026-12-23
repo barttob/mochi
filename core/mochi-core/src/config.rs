@@ -1348,7 +1348,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 
 # [bit.system]
 # every = "2s"                  # at least 500ms
-# show = ["cpu", "memory"]      # any of cpu, memory, network
+# show = ["cpu", "memory"]      # any of cpu, memory, network, gpu, temperature (the graphics card's), disk
 
 # [bit.launcher]                # add "launcher" to a Bar zone
 # opens = "pop"                 # pop | box (the start menu)

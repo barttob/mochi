@@ -236,7 +236,29 @@ pub struct MediaState {
     pub duration_ms: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// A graphics card.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GpuStats {
+    pub name: String,
+    /// Its busiest engine, 0 to 100, as in Task Manager.
+    pub percent: f32,
+    /// Degrees Celsius; None when the driver does not say, or the card did nothing since the last sample.
+    pub temperature: Option<f32>,
+    /// Memory of its own, in bytes.
+    pub memory_used: u64,
+    pub memory_total: u64,
+}
+
+/// A built-in drive.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DriveStats {
+    /// `C:`.
+    pub name: String,
+    pub used: u64,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SystemStats {
     /// All processors together, 0 to 100.
     pub cpu_percent: f32,
@@ -245,6 +267,13 @@ pub struct SystemStats {
     /// Bytes per second over all network adapters since the last sample.
     pub net_down: u64,
     pub net_up: u64,
+    /// The one with the most memory first.
+    pub gpus: Vec<GpuStats>,
+    /// The one with Windows on it first.
+    pub drives: Vec<DriveStats>,
+    /// Bytes per second over all drives since the last sample.
+    pub disk_read: u64,
+    pub disk_written: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

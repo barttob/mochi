@@ -9,6 +9,26 @@ pub enum Item {
     Cpu,
     Memory,
     Network,
+    /// The busiest graphics card.
+    Gpu,
+    /// The graphics card's.
+    Temperature,
+    /// How full the drive with Windows on it is.
+    Disk,
+}
+
+const ITEMS: [(&str, Item); 6] = [
+    ("cpu", Item::Cpu),
+    ("memory", Item::Memory),
+    ("network", Item::Network),
+    ("gpu", Item::Gpu),
+    ("temperature", Item::Temperature),
+    ("disk", Item::Disk),
+];
+
+/// `"cpu", "memory", …`.
+fn names() -> String {
+    ITEMS.map(|(name, _)| format!("\"{name}\"")).join(", ")
 }
 
 #[derive(Debug)]
@@ -27,23 +47,17 @@ impl Config {
             Some(toml::Value::Array(values)) => {
                 let mut show = Vec::new();
                 for value in values {
-                    let item = match value.as_str() {
-                        Some("cpu") => Item::Cpu,
-                        Some("memory") => Item::Memory,
-                        Some("network") => Item::Network,
-                        _ => {
-                            return Err(OptionError::new(
-                                "show",
-                                format!("{value:?} is not one of \"cpu\", \"memory\", \"network\""),
-                            ));
-                        }
+                    let known = ITEMS.iter().find(|(name, _)| value.as_str() == Some(name));
+                    let Some((_, item)) = known else {
+                        let value = value.as_str().map_or_else(|| "each entry".into(), |text| format!("\"{text}\""));
+                        return Err(OptionError::new("show", format!("{value} is not one of {}", names())));
                     };
-                    if !show.contains(&item) {
-                        show.push(item);
+                    if !show.contains(item) {
+                        show.push(*item);
                     }
                 }
                 if show.is_empty() {
-                    return Err(OptionError::new("show", "must list at least one of \"cpu\", \"memory\", \"network\""));
+                    return Err(OptionError::new("show", format!("must list at least one of {}", names())));
                 }
                 show
             }
@@ -67,12 +81,16 @@ mod tests {
         assert_eq!((c.every_ms, c.show), (2000, vec![Item::Cpu, Item::Memory]));
         let c = read("every = \"500ms\"\nshow = [\"network\", \"cpu\"]").unwrap();
         assert_eq!((c.every_ms, c.show), (500, vec![Item::Network, Item::Cpu]));
+        let c = read("show = [\"gpu\", \"temperature\", \"disk\", \"gpu\"]").unwrap();
+        assert_eq!(c.show, [Item::Gpu, Item::Temperature, Item::Disk]);
     }
 
     #[test]
     fn errors_name_the_option() {
         assert_eq!(read("every = \"100ms\"").unwrap_err().key.as_deref(), Some("every"));
-        assert_eq!(read("show = [\"gpu\"]").unwrap_err().key.as_deref(), Some("show"));
+        let error = read("show = [\"fans\"]").unwrap_err();
+        assert_eq!(error.key.as_deref(), Some("show"));
+        assert!(error.message.starts_with("\"fans\" is not one of \"cpu\", \"memory\""), "{error}");
         assert_eq!(read("show = []").unwrap_err().key.as_deref(), Some("show"));
         assert_eq!(read("show = \"cpu\"").unwrap_err().key.as_deref(), Some("show"));
         assert_eq!(read("disk = true").unwrap_err().key.as_deref(), Some("disk"));

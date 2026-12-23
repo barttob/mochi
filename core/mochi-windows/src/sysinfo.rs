@@ -1,4 +1,4 @@
-//! Processor, memory and network use, sampled on request.
+//! Processor, memory, network, graphics card and drive use, sampled on request.
 
 use std::time::Instant;
 
@@ -9,15 +9,20 @@ use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
 
+use crate::drives::Drives;
+use crate::gpu::Gpus;
+
 /// Bits of `MIB_IF_ROW2::InterfaceAndOperStatusFlags`.
 const HARDWARE_INTERFACE: u8 = 1 << 0;
 const FILTER_INTERFACE: u8 = 1 << 1;
 
 /// Turns successive readings into rates. The first sample has no earlier one to compare with, so its processor
-/// use and network rates are 0.
+/// use and its network and drive rates are 0.
 #[derive(Default)]
 pub struct Sampler {
     last: Option<Reading>,
+    gpus: Gpus,
+    drives: Drives,
 }
 
 #[derive(Clone, Copy)]
@@ -28,6 +33,8 @@ struct Reading {
     total: u64,
     received: u64,
     sent: u64,
+    read: u64,
+    written: u64,
 }
 
 impl Sampler {
@@ -38,14 +45,18 @@ impl Sampler {
     pub fn sample(&mut self) -> SystemStats {
         let (idle, total) = cpu_times();
         let (received, sent) = network_octets();
-        let now = Reading { at: Instant::now(), idle, total, received, sent };
+        let (drives, (read, written)) = self.drives.sample();
+        let now = Reading { at: Instant::now(), idle, total, received, sent, read, written };
         let (memory_used, memory_total) = memory();
-        let mut stats = SystemStats { memory_used, memory_total, ..Default::default() };
+        let gpus = self.gpus.sample();
+        let mut stats = SystemStats { memory_used, memory_total, gpus, drives, ..Default::default() };
         if let Some(last) = self.last {
             stats.cpu_percent = cpu_percent(now.idle.saturating_sub(last.idle), now.total.saturating_sub(last.total));
             let seconds = now.at.duration_since(last.at).as_secs_f64();
             stats.net_down = rate(now.received.saturating_sub(last.received), seconds);
             stats.net_up = rate(now.sent.saturating_sub(last.sent), seconds);
+            stats.disk_read = rate(now.read.saturating_sub(last.read), seconds);
+            stats.disk_written = rate(now.written.saturating_sub(last.written), seconds);
         }
         self.last = Some(now);
         stats

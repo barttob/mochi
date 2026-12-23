@@ -881,10 +881,19 @@ these files until the corresponding CLI reports it.
 | Option | Default | Values |
 | --- | --- | --- |
 | `every` | `"2s"` | at least `500ms` |
-| `show` | `["cpu", "memory"]` | any of `cpu`, `memory`, `network` |
+| `show` | `["cpu", "memory"]` | what the Bar shows, any of `cpu`, `memory`, `network`, `gpu`, `temperature`, `disk` |
 
-CPU and memory meters use the warning colour at 90% or higher. Open System to see memory used and total,
-download and upload rates, and a shortcut to Task Manager. The Bar's network reading shows download speed.
+On the Bar, `network` is the download speed, `gpu` the busiest graphics card, `temperature` the graphics card's, and
+`disk` how full the drive with Windows on it is. A reading this PC does not have shows a dash. Meters use the warning
+colour at 90% or higher, the temperature at 85 °C or higher.
+
+Open System to see all of them: memory used and total; each graphics card with its memory and temperature; download and
+upload rates; how full up to eight built-in drives are, with what is read and written on them; and a shortcut to Task
+Manager. Graphics readings are the ones Task Manager shows.
+
+Mochi cannot show the processor's temperature: Windows gives it only to drivers, which need administrator rights to
+install.
+
 The system service samples only while a Bar showing this Bit is visible.
 
 ### power

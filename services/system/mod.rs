@@ -1,4 +1,4 @@
-//! The System service: processor, memory and network use every `every_ms`.
+//! The System service: processor, memory, network, graphics card and drive use every `every_ms`.
 //!
 //! Rates need two samples, so the first report comes after a short warm-up (500 ms, or `every_ms` when shorter)
 //! instead of reporting a meaningless 0% at once. Reports keep a fixed rhythm; after the PC wakes they restart from

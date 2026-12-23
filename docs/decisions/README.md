@@ -35,6 +35,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0028](0028-covers.md) | Covers: pictures from the media session, their light behind the player, bars Windows moves | Accepted |
 | [0029](0029-look-and-home.md) | The default look lit by the wallpaper, the home tab, and a default Bar with apps and tray | Accepted, amends 0010 and 0027 |
 | [0030](0030-weather-todo-world.md) | Weather from Open-Meteo once a place is named, a to-do list in a text file, a world clock without a timer | Accepted |
+| [0031](0031-system-readings.md) | Graphics card and drive readings from the kernel; no processor temperature | Accepted |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.

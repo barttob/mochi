@@ -23,8 +23,8 @@ The Bar has your running apps, tray icons and quick settings, and everything tak
 
 ## What it does
 
-- **Bar** with Bits: the window in front, media, processor/memory/network, clock with a calendar, power, and your
-  own Bits fed by a command, a file or a web address.
+- **Bar** with Bits: the window in front, media, clock with a calendar, power, processor, memory, graphics card (with its
+  temperature), drives and network, and your own Bits fed by a command, a file or a web address.
 - **Weather, to-do and world clock**: Bits for the Bar or the Blob. Weather asks nobody until you name a place.
 - **[AI usage](docs/config.md#ai)** shows subscription usage and resets for Codex and Claude Code.
 - **Blob**: the date and time, activities side by side (music, timers, reminders) and short notifications. It opens on

@@ -1,10 +1,10 @@
-//! The system Bit: CPU, memory and network use, sampled every few seconds.
+//! The system Bit: CPU, memory, graphics card, drive and network use, sampled every few seconds.
 
 mod config;
 mod logic;
 mod view;
 
-use mochi_core::events::{Event, Need, SystemStats};
+use mochi_core::events::{DriveStats, Event, GpuStats, Need, SystemStats};
 use mochi_ui::Node;
 
 use crate::bit::{Bit, BitContext, Kind};
@@ -14,7 +14,7 @@ use logic::Shown;
 
 pub const KIND: Kind = Kind {
     name: "system",
-    summary: "CPU, memory and network use, with details and Task Manager when open",
+    summary: "CPU, memory, graphics card, drive and network use, with details and Task Manager when open",
     create,
     sample: || {
         const GB: u64 = 1024 * 1024 * 1024;
@@ -24,6 +24,18 @@ pub const KIND: Kind = Kind {
             memory_total: 16 * GB,
             net_down: 1_258_291,
             net_up: 48_000,
+            gpus: vec![GpuStats {
+                name: "NVIDIA GeForce RTX 4070 Ti".into(),
+                percent: 23.0,
+                temperature: Some(41.0),
+                memory_used: 9 * GB / 4,
+                memory_total: 12 * GB,
+            }],
+            drives: [("C:", 394, 953), ("D:", 615, 932), ("E:", 1693, 1907)]
+                .map(|(name, used, total)| DriveStats { name: name.into(), used: used * GB, total: total * GB })
+                .into(),
+            disk_read: 3_355_443,
+            disk_written: 120_000,
         })]
     },
 };
@@ -68,11 +80,15 @@ impl Bit for System {
         let s = self.shown.as_ref()?;
         let mut lines = Vec::new();
         for item in &self.config.show {
-            lines.push(match item {
-                Item::Cpu => format!("CPU {}%", s.cpu),
-                Item::Memory => format!("Memory {}% ({} of {} GB)", s.memory, s.memory_used, s.memory_total),
-                Item::Network => format!("Network ↓{} ↑{}", s.down, s.up),
-            });
+            let line = match item {
+                Item::Cpu => Some(format!("CPU {}%", s.cpu)),
+                Item::Memory => Some(format!("Memory {}% ({} of {} GB)", s.memory, s.memory_used, s.memory_total)),
+                Item::Network => Some(format!("Network ↓{} ↑{}", s.down, s.up)),
+                Item::Gpu => s.gpu().map(|percent| format!("GPU {percent}%")),
+                Item::Temperature => s.temperature().map(|degrees| format!("GPU {degrees}°C")),
+                Item::Disk => s.drives.first().map(|d| format!("{} {}% full, {}", d.name, d.percent, d.free)),
+            };
+            lines.extend(line);
         }
         Some(lines.join("\n"))
     }
@@ -115,6 +131,18 @@ mod tests {
     }
 
     #[test]
+    fn readings_this_pc_does_not_have_show_a_dash() {
+        let mut bit = bit("show = [\"gpu\", \"temperature\", \"disk\"]");
+        bit.update(&Event::System(SystemStats::default()));
+        assert_eq!(bit.closed().texts(), ["—", "—", "—"]);
+        assert_eq!(bit.tooltip().as_deref(), Some(""));
+        assert!(!bit.open().unwrap().texts().iter().any(|text| matches!(*text, "GPU" | "Drives")));
+        bit.update(&(KIND.sample)()[0]);
+        assert_eq!(bit.closed().texts(), ["23%", "41°", "41%"]);
+        assert_eq!(bit.tooltip().as_deref(), Some("GPU 23%\nGPU 41°C\nC: 41% full, 559 GB free"));
+    }
+
+    #[test]
     fn shows_chosen_items_and_redraws_on_shown_changes_only() {
         let mut bit = bit("show = [\"cpu\", \"memory\", \"network\"]");
         assert_eq!(bit.needs(), [Need::System { every_ms: 2000 }]);
@@ -123,9 +151,11 @@ mod tests {
         assert_eq!(bit.closed().texts(), ["12%", "47%", "1.2 MB/s"]);
         let open = bit.open().unwrap();
         assert!(open.texts().contains(&"7.5 / 16.0 GB"));
-        assert!(open.texts().ends_with(&["Download", "1.2 MB/s", "Upload", "46.9 KB/s"]));
-        let Event::System(stats) = sample[0] else { unreachable!() };
-        assert!(!bit.update(&Event::System(SystemStats { cpu_percent: 12.3, ..stats })));
+        for text in ["Download", "1.2 MB/s", "Upload", "46.9 KB/s", "2.2 / 12.0 GB · 41°C", "559 GB free"] {
+            assert!(open.texts().contains(&text), "{text}: {:?}", open.texts());
+        }
+        let Event::System(stats) = sample[0].clone() else { unreachable!() };
+        assert!(!bit.update(&Event::System(SystemStats { cpu_percent: 12.3, ..stats.clone() })));
         assert!(bit.update(&Event::System(SystemStats { cpu_percent: 13.0, ..stats })));
         assert!(bit.open().unwrap().actions().contains(&Action::Open("taskmgr.exe".into())));
     }
