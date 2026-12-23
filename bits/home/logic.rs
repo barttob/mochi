@@ -14,27 +14,25 @@ pub fn greeting(hour: u8) -> &'static str {
 #[derive(Debug, PartialEq)]
 pub enum Row {
     Wide(mochi_ui::Node),
-    One(String, Tile),
-    Two([(String, Tile); 2]),
+    Small(Vec<(String, Tile)>),
 }
 
-/// Cards in rows, in the order they came: small ones two to a row, unless only one is left before a wide one.
+/// With more small cards than this, three share a row, so that all of them fit the Blob's height.
+const ROOMY: usize = 6;
+
+/// Cards in rows, in the order they came: small ones two or three to a row, fewer before a wide one and at the end.
 pub fn rows(cards: impl IntoIterator<Item = (String, Glance)>) -> Vec<Row> {
+    let cards: Vec<(String, Glance)> = cards.into_iter().collect();
+    let small = cards.iter().filter(|(_, card)| matches!(card, Glance::Tile(_))).count();
+    let abreast = if small > ROOMY { 3 } else { 2 };
     let mut rows = Vec::new();
-    let mut waiting: Option<(String, Tile)> = None;
     for (id, card) in cards {
-        match card {
-            Glance::Wide(node) => {
-                rows.extend(waiting.take().map(|(id, tile)| Row::One(id, tile)));
-                rows.push(Row::Wide(node));
-            }
-            Glance::Tile(tile) => match waiting.take() {
-                Some(first) => rows.push(Row::Two([first, (id, tile)])),
-                None => waiting = Some((id, tile)),
-            },
+        match (card, rows.last_mut()) {
+            (Glance::Wide(node), _) => rows.push(Row::Wide(node)),
+            (Glance::Tile(tile), Some(Row::Small(row))) if row.len() < abreast => row.push((id, tile)),
+            (Glance::Tile(tile), _) => rows.push(Row::Small(vec![(id, tile)])),
         }
     }
-    rows.extend(waiting.map(|(id, tile)| Row::One(id, tile)));
     rows
 }
 
@@ -62,8 +60,7 @@ mod tests {
                 .into_iter()
                 .map(|row| match row {
                     Row::Wide(_) => "wide".to_string(),
-                    Row::One(id, _) => id,
-                    Row::Two([(a, _), (b, _)]) => a + &b,
+                    Row::Small(row) => row.into_iter().map(|(id, _)| id).collect(),
                 })
                 .collect::<Vec<_>>()
         };
@@ -72,5 +69,8 @@ mod tests {
             ["wide", "ab", "c", "wide", "d"]
         );
         assert!(shape(Vec::new()).is_empty());
+        let many = ["a", "b", "c", "d", "e", "f", "g"].map(tile);
+        assert_eq!(shape(many[..6].to_vec()), ["ab", "cd", "ef"]);
+        assert_eq!(shape(many.to_vec()), ["abc", "def", "g"]);
     }
 }

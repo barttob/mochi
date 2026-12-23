@@ -232,6 +232,9 @@ fn bit_runs(id: &str, options: &Table, out: &mut Vec<String>) {
     if options.get("lyrics") == Some(&Value::Boolean(true)) {
         out.push(format!("The {id} Bit sends what plays to lrclib.net"));
     }
+    if let Some(place) = text("place") {
+        out.push(format!("The {id} Bit asks open-meteo.com for the weather in {place}{every}"));
+    }
     switches(id, options, out);
 }
 
@@ -659,6 +662,8 @@ url = "https://example.com/feed.json"
 links = ["https://example.com/a.ics", "webcal://example.com/b.ics"]
 [bit.media]
 lyrics = true
+[bit.weather]
+place = "Krakow"
 [bit.status]
 custom = [{ name = "Work VPN", on = "vpn up", off = "vpn down", check = "vpn status" }, { on = "fan" }]
 [pop]
@@ -723,6 +728,7 @@ gh = "https://github.com/search?q={query}"
                 "Clicking vpn runs pwsh -File x.ps1",
                 "Scrolling down on vpn runs bit.vpn.refresh",
                 "The vpn Bit runs \"pwsh -File \\\"C:\\\\my tools\\\\vpn.ps1\\\"\" every 30s",
+                "The weather Bit asks open-meteo.com for the weather in Krakow",
                 "Pop's deploy runs \"pwsh -File deploy.ps1 {args}\"",
                 "Pop's gh opens https://github.com/search?q={query}",
             ]

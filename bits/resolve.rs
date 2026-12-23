@@ -216,9 +216,9 @@ mod tests {
         assert_eq!(error.line, 2, "{error}");
         assert!(run("[keys]\n\"bit.vpn.refresh\" = \"\"\n").is_ok(), "\"\" is no shortcut");
 
-        let error = run("[blob]\nbits = [\"media\",\n \"weather\"]\n").unwrap_err();
+        let error = run("[blob]\nbits = [\"media\",\n \"rocket\"]\n").unwrap_err();
         assert_eq!(error.line, 3, "{error}");
-        assert!(error.message.contains("no Bit \"weather\""), "{error}");
+        assert!(error.message.contains("no Bit \"rocket\""), "{error}");
     }
 
     #[test]
@@ -248,7 +248,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(specs.keys().map(String::as_str).collect::<Vec<_>>(), ["clock", "system"]);
-        let specs = run("[bar.main]\ncentre = []\nright = []\nleft = []\n[blob]\nbits = [\"weather\"]\n").unwrap();
+        let specs = run("[bar.main]\ncentre = []\nright = []\nleft = []\n[blob]\nbits = [\"rocket\"]\n").unwrap();
         assert!(specs.is_empty(), "an unused [blob] creates nothing");
     }
 }

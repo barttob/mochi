@@ -33,9 +33,11 @@ mod spread;
 pub mod store;
 mod system;
 mod tasks;
+mod todos;
 mod tray;
 mod windows;
 mod worker;
+mod zones;
 
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
@@ -126,6 +128,8 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Ai => Box::new(ai::start(sink)),
         Need::Power => Box::new(power::start(sink)),
         Need::Reminders => Box::new(reminders::start(sink)),
+        Need::Todos => Box::new(todos::start(sink)),
+        Need::Zones(zones) => Box::new(zones::start(zones.clone(), sink)),
         Need::Pocket => Box::new(pocket::start(sink)),
         Need::Puff { kinds, volume_keys } => Box::new(puff::start(kinds, *volume_keys, sink)),
         Need::Output { key, source, every_ms } => Box::new(output::start(key.clone(), source.clone(), *every_ms, sink)),

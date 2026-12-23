@@ -77,7 +77,10 @@ fn request(url: &str) -> Result<(HttpClient, Uri), String> {
         let filter = HttpBaseProtocolFilter::new()?;
         filter.CacheControl()?.SetReadBehavior(HttpCacheReadBehavior::NoCache)?;
         let client = HttpClient::Create(&filter)?;
-        client.DefaultRequestHeaders()?.UserAgent()?.TryParseAdd(&HSTRING::from("MochiShell"))?;
+        let headers = client.DefaultRequestHeaders()?;
+        headers.UserAgent()?.TryParseAdd(&HSTRING::from("MochiShell"))?;
+        // Left alone, Windows also asks for deflate, but fails to decode what some servers then send (0x80072f8f).
+        headers.AcceptEncoding()?.TryParseAdd(&HSTRING::from("gzip"))?;
         Ok((client, Uri::CreateUri(&HSTRING::from(url))?))
     };
     build().map_err(|e| reason(&e))

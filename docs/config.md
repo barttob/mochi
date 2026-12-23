@@ -688,6 +688,46 @@ the first time.
 
 **Online:** each link is fetched every `every`. Nothing is fetched without links.
 
+### weather
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `place` | none | a city (`"Kraków"`), one in a country or region (`"Springfield, Illinois"`), or latitude and longitude (`"50.06, 19.94"`) |
+| `units` | `"celsius"` | `celsius` (with km/h) or `fahrenheit` (with mph) |
+| `every` | `"30m"` | how often the forecast is fetched again; at least `10m` |
+
+```toml
+[bit.weather]
+place = "Kraków"
+```
+
+The sky and the temperature on the Bar; open, the weather now, the next six hours and five days, with the chance of rain
+from 10% on. Not on by default: add `"weather"` to a Bar zone or to `[blob] bits`, or switch it on in Tune. When a
+forecast cannot be fetched, the last one stays with the reason under it.
+
+**Online:** with a `place`, its name is sent to [open-meteo.com](https://open-meteo.com) to find it, then its
+coordinates, rounded to about a kilometre, every `every` while the Bit shows. Nothing is sent without a place.
+
+### todo
+
+No options. A list of things to do: type one and press Enter, click it to tick it off, click it again to put it back.
+What is done moves to the end of the list until you clear it. The Bar shows how many are left. Not on by default: add
+`"todo"` to a Bar zone or to `[blob] bits`, or switch it on in Tune.
+
+Commands, which work while the Bit is in use: `todo.add <text>`, `todo.done <id>`, `todo.undo <id>`,
+`todo.remove <id>` and `todo.clear` (what is done). The list is kept in `%LOCALAPPDATA%\MochiShell\todo.txt`, one
+`[ ] text` or `[x] text` per line; edit it only while Mochi is closed. For something with a time, use a reminder.
+
+### world
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `places` | `["London", "New York", "Tokyo"]` | 1 to 8 large cities, countries or zone names (`UTC`), or `{ name = "Ana", zone = "Lisbon" }` |
+
+What time it is elsewhere, with the difference from here and whether it is day there. The Bar shows the first two. Not
+on by default: add `"world"` to a Bar zone or to `[blob] bits`, or switch it on in Tune. For a town Mochi does not
+know, name it yourself and give a large city in its time zone. Nothing goes online.
+
 ### home
 
 No options. The Blob's first tab: a greeting, the date and the time, over a card from each other tab that has one:
@@ -695,9 +735,13 @@ No options. The Blob's first tab: a greeting, the date and the time, over a card
 - **media**: the song with its cover, transport buttons and how far it is, while there is one;
 - **calendar**: this week, the chosen day's first three events and reminders, and the reminder field;
 - **timers**: the timer (or the stopwatch, while it has time on it and no timer is set) and the focus session;
-- **clipboard**, **pocket** and **pings**: the newest entry, and how many Pocket and Pings hold.
+- **clipboard**, **pocket** and **pings**: the newest entry, and how many Pocket and Pings hold;
+- **weather**: the weather now, and the day's lowest and highest temperature;
+- **todo**: the next thing to do, and how many there are;
+- **world**: the first two places' times.
 
 Click a card to open its tab. The cards are in the order of the tabs, and a tab you switch off takes its card with it.
+With more than six small cards, three share a row and leave out their counts.
 At rest home shows the date and time. It works only in the Blob; on a Bar, use `clock`.
 
 ### timers

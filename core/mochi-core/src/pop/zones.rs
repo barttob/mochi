@@ -279,6 +279,12 @@ fn now_in(words: &[&str]) -> Option<(String, &'static str)> {
     if fits { place_named(&words[at + 1..]) } else { None }
 }
 
+/// The Windows time zone key of a place in `ZONES`, or of one of their keys itself.
+pub fn key(text: &str) -> Option<&'static str> {
+    let name: String = text.trim().chars().map(fold).collect();
+    ZONES.iter().find(|(place, key)| *place == name || key.eq_ignore_ascii_case(text.trim())).map(|(_, key)| *key)
+}
+
 /// A place from `ZONES` by its words: the name to show and its zone key.
 fn place_named(words: &[&str]) -> Option<(String, &'static str)> {
     if words.is_empty() {

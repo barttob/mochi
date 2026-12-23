@@ -229,6 +229,11 @@ impl Controller {
                 for seconds in [false, true] {
                     self.services.command(&Need::Clock { seconds }, ServiceCommand::Refresh);
                 }
+                let zones: Vec<Need> =
+                    self.services.running().filter(|need| matches!(need, Need::Zones(_))).cloned().collect();
+                for need in zones {
+                    self.services.command(&need, ServiceCommand::Refresh);
+                }
                 self.profiles_changed();
                 self.set_profile_timer();
                 self.wake();
@@ -856,6 +861,13 @@ impl Controller {
                 match command {
                     Some(command) => self.to_service(|n| *n == Need::Reminders, command),
                     None => eprintln!("mochi: {} needs text, or a reminder's id", invocation.name),
+                }
+                Ok(())
+            }
+            name if let Some(parsed) = mochi_core::todo::service_command(name, arg) => {
+                match parsed {
+                    Ok(command) => self.to_service(|n| *n == Need::Todos, command),
+                    Err(problem) => eprintln!("mochi: {invocation}: {problem}"),
                 }
                 Ok(())
             }

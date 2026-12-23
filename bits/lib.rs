@@ -24,8 +24,11 @@ pub mod status;
 pub mod system;
 pub mod tasks;
 pub mod timers;
+pub mod todo;
 pub mod tray;
+pub mod weather;
 pub mod window;
+pub mod world;
 
 pub use bit::{Activity, Bit, BitContext, Click, Glance, Kind, Level, Response, Tile};
 
@@ -50,6 +53,9 @@ pub const KINDS: &[Kind] = &[
     pocket::KIND,
     home::KIND,
     calendar::KIND,
+    weather::KIND,
+    todo::KIND,
+    world::KIND,
     tasks::KIND,
     tray::KIND,
     status::KIND,

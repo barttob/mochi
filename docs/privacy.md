@@ -12,10 +12,13 @@ With the default settings, Mochi goes online only when you click **Check for upd
 | Update download | You click **Install** after a check found a newer version | One request for the setup program the signed manifest names, only from `github.com/barttob/mochi/releases` | Only when you click |
 | Lyrics | The media Bit has `lyrics = true`, once per track | The artist, title, album and length of the track, to [lrclib.net](https://lrclib.net) | Off |
 | Calendar feeds | The calendar Bit has `links`, each fetched every `every` (15 minutes by default) | A request for each address you listed, to the server in that address | No links |
+| Weather | The weather Bit has a `place`, fetched every `every` (30 minutes by default) while it shows; the place itself once per start | The name of the place you wrote, then its coordinates rounded to about a kilometre, to [open-meteo.com](https://open-meteo.com) | No place |
 | Custom Bits | A custom Bit has `url`, fetched every `every` | A request for that address, to its server | None configured |
 | AI usage: sign-in | You choose Sign in (`ai.codex.login` or `ai.claude.login`) | The installed CLI opens its provider's browser sign-in and handles authorization with OpenAI or Anthropic | Off |
 | AI usage: Codex checks | After Codex sign-in or Use CLI (`ai.codex.connect`), then every minute while connected and active | Codex checks the signed-in account's subscription limits with OpenAI. Disconnect stops these checks | Off |
 | AI usage: Claude checks | After Claude Code sign-in, Set up or Auto refresh (`ai.claude.connect`), then every minute while connected and active | Claude Code requests the account's usage report from Anthropic via `/usage`, without a chat message. Pause stops these checks | Off |
+
+A calendar, weather or custom request that fails is made again after 1, 2, 4 … minutes, until it works or the usual time comes.
 
 Except for the provider CLIs, every request is a plain HTTPS (or HTTP, if you wrote `http://`) GET made through Windows' own web stack, so it uses
 your system proxy settings. Mochi adds only the header `User-Agent: MochiShell`: no version, no identifier, no
@@ -61,6 +64,7 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%LOCALAPPDATA%\MochiShell\clipboard.bin` | Pinned clipboard entries, and with `save = true` the whole history; encrypted for your Windows user. Text only. Password managers' copies are skipped by default |
 | `%LOCALAPPDATA%\MochiShell\pocket.txt` and `pocket\` | What you put in Pocket: paths to your files, text, links, and copies of pictures dropped from apps |
 | `%LOCALAPPDATA%\MochiShell\reminders.txt` | Your reminders |
+| `%LOCALAPPDATA%\MochiShell\todo.txt` | Your to-do list |
 | `%LOCALAPPDATA%\MochiShell\pings.txt` | With the pings Bit: the apps you gave a rule (no peeks, or hidden), by their app id and name |
 | `%LOCALAPPDATA%\MochiShell\pings.bin` | With the pings Bit and `save = true`: the notifications in its history (app, title, text, time), encrypted for your Windows user |
 | `%LOCALAPPDATA%\MochiShell\pop.txt` | What you picked in Pop, how often and after typing what, so it ranks higher next time (with `[pop] learn = true`, the default) |

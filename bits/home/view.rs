@@ -42,18 +42,21 @@ pub fn with_cards(header: Node, cards: impl IntoIterator<Item = (String, Glance)
     let mut children = vec![header];
     children.extend(logic::rows(cards).into_iter().map(|row| match row {
         Row::Wide(node) => node,
-        Row::One(id, card) => tile(&id, card, WIDTH),
-        Row::Two(pair) => {
-            let pair = pair.map(|(id, card)| tile(&id, card, (WIDTH - GAP) / 2.0));
-            Node::Row { children: pair.into(), gap: Some(GAP) }
+        Row::Small(row) => {
+            let width = (WIDTH - GAP * (row.len() - 1) as f32) / row.len() as f32;
+            let row = row.into_iter().map(|(id, card)| tile(&id, card, width));
+            Node::Row { children: row.collect(), gap: Some(GAP) }
         }
     }));
     Node::Column { children, gap: Some(GAP), align: Align::Centre }
 }
 
-/// A small card that opens its Bit's tab: its name with a note at the right, and a line under them.
-fn tile(id: &str, card: Tile, width: f32) -> Node {
+/// A small card that opens its Bit's tab: its name with a note at the right if there is room, and a line under them.
+fn tile(id: &str, mut card: Tile, width: f32) -> Node {
     let inner = width - 2.0 * mochi_ui::layout::BUTTON_PAD;
+    if width < 150.0 {
+        card.note.clear();
+    }
     let note_width = if card.note.is_empty() { 0.0 } else { 62.0 };
     let small = |text: &str| Node::text(text).size(TextSize::Caption).tone(Tone::Muted);
     let name = Node::Row {

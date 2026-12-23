@@ -457,6 +457,15 @@ pub struct Reminder {
     pub text: String,
 }
 
+/// Something to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Todo {
+    /// Stable while Mochi runs; the argument of `todo.*` commands.
+    pub id: u64,
+    pub text: String,
+    pub done: bool,
+}
+
 /// What a pocket item is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PocketKind {
@@ -996,6 +1005,10 @@ pub enum Need {
     Clipboard { keep: u16, secrets: Secrets, save: bool },
     /// `Event::Reminders` at start and whenever reminders are added or removed.
     Reminders,
+    /// `Event::Todos` at start and whenever the to-do list changes.
+    Todos,
+    /// `Event::Zones` once, for these Windows time zone keys, with their clock changes in the year to come.
+    Zones(Vec<String>),
     /// `Event::Pocket` at start and whenever a pocket changes.
     Pocket,
     /// `Event::Puff` whenever one of `kinds` changes (never for the state at start). `volume_keys` keeps the volume
@@ -1063,6 +1076,12 @@ pub enum ServiceCommand {
     /// Add a reminder typed in plain words, read with `when::parse` against the time now.
     ReminderAdd(String),
     ReminderRemove(u64),
+    TodoAdd(String),
+    /// Tick a to-do off (true) or put it back.
+    TodoDone(u64, bool),
+    TodoRemove(u64),
+    /// Forget every to-do that is done.
+    TodoClear,
     /// Put things in the pocket shown. Text that is one web address or the full path of an existing file becomes
     /// a link or a file; data is saved as a file of Pocket's own.
     PocketAdd(Vec<Carried>),
@@ -1240,6 +1259,10 @@ pub enum Event {
     Clipboard(Vec<ClipEntry>),
     /// Every reminder, soonest first.
     Reminders(Vec<Reminder>),
+    /// Every to-do, in the order added.
+    Todos(Vec<Todo>),
+    /// The zones one `Need::Zones` asked for.
+    Zones(Vec<crate::time::ZoneOffsets>),
     Pocket(PocketState),
     /// Something Puff shows; news, not state.
     Puff(PuffNews),
@@ -1285,6 +1308,8 @@ impl Event {
             Event::Audio(_) => "audio".into(),
             Event::Clipboard(_) => "clipboard".into(),
             Event::Reminders(_) => "reminders".into(),
+            Event::Todos(_) => "todos".into(),
+            Event::Zones(zones) => zones.iter().fold("zones".to_string(), |key, zone| format!("{key}:{}", zone.zone)),
             Event::Pocket(_) => "pocket".into(),
             Event::Tasks(_) => "tasks".into(),
             Event::Tray(_) => "tray".into(),

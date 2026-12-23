@@ -220,6 +220,45 @@ pub fn parse_duration(text: &str) -> Option<std::time::Duration> {
     }
 }
 
+/// How far a time zone is from UTC, now and after its next clock changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZoneOffsets {
+    /// Its Windows key, such as `Tokyo Standard Time`.
+    pub zone: String,
+    /// Minutes ahead of UTC from each of these Unix times on, earliest first; never empty.
+    pub offsets: Vec<(i64, i32)>,
+}
+
+impl ZoneOffsets {
+    const DAY: i64 = 86_400;
+    const DAYS: i64 = 400;
+
+    /// Finds the changes in the 400 days after `now` by asking `offset_of` for the offset at a time; None when it does
+    /// not know the zone.
+    pub fn read(zone: &str, now: i64, offset_of: impl Fn(i64) -> Option<i32>) -> Option<Self> {
+        let mut offsets = vec![(now, offset_of(now)?)];
+        for day in 0..Self::DAYS {
+            let (mut before, mut after) = (now + day * Self::DAY, now + (day + 1) * Self::DAY);
+            let (old, new) = (offset_of(before)?, offset_of(after)?);
+            if old == new {
+                continue;
+            }
+            while after - before > 1 {
+                let middle = before + (after - before) / 2;
+                if offset_of(middle)? == old { before = middle } else { after = middle }
+            }
+            offsets.push((after, new));
+        }
+        Some(Self { zone: zone.to_string(), offsets })
+    }
+
+    /// The offset at a Unix time.
+    pub fn at(&self, utc: i64) -> i32 {
+        let next = self.offsets.partition_point(|(from, _)| *from <= utc);
+        self.offsets[next.saturating_sub(1)].1
+    }
+}
+
 /// The longest timer: a day, in seconds.
 pub const LONGEST_TIMER: i64 = 24 * 3600;
 /// How long a focus session may be, in seconds.
@@ -326,6 +365,16 @@ mod tests {
         let monday_first = month_cells(2026, 2, 1);
         assert_eq!(&monday_first[..7], &[None, None, None, None, None, None, Some(1)]);
         assert_eq!(monday_first.last(), Some(&Some(28)));
+    }
+
+    #[test]
+    fn finds_clock_changes_to_the_second() {
+        let (spring, autumn) = (10_000_123, 25_000_001);
+        let summer = |utc| Some(if (spring..autumn).contains(&utc) { 60 } else { 0 });
+        let zone = ZoneOffsets::read("London", 1_000_000, summer).unwrap();
+        assert_eq!(zone.offsets, [(1_000_000, 0), (spring, 60), (autumn, 0)]);
+        assert_eq!([0, spring - 1, spring, autumn - 1, autumn].map(|utc| zone.at(utc)), [0, 0, 60, 60, 0]);
+        assert_eq!(ZoneOffsets::read("Nowhere", 0, |_| None), None);
     }
 
     #[test]

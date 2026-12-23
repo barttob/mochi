@@ -985,7 +985,7 @@ impl Settings {
                 ),
             ),
             Entry::new(
-                "blob tabs home media calendar timers clipboard pocket",
+                "blob tabs home media calendar weather todo to-do timers world clock clipboard pocket",
                 titled(
                     "Blob tabs",
                     toggles(TABS.iter().map(|id| {
@@ -996,19 +996,18 @@ impl Settings {
                 ),
             ),
             Entry::new(
-                "puff pop-ups volume brightness microphone caps lock battery osd",
-                titled(
-                    "Puff: pop-ups for volume, brightness and more",
-                    on_off("Puff", edits::puff_on(c), |v| set(&Edit::Puff(v))),
-                    self.reset(Setting::Puff).as_ref(),
-                ),
-            ),
-            Entry::new(
-                "pop launcher search apps",
-                titled(
-                    "Pop: the launcher",
-                    on_off("Pop", c.pop.enabled, |v| set(&Edit::Pop(v))),
-                    self.reset(Setting::Pop).as_ref(),
+                "puff pop-ups volume brightness microphone caps lock battery osd pop launcher search apps",
+                pair(
+                    titled(
+                        "Puff: volume and other pop-ups",
+                        on_off("Puff", edits::puff_on(c), |v| set(&Edit::Puff(v))),
+                        self.reset(Setting::Puff).as_ref(),
+                    ),
+                    titled(
+                        "Pop: the launcher",
+                        on_off("Pop", c.pop.enabled, |v| set(&Edit::Pop(v))),
+                        self.reset(Setting::Pop).as_ref(),
+                    ),
                 ),
             ),
             Entry::new(

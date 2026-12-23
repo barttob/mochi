@@ -108,11 +108,14 @@ pub fn sample_theme(scheme: Scheme) -> Theme {
 fn sample_bit(kind: &Kind, mut options: Options) -> Option<Box<dyn Bit>> {
     let locale = LocaleNames::english();
     // Every kind works with no options except custom, which needs to know where its text comes from; the
-    // calendar's sample event comes from a link, and the status Bit's custom tile state from its check, which they
-    // accept only when configured.
+    // calendar's sample event comes from a link, the weather's from a place, and the status Bit's custom tile state from
+    // its check, which they accept only when configured.
     match kind.name {
         "custom" => {
             options.insert("source".into(), "echo sample".into());
+        }
+        "weather" => {
+            options.insert("place".into(), "Krakow".into());
         }
         "calendar" => {
             options.insert("links".into(), vec!["https://example.com/calendar.ics"].into());
@@ -162,14 +165,18 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
     let mut media_options = Options::new();
     media_options.insert("lyrics".into(), true.into());
     let media = sample_bit(&mochi_bits::media::KIND, media_options).expect("media");
-    let others = ["calendar", "timers", "clipboard", "pocket", "pings"].map(|name| {
+    let others = ["calendar", "weather", "todo", "timers", "world", "clipboard", "pocket", "pings"].map(|name| {
         let kind = mochi_bits::resolve::kind(name).expect("a kind");
         (name.to_string(), sample_bit(kind, Options::new()).expect("a Bit"))
     });
     let home = sample_bit(&mochi_bits::home::KIND, Options::new()).expect("home");
     let cards = media.glance().into_iter().map(|card| ("media".to_string(), card));
     let cards = cards.chain(others.iter().flat_map(|(id, bit)| bit.glance().into_iter().map(|c| (id.clone(), c))));
-    let overview = mochi_bits::home::with_cards(home.open().expect("an open look"), cards);
+    let every: Vec<_> = cards.collect();
+    let usual = every.iter().filter(|(id, _)| !matches!(id.as_str(), "weather" | "todo" | "world")).cloned();
+    let header = || home.open().expect("an open look");
+    let overview = mochi_bits::home::with_cards(header(), usual);
+    let everything = mochi_bits::home::with_cards(header(), every.iter().cloned());
     let mut live = Options::new();
     live.insert("live".into(), true.into());
     let custom = sample_bit(&mochi_bits::custom::KIND, live).expect("custom");
@@ -209,6 +216,7 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
         ("peek", Mode::Peek, view::peek(&Sourced { id: None, activity: view::text_peek("Download finished") })),
         ("peek-ping", Mode::Peek, view::peek(&ping)),
         ("home", Mode::Open, opened(0, overview)),
+        ("home-all", Mode::Open, opened(0, everything)),
         ("open", Mode::Open, opened(1, player)),
     ];
     looks

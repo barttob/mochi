@@ -300,7 +300,8 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [ ] Three example Mods, in different languages
 
 ### Remaining Bits
-- [ ] Notes and tasks, Weather, Capture
+- [x] To-do, Weather, World clock
+- [ ] Notes, Capture
 - [ ] If time allows: Wallpapers, Mirror, AI
 
 ### Release

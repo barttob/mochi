@@ -73,6 +73,10 @@ pub const COLOUR: char = '\u{E790}';
 pub const LIGHTNING: char = '\u{E945}';
 pub const BELL: char = '\u{EA8F}';
 pub const BELL_OFF: char = '\u{E7ED}';
+pub const CLOUD: char = '\u{E753}';
+pub const CHECKLIST: char = '\u{E9D5}';
+pub const CHECKED: char = '\u{E73A}';
+pub const UNCHECKED: char = '\u{E739}';
 
 /// Reads an icon written in mochi.toml: a hex code point (`E705`) or a single character.
 pub fn parse(text: &str) -> Option<char> {

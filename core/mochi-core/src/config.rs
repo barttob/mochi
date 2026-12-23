@@ -1167,7 +1167,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 
 # Bits for left, centre and right:
 #   window  clock  system  power  status  tasks  tray  pings  launcher  desktops  snap  ai
-#   media  calendar  timers  clipboard  pocket   (also the Blob's tabs; so is home, only there)
+#   media  calendar  weather  todo  timers  world  clipboard  pocket   (also the Blob's tabs; so is home, only there)
 #   and "blob", the Blob's place, in one zone. Add your own with type = "custom" (end of this file).
 # [bar.main]
 # edge = "top"                  # top | bottom | left | right
@@ -1309,6 +1309,14 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # [bit.calendar]
 # links = []                    # ICS feeds: https:// or webcal:// addresses, fetched every `every`
 # every = "15m"
+
+# [bit.weather]                 # add "weather" to a Bar zone or to the Blob's bits
+# place = ""                    # a city ("Springfield, Illinois") or "50.06, 19.94"; asks open-meteo.com once set
+# units = "celsius"             # celsius | fahrenheit
+# every = "30m"                 # at least 10m
+
+# [bit.world]                   # add "world" to a Bar zone or to the Blob's bits
+# places = ["London", "New York", "Tokyo"]   # or { name = "Ana", zone = "Lisbon" }
 
 # [bit.timers]
 # focus = "25m"

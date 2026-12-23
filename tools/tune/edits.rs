@@ -12,7 +12,7 @@ use mochi_core::time::LocaleNames;
 use toml::Spanned;
 
 /// The Blob's tabs Tune switches, in their usual order.
-pub const TABS: [&str; 6] = ["home", "media", "calendar", "timers", "clipboard", "pocket"];
+pub const TABS: [&str; 9] = ["home", "media", "calendar", "weather", "todo", "timers", "world", "clipboard", "pocket"];
 
 /// The Bar Bits Tune switches: those that go at the left, then those at the right, in their usual order.
 pub const BAR_BITS: [&str; 8] = ["launcher", "tasks", "window", "tray", "system", "status", "clock", "power"];

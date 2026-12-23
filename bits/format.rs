@@ -20,6 +20,20 @@ pub fn rate(bytes_per_second: u64) -> String {
     format!("{}/s", bytes(bytes_per_second))
 }
 
+/// Text made safe for a query value: every byte except letters, digits and `-._~` becomes `%XX` (UTF-8).
+pub fn percent_encode(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.extend(['%', HEX[usize::from(byte >> 4)] as char, HEX[usize::from(byte & 15)] as char]);
+        }
+    }
+    out
+}
+
 /// A whole percentage, clamped to 0..=100: `12%`.
 pub fn percent(value: f32) -> String {
     format!("{}%", round_percent(value))

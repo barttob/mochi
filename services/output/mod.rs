@@ -2,7 +2,8 @@
 //!
 //! Commands run with `cmd /d /c` without a window, for at most 30 seconds; web requests wait at most 15 seconds.
 //! Either is abandoned at once when the service stops. Between runs the thread sleeps until the next run is due
-//! or `ServiceCommand::Refresh` arrives; with `every_ms` 0 it only runs on Refresh.
+//! or `ServiceCommand::Refresh` arrives; with `every_ms` 0 it only runs on Refresh. A web request that failed, such as
+//! one made before the network was up, is made again sooner: after 1, 2, 4 … minutes, but never less often than usual.
 
 use std::io::Read;
 use std::os::windows::process::CommandExt;
@@ -43,12 +44,14 @@ pub(crate) fn start(key: String, source: Source, every_ms: u32, sink: Sink) -> O
     Output(Worker::spawn("mochi-output", move |inbox| {
         let every = (every_ms > 0).then(|| Duration::from_millis(u64::from(every_ms)));
         let mut requests = 0;
+        let mut failures = 0;
         loop {
             let Some(result) = fetch(&source, &inbox, &mut requests) else { return };
+            failures = if result.is_err() && matches!(source, Source::Url(_)) { failures + 1 } else { 0 };
             if !sink.send(Event::Output { key: key.clone(), result }) {
                 return;
             }
-            let due = every.map(|every| Instant::now() + every);
+            let due = every.map(|every| Instant::now() + pause(every, failures));
             loop {
                 let wake = match due {
                     Some(due) => inbox.wait_until(due),
@@ -62,6 +65,14 @@ pub(crate) fn start(key: String, source: Source, every_ms: u32, sink: Sink) -> O
             }
         }
     }))
+}
+
+/// How long to wait after `failures` failed web requests in a row.
+fn pause(every: Duration, failures: u32) -> Duration {
+    match failures {
+        0 => every,
+        n => every.min(Duration::from_secs(60) * 2u32.saturating_pow(n - 1)),
+    }
 }
 
 /// Runs the source once; None when the service was stopped meanwhile.
@@ -199,6 +210,13 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn asks_again_sooner_after_failures() {
+        let every = Duration::from_secs(300);
+        assert_eq!([0, 1, 2, 3, 4, 40].map(|n| pause(every, n).as_secs()), [300, 60, 120, 240, 300, 300]);
+        assert_eq!(pause(Duration::from_secs(5), 1).as_secs(), 5);
     }
 
     #[test]
