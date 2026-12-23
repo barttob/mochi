@@ -174,7 +174,8 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
     live.insert("live".into(), true.into());
     let custom = sample_bit(&mochi_bits::custom::KIND, live).expect("custom");
     let sourced = |id: &str, bit: &dyn Bit| Sourced { id: Some(id.into()), activity: bit.live().expect("live") };
-    let activities = [sourced("media", media.as_ref()), sourced("custom", custom.as_ref())];
+    let song = sample_bit(&mochi_bits::media::KIND, Options::new()).expect("media");
+    let activities = [sourced("media", song.as_ref()), sourced("custom", custom.as_ref())];
     let tabs = [
         view::Tab { id: "home", kind: "home", title: home.title() },
         view::Tab { id: "media", kind: "media", title: media.title() },
@@ -193,6 +194,7 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
         ("rest", Mode::Rest, home.closed()),
         ("rest-line", Mode::Rest, view::line(Some(tabs[0].kind), tabs.len(), 0, BLOB_REST_WIDTH)),
         ("live", Mode::Live, view::live(&activities)),
+        ("lyrics", Mode::Live, view::live(&[sourced("media", media.as_ref())])),
         ("peek", Mode::Peek, view::peek(&Sourced { id: None, activity: view::text_peek("Download finished") })),
         ("peek-ping", Mode::Peek, view::peek(&ping)),
         ("home", Mode::Open, opened(0, overview)),
@@ -248,13 +250,15 @@ fn render_blob(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
     Ok(paths)
 }
 
-/// Puff's sample pop-ups, each laid out as its bubble shows it, named by kind (a second of a kind gets `-2`).
+/// Puff's sample pop-ups, each laid out as its bubble shows it, named by kind (a second of a kind gets `-2`, and so on).
 pub fn puff_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(String, Laid)> {
     let mut looks: Vec<(String, Laid)> = Vec::new();
     for news in mochi_puff::view::samples() {
         let mut name = news.kind.name().replace('_', "-");
-        if looks.iter().any(|(n, _)| n == &name) {
-            name.push_str("-2");
+        let before = looks.iter().filter(|(n, _)| n.trim_end_matches(|c: char| c == '-' || c.is_ascii_digit()) == name);
+        let before = before.count();
+        if before > 0 {
+            name.push_str(&format!("-{}", before + 1));
         }
         looks.push((name, layout(&mochi_puff::view::look(&news), mochi_puff::view::WIDTH, theme, measure)));
     }

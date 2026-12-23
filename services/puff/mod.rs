@@ -4,13 +4,14 @@
 //! (never news), and sends `Event::Puff` for later changes. Watcher and keyboard-hook callbacks run on other
 //! threads; they only leave a note and wake the window, and this thread does every read and volume step. With
 //! `volume_keys` the hook keeps the volume keys from Windows, so its own pop-up stays hidden, and the volume
-//! changes here instead.
+//! changes here instead. With device news, a Bluetooth service of its own reports the batteries of headphones.
 
 mod news;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Instant;
 
 use mochi_core::events::{Event, PuffKind, PuffNews, ServiceCommand};
 use mochi_core::geometry::Rect;
@@ -21,7 +22,8 @@ use mochi_windows::volume::{Flow, VolumeWatcher};
 use mochi_windows::window::{BrightnessWatch, Waker, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{power, system};
 
-use self::news::{BatteryNews, BrightnessNews, CapsNews, DriveNews, MicNews, OutputNews, VolumeNews};
+use self::news::{BatteryNews, BrightnessNews, CapsNews, DriveNews, HeadphoneBattery, MicNews, OutputNews, VolumeNews};
+use crate::bluetooth::{self, Bluetooth};
 use crate::worker::Looper;
 use crate::{Service, Sink};
 
@@ -69,6 +71,8 @@ struct Watch {
     volume: Option<VolumeNews>,
     microphone: Option<(VolumeWatcher, MicNews)>,
     outputs: Option<(AudioWatcher, OutputNews)>,
+    /// The headphones' batteries, and the service that reads them, which reports here instead of to the Bits.
+    headphones: Option<(Bluetooth, Receiver<Event>, HeadphoneBattery)>,
     drives: Option<DriveNews>,
     brightness: Option<(BrightnessWatch, BrightnessNews)>,
     caps: Option<CapsNews>,
@@ -114,6 +118,10 @@ impl Watch {
             let start = watcher.state().ok();
             (watcher, OutputNews::new(start))
         });
+        let headphones = outputs.is_some().then(|| {
+            let (tx, states) = mpsc::channel();
+            (bluetooth::start(Sink::new(tx, window.waker())), states, HeadphoneBattery::default())
+        });
         let drives = devices.then(DriveNews::default);
         let brightness = shown(PuffKind::Brightness)
             .then(|| window.watch_brightness().ok())
@@ -153,6 +161,7 @@ impl Watch {
             volume,
             microphone,
             outputs,
+            headphones,
             drives,
             brightness,
             caps,
@@ -211,10 +220,25 @@ impl Watch {
             let news = watcher.volume().ok().and_then(|now| mic.update(&now));
             self.send(news);
         }
+        self.read_batteries();
         if outputs && let Some((watcher, devices)) = &mut self.outputs {
             // A failed read (the audio service restarting) is not every device leaving.
             let Ok(state) = watcher.state() else { return };
-            for news in devices.update(state) {
+            for mut news in devices.update(state) {
+                if let Some((_, _, batteries)) = &mut self.headphones {
+                    news = batteries.add(news, Instant::now());
+                }
+                self.sink.send(Event::Puff(news));
+            }
+        }
+    }
+
+    fn read_batteries(&mut self) {
+        let Some((_, states, batteries)) = &mut self.headphones else { return };
+        while let Ok(event) = states.try_recv() {
+            if let Event::Bluetooth(state) = event
+                && let Some(news) = batteries.update(state, Instant::now())
+            {
                 self.sink.send(Event::Puff(news));
             }
         }

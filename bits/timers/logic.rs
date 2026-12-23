@@ -1,9 +1,6 @@
 //! Timer, stopwatch and focus-session arithmetic in whole seconds, moved on only by the clock's ticks.
 
-use mochi_core::time::parse_duration;
-
-/// The longest timer the text field takes: a day.
-pub const LONGEST: i64 = 24 * 3600;
+pub use mochi_core::time::{length_words as words, parse_length as parse};
 
 /// How many laps the stopwatch keeps.
 pub const LAPS: usize = 5;
@@ -290,27 +287,6 @@ fn next(phase: Phase, round: u8, rounds: u8) -> (Phase, u8) {
     }
 }
 
-/// Reads a timer length: `90s`, `5m`, `1h 30m`, `1h30m`, or a plain number of minutes (`25`). Between a second
-/// and a day.
-pub fn parse(text: &str) -> Option<i64> {
-    let text: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
-    let seconds = if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
-        text.parse::<i64>().ok()?.checked_mul(60)?
-    } else {
-        let mut total = 0i64;
-        let mut rest = text.as_str();
-        while !rest.is_empty() {
-            let unit = rest.find(|c: char| !c.is_ascii_digit())?;
-            let end = rest[unit..].find(|c: char| c.is_ascii_digit()).map_or(rest.len(), |i| unit + i);
-            let piece = parse_duration(&rest[..end]).filter(|d| d.subsec_nanos() == 0)?;
-            total = total.checked_add(i64::try_from(piece.as_secs()).ok()?)?;
-            rest = &rest[end..];
-        }
-        total
-    };
-    (1..=LONGEST).contains(&seconds).then_some(seconds)
-}
-
 /// `4:32`, or `1:04:32` from an hour.
 pub fn clock(seconds: i64) -> String {
     let s = seconds.max(0);
@@ -320,30 +296,9 @@ pub fn clock(seconds: i64) -> String {
     }
 }
 
-/// A length in words: `5 min`, `1 h 30 min`, `45 s`.
-pub fn words(seconds: i64) -> String {
-    let s = seconds.max(0);
-    let parts = [(s / 3600, "h"), (s / 60 % 60, "min"), (s % 60, "s")];
-    let text: Vec<String> = parts.iter().filter(|(n, _)| *n > 0).map(|(n, unit)| format!("{n} {unit}")).collect();
-    if text.is_empty() { "0 s".into() } else { text.join(" ") }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parses_durations() {
-        let cases = [("90s", 90), ("5m", 300), ("1h 30m", 5400), ("1h30m", 5400), ("25", 1500), (" 2H ", 7200)];
-        for (text, seconds) in cases {
-            assert_eq!(parse(text), Some(seconds), "{text}");
-        }
-        assert_eq!(parse("1m 30s"), Some(90));
-        assert_eq!(parse("24h"), Some(LONGEST));
-        for bad in ["", "soon", "5x", "m5", "0", "0m", "1h30", "25h", "500ms", "-5", "1440m1s"] {
-            assert_eq!(parse(bad), None, "{bad}");
-        }
-    }
 
     #[test]
     fn formats_times() {

@@ -6,7 +6,7 @@ mod view;
 
 use mochi_core::command::Invocation;
 use mochi_core::events::{Event, Need};
-use mochi_core::time::LocalTime;
+use mochi_core::time::{FOCUS_LENGTHS, LocalTime};
 use mochi_ui::{Node, glyph};
 
 use crate::bit::{Activity, Bit, BitContext, Glance, Kind, Level, Tile};
@@ -49,6 +49,8 @@ fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionErr
 struct Timers {
     id: String,
     lengths: Lengths,
+    /// The lengths of the focus series under way, whose sessions may be longer or shorter than usual.
+    series: Lengths,
     /// Seconds since 1970 UTC at the last `Event::Time`; UTC so a daylight-saving change does not move timers.
     now: Option<i64>,
     timer: Timer,
@@ -76,6 +78,7 @@ impl Timers {
         Self {
             id: id.to_string(),
             lengths,
+            series: lengths,
             now: None,
             timer: Timer::Idle,
             stopwatch: Stopwatch::default(),
@@ -105,12 +108,12 @@ impl Timers {
     /// What the looks show of the clock, to tell whether a tick changed anything.
     fn shown(&self) -> (Option<i64>, i64, Option<(Phase, u8, i64)>) {
         let now = self.now();
-        let focus = self.focus.map(|f| (f.phase, f.round, f.left(now, &self.lengths)));
+        let focus = self.focus.map(|f| (f.phase, f.round, f.left(now, &self.series)));
         (self.timer.left(now), self.stopwatch.elapsed(now), focus)
     }
 
     fn focus_labels(&self, focus: &Focus) -> (String, String) {
-        let left = logic::clock(focus.left(self.now(), &self.lengths));
+        let left = logic::clock(focus.left(self.now(), &self.series));
         match focus.phase {
             Phase::Focus => {
                 (format!("Focus {left} · {}/{}", focus.round, self.lengths.rounds), format!("Focus {left}"))
@@ -149,11 +152,11 @@ impl Timers {
         }
         self.stopwatch.tick(now);
         if let Some(focus) = &mut self.focus
-            && focus.tick(now, &self.lengths)
+            && focus.tick(now, &self.series)
         {
             let phase = match focus.phase {
-                Phase::Focus => format!("Back to focus · {}/{}", focus.round, self.lengths.rounds),
-                phase => format!("Break time · {}", logic::words(phase.length(&self.lengths))),
+                Phase::Focus => format!("Back to focus · {}/{}", focus.round, self.series.rounds),
+                phase => format!("Break time · {}", logic::words(phase.length(&self.series))),
             };
             if let Some(timer) = &mut news {
                 timer.push_str("  ·  ");
@@ -233,7 +236,7 @@ impl Bit for Timers {
         Some(view::open([
             view::timer(&self.id, &self.timer, self.timer.left(now), &self.draft, self.bad_draft),
             view::stopwatch(&self.id, &self.stopwatch, self.stopwatch.elapsed(now)),
-            view::focus(&self.id, self.focus, now, &self.lengths),
+            view::focus(&self.id, self.focus, now, if self.focus.is_some() { &self.series } else { &self.lengths }),
         ]))
     }
 
@@ -294,12 +297,20 @@ impl Bit for Timers {
             "stopwatch_lap" => self.stopwatch.lap(now),
             "stopwatch_reset" => self.stopwatch.reset(),
             "focus_start" => {
+                let focus = match arg {
+                    None => self.lengths.focus,
+                    Some(text) => match logic::parse(text).filter(|length| FOCUS_LENGTHS.contains(length)) {
+                        Some(length) => length,
+                        None => return false,
+                    },
+                };
+                self.series = Lengths { focus, ..self.lengths };
                 self.focus = Some(Focus::new(fresh));
                 true
             }
             "focus_skip" => match &mut self.focus {
                 Some(focus) => {
-                    focus.skip(fresh, &self.lengths);
+                    focus.skip(fresh, &self.series);
                     true
                 }
                 None => false,
@@ -465,6 +476,24 @@ mod tests {
         let text = peek.look.texts().concat();
         assert!(text.contains("Timer done") && text.contains("Break time"));
         assert!(!bit.focusing());
+    }
+
+    #[test]
+    fn a_focus_length_given_lasts_for_its_series_only() {
+        let mut bit = bit("");
+        bit.update(&tick(0));
+        for bad in ["soon", "30s", "5h"] {
+            assert!(!bit.command("focus_start", Some(bad)), "{bad}");
+        }
+        assert!(bit.command("focus_start", Some("2700s")));
+        bit.update(&tick(0));
+        assert_eq!(bit.closed().texts(), ["Focus 45:00"]);
+        bit.update(&tick(2700));
+        assert_eq!(bit.closed().texts(), ["Break 5:00"]);
+        bit.update(&tick(3000));
+        assert_eq!(bit.closed().texts(), ["Focus 45:00"], "the next session is as long");
+        assert!(bit.command("focus_start", None));
+        assert!(bit.closed().texts()[0].starts_with("Focus 25:00"));
     }
 
     #[test]

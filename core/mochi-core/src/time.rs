@@ -220,6 +220,44 @@ pub fn parse_duration(text: &str) -> Option<std::time::Duration> {
     }
 }
 
+/// The longest timer: a day, in seconds.
+pub const LONGEST_TIMER: i64 = 24 * 3600;
+/// How long a focus session may be, in seconds.
+pub const FOCUS_LENGTHS: std::ops::RangeInclusive<i64> = 60..=4 * 3600;
+
+/// Reads a length as people type it, in seconds: `90s`, `10 min`, `1h 30m`, `2 hours`, or a plain number of
+/// minutes (`25`). Between a second and a day.
+pub fn parse_length(text: &str) -> Option<i64> {
+    let text: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
+        let seconds = text.parse::<i64>().ok()?.checked_mul(60)?;
+        return (1..=LONGEST_TIMER).contains(&seconds).then_some(seconds);
+    }
+    let mut total = 0i64;
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        let unit = rest.find(|c: char| !c.is_ascii_digit())?;
+        let end = rest[unit..].find(|c: char| c.is_ascii_digit()).map_or(rest.len(), |i| unit + i);
+        let factor = match &rest[unit..end] {
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
+            _ => return None,
+        };
+        total = total.checked_add(rest[..unit].parse::<i64>().ok()?.checked_mul(factor)?)?;
+        rest = &rest[end..];
+    }
+    (1..=LONGEST_TIMER).contains(&total).then_some(total)
+}
+
+/// A length in words: `5 min`, `1 h 30 min`, `45 s`.
+pub fn length_words(seconds: i64) -> String {
+    let s = seconds.max(0);
+    let parts = [(s / 3600, "h"), (s / 60 % 60, "min"), (s % 60, "s")];
+    let text: Vec<String> = parts.iter().filter(|(n, _)| *n > 0).map(|(n, unit)| format!("{n} {unit}")).collect();
+    if text.is_empty() { "0 s".into() } else { text.join(" ") }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;

@@ -18,7 +18,9 @@ const LOW_BATTERY: f32 = 0.20;
 pub fn look(news: &PuffNews) -> Node {
     let level = news.level.map(|level| level.clamp(0.0, 1.0));
     let muted = news.off && news.kind != PuffKind::Battery;
-    let tone = if news.kind == PuffKind::Battery && news.off && level.is_some_and(|v| v <= LOW_BATTERY) {
+    // A device's level is its battery, always running down while it is worn.
+    let draining = (news.kind == PuffKind::Battery && news.off) || news.kind == PuffKind::Devices;
+    let tone = if draining && level.is_some_and(|v| v <= LOW_BATTERY) {
         Tone::Warning
     } else if muted {
         Tone::Muted
@@ -37,6 +39,8 @@ pub fn look(news: &PuffNews) -> Node {
             (PuffKind::Volume, true, "") => Node::text("Muted"),
             (PuffKind::Volume, true, device) => Node::text(format!("Muted · {device}")),
             (PuffKind::Volume, false, "") => Node::text("Volume"),
+            // The level says that it is connected, and the name needs the room.
+            (PuffKind::Devices, _, text) => Node::text(text.strip_suffix(" connected").unwrap_or(text)),
             (_, _, text) => Node::text(text),
         };
         if name.text.is_empty() {
@@ -86,6 +90,8 @@ pub fn icon(news: &PuffNews) -> char {
         PuffKind::Battery => glyph::BATTERY_CHARGING,
         PuffKind::Devices if names_drive(&news.text) => glyph::USB,
         PuffKind::Devices if names_headphones(&news.text) => glyph::HEADPHONES,
+        // What reports a battery is worn or carried; Windows may name it in any language.
+        PuffKind::Devices if news.level.is_some() && !news.text.to_lowercase().contains("speaker") => glyph::HEADPHONES,
         PuffKind::Devices => glyph::SPEAKERS,
     }
 }
@@ -113,6 +119,7 @@ pub fn samples() -> Vec<PuffNews> {
         news(PuffKind::Devices, None, false, "USB drive (E:) connected"),
         news(PuffKind::Battery, Some(0.15), true, "Battery low"),
         news(PuffKind::Devices, None, true, "Headphones (WH-1000XM4) disconnected"),
+        news(PuffKind::Devices, Some(0.7), false, "Headphones (WH-1000XM4) connected"),
     ]
 }
 
@@ -171,6 +178,23 @@ mod tests {
         assert_eq!(device("Headphones (WH-1000XM4) disconnected"), glyph::HEADPHONES);
         assert_eq!(device("Speakers (Realtek(R) Audio) connected"), glyph::SPEAKERS);
         assert_eq!(device("Backup (F:) removed"), glyph::USB);
+    }
+
+    #[test]
+    fn connected_headphones_show_their_battery() {
+        let connected = |level, text: &str| PuffNews {
+            kind: PuffKind::Devices,
+            level: Some(level),
+            off: false,
+            text: format!("{text} connected"),
+        };
+        let news = connected(0.7, "Słuchawki (Buds 2a)");
+        assert_eq!(look(&news).texts(), ["70%", "Słuchawki (Buds 2a)"]);
+        assert_eq!(icon(&news), glyph::HEADPHONES);
+        assert_eq!(icon(&connected(0.7, "Speaker (JBL Flip)")), glyph::SPEAKERS);
+        let laid = layout(&look(&connected(0.15, "Buds")), WIDTH, &Theme::default(), &FixedMeasure);
+        let warning = Theme::default().palette.warning;
+        assert!(laid.ops.iter().any(|op| matches!(op, DrawOp::Text { colour, .. } if *colour == warning)));
     }
 
     #[test]

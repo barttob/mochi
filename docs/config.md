@@ -99,7 +99,8 @@ What each shows:
 - **brightness**: the built-in screen's brightness; external screens report none.
 - **caps_lock**: `Caps Lock on` / `Caps Lock off`.
 - **battery**: charger plugged in or out, battery saver on or off, and the level falling to 20, 10 and 5 %.
-- **devices**: drives (USB sticks, memory cards) and audio outputs connected or removed.
+- **devices**: drives (USB sticks, memory cards) and audio outputs connected or removed. Bluetooth headphones that
+  report their battery to Windows show it as they connect, or a moment later when it takes them that long.
 
 With `hide_windows`, Mochi watches the keyboard with the same low-level hook as its other shortcuts and keeps only
 the three volume keys (and lets every other key, Caps Lock included, through). While an app running as
@@ -146,6 +147,9 @@ A prefix as the first character limits a query to one kind of result:
 | `*` | bookmarks, history and browser profiles |
 | `;` | snippets and scripts |
 | `?` | what the prefixes do |
+
+Type `timer 10 min` (or `10m timer`, `timer 1h 30m`) and press Enter to start a timer, and `focus` or `focus 45` for a
+focus session of the usual length or your own. This needs the timers Bit on a Bar or in the Blob.
 
 Without a prefix, Pop also answers `5 km in mi`, `100 f to c`, `20% of 80`, `today + 45 days`, `days until
 2027-01-01`, `week`, `time in tokyo`, `3pm london in new york`, `#89b4fa` and `rgb(30, 30, 46)`.
@@ -645,7 +649,7 @@ state and offers Minimise, Maximise or Restore, Keep on top or Unpin, and Close.
 | Option | Default | Values |
 | --- | --- | --- |
 | `bars` | `true` | `false` leaves out the bars that move beside what plays. They are for show and do not follow the sound; Windows redraws them all the time while music plays, which `false` saves |
-| `lyrics` | `false` | `true` shows synced lyrics in the open look: the previous, current and next line |
+| `lyrics` | `false` | `true` shows synced lyrics: the line being sung in the closed Blob, and the previous, current and next line in the open look |
 
 Shows what is playing with its cover, when the player gives Windows one; left click opens playback controls lit in the
 cover's colour, a seek slider with elapsed time on the left and
@@ -707,7 +711,8 @@ At rest home shows the date and time. It works only in the Blob; on a Bar, use `
 A timer (presets 1, 5, 10, 25 min, or type `90s`, `5m`, `1h 30m`, `25` = minutes), a stopwatch with laps, and focus
 sessions. The focus card shows the current round and how much time remains in each focus or break phase.
 Commands: `bit.<id>.start <length>`, `pause`, `resume`, `add <length>`, `reset`; `stopwatch_start`,
-`stopwatch_pause`, `stopwatch_lap`, `stopwatch_reset`; `focus_start`, `focus_skip`, `focus_stop`. What runs is a
+`stopwatch_pause`, `stopwatch_lap`, `stopwatch_reset`; `focus_start [length]` (`1m` to `4h`, for this series of
+sessions), `focus_skip`, `focus_stop`. What runs is a
 Blob activity; a finished timer and every focus phase change peek. The Bar shows the running time. Timers count
 only while Mochi runs.
 

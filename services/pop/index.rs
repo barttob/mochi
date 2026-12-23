@@ -4,8 +4,9 @@
 
 use mochi_core::command::{Action, BUILT_IN, Invocation};
 use mochi_core::events::{PopAction, PopIcon, PopItem, PopKind, PopSettings};
+use mochi_core::pop::timers::{self, Start};
 use mochi_core::pop::{self, Answer, Scope, calc, colour, dates, fuzzy, learn::Picks, pages, units, zones};
-use mochi_core::time::LocalTime;
+use mochi_core::time::{LocalTime, length_words};
 use mochi_windows::apps::StartApp;
 use mochi_windows::files::FoundFile;
 use mochi_windows::process::ProcessInfo;
@@ -217,6 +218,11 @@ impl Index {
             Scope::All => {
                 for answer in answers(words, clock) {
                     out.push(Candidate { score: TOP + 1, item: answer, icon: None });
+                }
+                if let Some(id) = &settings.timers
+                    && let Some(start) = timers::parse(words)
+                {
+                    out.push(Candidate { score: TOP + 1, item: timer_item(id, start, clock.now), icon: None });
                 }
                 // A trailing space is significant: `deploy ` runs the script with no arguments.
                 self.keywords(text, settings, &mut out);
@@ -613,6 +619,32 @@ fn snippet_item(name: &str, text: &str) -> PopItem {
     item(format!("snip:{name}"), PopKind::Snippet, name, first, actions)
 }
 
+/// A timer or focus session for the Timers Bit `id` to start.
+fn timer_item(id: &str, start: Start, now: LocalTime) -> PopItem {
+    let until = |seconds| {
+        let end = now.plus_seconds(seconds);
+        format!("Until {:02}:{:02}", end.hour, end.minute)
+    };
+    let (title, about, start) = match start {
+        Start::Timer(length) => (
+            format!("Start a timer for {}", length_words(length)),
+            until(length),
+            command(&format!("bit.{id}.start"), &format!("{length}s")),
+        ),
+        Start::Focus(Some(length)) => (
+            format!("Focus for {}", length_words(length)),
+            until(length),
+            command(&format!("bit.{id}.focus_start"), &format!("{length}s")),
+        ),
+        Start::Focus(None) => (
+            "Start a focus session".to_string(),
+            "focus 45 sets how many minutes".to_string(),
+            Action::command(format!("bit.{id}.focus_start")),
+        ),
+    };
+    item(String::new(), PopKind::Timer, title, about, vec![action("Start", start)])
+}
+
 /// The prefixes, each filling the query with itself.
 fn help() -> Vec<Candidate> {
     pop::PREFIXES
@@ -715,6 +747,7 @@ mod tests {
             snippets: vec![("sig".into(), "Best regards\nAna".into())],
             scripts: vec![("deploy".into(), "pwsh -File deploy.ps1 {args}".into())],
             bits: vec!["clock".into()],
+            timers: Some("egg".into()),
         }
     }
 
@@ -762,6 +795,23 @@ mod tests {
         assert_eq!(titles(&pages), ["Saved project", "Visual Studio Code - Code Editing"]);
         let by_original = search(&index, "*original", &picks);
         assert_eq!(by_original[0].item.actions[0].action, Action::Open("https://github.com/barttob/mochi".into()));
+    }
+
+    #[test]
+    fn typed_timers_come_first_and_name_the_bit_in_use() {
+        let first = |text: &str| search(&index(), text, &Picks::default()).remove(0).item;
+        let timer = first("timer 1h 30m");
+        assert_eq!((timer.kind, timer.title.as_str()), (PopKind::Timer, "Start a timer for 1 h 30 min"));
+        assert_eq!(timer.subtitle, "Until 11:30");
+        assert_eq!(timer.actions[0].action, command("bit.egg.start", "5400s"));
+        assert_eq!(first("focus 45").actions[0].action, command("bit.egg.focus_start", "2700s"));
+        assert_eq!(first("focus").actions[0].action, Action::command("bit.egg.focus_start"));
+
+        let offset_of = |_: &str, _: i64| None;
+        let clock = Clock { now: LocalTime::default(), utc: 0, offset_of: &offset_of };
+        let without = PopSettings { timers: None, ..settings() };
+        let found = index().search("timer 10", &without, &Picks::default(), &clock);
+        assert!(found.iter().all(|c| c.item.kind != PopKind::Timer), "nothing to run it");
     }
 
     #[test]

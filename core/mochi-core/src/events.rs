@@ -641,6 +641,8 @@ pub enum PopKind {
     Colour,
     /// A Mochi command.
     Command,
+    /// A timer or focus session to start.
+    Timer,
     /// A Windows settings page.
     Setting,
     /// An open window.
@@ -667,6 +669,7 @@ impl PopKind {
             PopKind::Profile => "Profile",
             PopKind::Web => "Web",
             PopKind::Answer => "Answer",
+            PopKind::Timer => "Timer",
             PopKind::Colour => "Colour",
             PopKind::Command => "Command",
             PopKind::Setting => "Settings",
@@ -760,6 +763,8 @@ pub struct PopSettings {
     pub scripts: Vec<(String, String)>,
     /// The ids of the Bits on the Bars and in the Blob, offered as `bit.<id>.open`.
     pub bits: Vec<String>,
+    /// The one of them that is a Timers Bit, for `timer 10 min` and `focus 25`.
+    pub timers: Option<String>,
 }
 
 /// A window Flip offers, as the Flip service lists it.

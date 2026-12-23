@@ -35,10 +35,11 @@ The Bar has your running apps, tray icons and quick settings, and everything tak
 - **Panel and Pings**: adjust sound, connectivity and power from the Status Bit. Pings groups notifications
   by app and supports quiet hours. Reading notifications needs permission and, on some Windows builds,
   a signed identity package.
-- **Puff**: quiet pop-ups for volume, brightness, the microphone, Caps Lock, battery and devices.
+- **Puff**: quiet pop-ups for volume, brightness, the microphone, Caps Lock, battery and devices, with the battery of
+  Bluetooth headphones as they connect.
 - **Pop**: a launcher on Alt+Space for apps, files (through Everything or Windows' index), bookmarks and history,
   settings pages, windows and Mochi commands, with a calculator, units, dates, time zones, colours, web shortcuts
-  (`gh mochi`), snippets and scripts. It learns what you pick.
+  (`gh mochi`), snippets and scripts. `timer 10 min` and `focus 45` start one. It learns what you pick.
 - **Flip**: Alt+Tab with live previews of every window in order of last use, across screens and virtual desktops, in
   a grid, a strip, a list or icons. A quick Alt+Tab switches without drawing; typing filters; close, minimise or pin
   a window from it.

@@ -160,6 +160,12 @@ impl Media {
         }
     }
 
+    /// The line being sung; None before the first one and in instrumental passages.
+    fn sung(&self) -> Option<&str> {
+        let [_, current, _] = lyrics::around(self.synced()?, self.position()?);
+        current.filter(|words| !words.is_empty())
+    }
+
     /// Whether the open look moves with the clock: a playing track before its end, with a slider or synced lyrics.
     fn ticking(&self) -> bool {
         if self.seek.is_some() {
@@ -218,7 +224,7 @@ impl Bit for Media {
 
     fn live(&self) -> Option<Activity> {
         let state = self.state.as_ref().filter(|s| s.playing)?;
-        Some(Activity { look: view::live(state, self.bars), level: Level::Ambient })
+        Some(Activity { look: view::live(state, self.sung(), self.bars), level: Level::Ambient })
     }
 
     fn glance(&self) -> Vec<Glance> {
@@ -607,10 +613,19 @@ mod tests {
         });
         assert_eq!(lines, [("First line", false), ("Second line", true), ("Third line", false)]);
 
+        // The closed Blob sings along.
+        let live = |bit: &dyn Bit| bit.live().unwrap().look.texts().concat();
+        assert_eq!(live(bit.as_ref()), "Second line");
+
         // The lines move on with the position.
         bit.update(&at(0));
         assert!(bit.update(&at(5)));
         assert!(bit.open().unwrap().texts().contains(&"Third line"));
+        assert_eq!(live(bit.as_ref()), "Third line");
+        let mut early = sample_state();
+        early.position_ms = Some(10_000);
+        bit.update(&Event::Media(Some(early)));
+        assert_eq!(live(bit.as_ref()), "Teardrop — Massive Attack", "the song until the first line");
 
         // Another track drops the old lyrics; an error shows that none were found.
         let mut state = sample_state();

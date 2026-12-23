@@ -86,6 +86,7 @@ pub fn glyph(kind: PopKind) -> char {
         PopKind::Profile => glyph::PERSON,
         PopKind::Web => glyph::GLOBE,
         PopKind::Answer => glyph::CALCULATOR,
+        PopKind::Timer => glyph::STOPWATCH,
         PopKind::Colour => glyph::COLOUR,
         PopKind::Command => glyph::LIGHTNING,
         PopKind::Setting => glyph::SETTINGS,

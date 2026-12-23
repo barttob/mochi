@@ -7,6 +7,7 @@ pub mod dates;
 pub mod fuzzy;
 pub mod learn;
 pub mod pages;
+pub mod timers;
 pub mod units;
 pub mod zones;
 

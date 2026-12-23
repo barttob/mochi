@@ -7,7 +7,7 @@ use crate::options::{self, OptionError, Options};
 use super::logic::Lengths;
 
 /// The longest a focus session or break may be.
-const LONGEST: Duration = Duration::from_secs(4 * 3600);
+const LONGEST: Duration = Duration::from_secs(*mochi_core::time::FOCUS_LENGTHS.end() as u64);
 
 pub fn read(options: &Options) -> Result<Lengths, OptionError> {
     options::only(options, &["focus", "short_break", "long_break", "rounds"])?;

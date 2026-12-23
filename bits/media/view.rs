@@ -18,6 +18,9 @@ const LINE: f32 = 360.0;
 /// Plain (unsynced) lyrics show only their first lines: without times there is no telling which line is sung.
 const PLAIN_LINES: usize = 3;
 
+/// Room for a line of lyrics in the closed Blob, DIPs.
+const SUNG: f32 = 250.0;
+
 /// The cover in the open look, DIPs.
 const COVER: f32 = 64.0;
 /// How far the cover's light reaches in the open look, DIPs, and how strong it is, of 255.
@@ -59,12 +62,14 @@ pub fn closed(state: Option<&MediaState>, moving: bool) -> Node {
     }
 }
 
-/// What the Blob shows while something plays.
-pub fn live(state: &MediaState, moving: bool) -> Node {
-    let mut row = vec![
-        cover(state, 20.0, 5.0, Node::icon_sized(glyph::MUSIC, TextSize::Body, Tone::Accent)),
-        Node::text(logic::label(state)).bold().max_width(210.0).into(),
-    ];
+/// What the Blob shows while something plays: the line being sung, if known, else the song.
+pub fn live(state: &MediaState, line: Option<&str>, moving: bool) -> Node {
+    let words = match line {
+        // As wide for every line, so the Blob holds still while the words change.
+        Some(line) => lane(SUNG, Node::text(line).bold().max_width(SUNG).into(), Align::Centre),
+        None => Node::text(logic::label(state)).bold().max_width(210.0).into(),
+    };
+    let mut row = vec![cover(state, 20.0, 5.0, Node::icon_sized(glyph::MUSIC, TextSize::Body, Tone::Accent)), words];
     if moving {
         row.push(bars(state, 14.0));
     }

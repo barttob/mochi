@@ -1,8 +1,9 @@
 //! What Puff says about a change: each tracker keeps the last state seen and turns a new one into `PuffNews`.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
-use mochi_core::events::{AudioDevice, AudioState, PowerState, PuffKind, PuffNews};
+use mochi_core::events::{AudioDevice, AudioState, BluetoothState, PowerState, PuffKind, PuffNews};
 use mochi_windows::volume::Volume;
 
 /// Battery levels, in percent, warned about once each per discharge, highest first.
@@ -195,6 +196,50 @@ impl OutputNews {
     }
 }
 
+/// How long after an output connects its battery level is still part of that news.
+const BATTERY_WAIT: Duration = Duration::from_secs(15);
+
+/// Adds the battery of Bluetooth headphones to the news that they connected, at once or as soon as they report it.
+#[derive(Default)]
+pub(crate) struct HeadphoneBattery {
+    /// Paired devices that report a level: name and percent.
+    levels: Vec<(String, u8)>,
+    /// News sent without a level, and when.
+    waiting: Option<(PuffNews, Instant)>,
+}
+
+impl HeadphoneBattery {
+    /// Windows names an output after its device, as in `Headphones (WH-1000XM4)`.
+    fn level(&self, text: &str) -> Option<f32> {
+        let device = self.levels.iter().find(|(name, _)| !name.is_empty() && text.contains(name.as_str()));
+        device.map(|(_, percent)| f32::from((*percent).min(100)) / 100.0)
+    }
+
+    /// News of an output coming or going, with the level if it came and is known.
+    pub(crate) fn add(&mut self, mut news: PuffNews, now: Instant) -> PuffNews {
+        self.waiting = None;
+        if !news.off {
+            news.level = self.level(&news.text);
+            if news.level.is_none() {
+                self.waiting = Some((news.clone(), now));
+            }
+        }
+        news
+    }
+
+    /// The last news again, now with its level, when that has just become known.
+    pub(crate) fn update(&mut self, state: BluetoothState, now: Instant) -> Option<PuffNews> {
+        self.levels = state.devices.into_iter().filter_map(|d| Some((d.name, d.battery?))).collect();
+        let (news, since) = self.waiting.as_ref()?;
+        if now.duration_since(*since) > BATTERY_WAIT {
+            self.waiting = None;
+            return None;
+        }
+        let level = self.level(&news.text)?;
+        self.waiting.take().map(|(news, _)| PuffNews { level: Some(level), ..news })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +377,55 @@ mod tests {
         assert!(gone[0].off);
         // A drive connected before Puff started has no name kept.
         assert_eq!(texts(&track.update(false, 1 << 6, |_| unreachable!())), ["Drive (G:) removed"]);
+    }
+
+    #[test]
+    fn headphones_connect_with_their_battery_at_once_or_soon_after() {
+        use mochi_core::events::{BluetoothDevice, BluetoothKind};
+        let paired = |battery| BluetoothState {
+            radio: Some(true),
+            devices: vec![
+                BluetoothDevice {
+                    id: "mouse".into(),
+                    name: "Mouse".into(),
+                    kind: BluetoothKind::Input,
+                    connected: true,
+                    battery: Some(20),
+                },
+                BluetoothDevice {
+                    id: "buds".into(),
+                    name: "Buds 2a".into(),
+                    kind: BluetoothKind::Audio,
+                    connected: true,
+                    battery,
+                },
+            ],
+        };
+        let news = |text: &str, off| PuffNews { kind: PuffKind::Devices, level: None, off, text: text.into() };
+        let buds = || news("Headphones (Buds 2a) connected", false);
+        let start = Instant::now();
+        let later = |s| start + Duration::from_secs(s);
+
+        let mut track = HeadphoneBattery::default();
+        assert_eq!(track.update(paired(Some(70)), start), None, "a level alone is not news");
+        assert_eq!(track.add(buds(), start).level, Some(0.7));
+        assert_eq!(track.update(paired(Some(69)), later(1)), None, "said once");
+        assert_eq!(track.add(news("Headphones (Buds 2a) disconnected", true), later(2)).level, None);
+        assert_eq!(track.add(news("Speakers (Realtek) connected", false), later(3)).level, None);
+
+        track.update(paired(None), later(4));
+        assert_eq!(track.add(buds(), later(5)).level, None);
+        assert_eq!(track.update(paired(None), later(6)), None);
+        let late = track.update(paired(Some(64)), later(8)).unwrap();
+        assert_eq!((late.text, late.level), (buds().text, Some(0.64)));
+
+        track.update(paired(None), later(20));
+        track.add(buds(), later(20));
+        assert_eq!(track.update(paired(Some(60)), later(40)), None, "too late to be about connecting");
+        track.update(paired(None), later(50));
+        track.add(buds(), later(50));
+        track.add(news("Headphones (Buds 2a) disconnected", true), later(51));
+        assert_eq!(track.update(paired(Some(60)), later(52)), None, "gone again");
     }
 
     fn device(id: &str, name: &str) -> AudioDevice {

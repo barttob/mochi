@@ -923,7 +923,13 @@ impl Config {
                 bits.push(id.get_ref().clone());
             }
         }
+        let kind = |id: &str| match self.bit.get(id).and_then(|table| table.get_ref().get("type")) {
+            Some(kind) => kind.as_str() == Some("timers"),
+            None => id == "timers",
+        };
+        let timers = bits.iter().find(|id| kind(id)).cloned();
         crate::events::PopSettings {
+            timers,
             files: pop.files(),
             browsers: pop.browsers,
             learn: pop.learn,
@@ -1560,6 +1566,10 @@ radius = 14
             ]
         );
         assert_eq!(config.keys["pop.open"].get_ref(), "Alt+Space");
+        assert_eq!(settings.timers.as_deref(), Some("timers"));
+        let timers = |text: &str| Config::parse(text).unwrap().pop_settings().timers;
+        assert_eq!(timers("[blob]\nbits = [\"egg\"]\n[bit.egg]\ntype = \"timers\"\n").as_deref(), Some("egg"));
+        assert_eq!(timers("[blob]\nbits = [\"media\"]\n"), None, "no Timers Bit in use");
 
         let config = Config::parse(concat!(
             "[pop]\nfiles = \"windows\"\nsearch = \"\"\nrows = 5\n",
