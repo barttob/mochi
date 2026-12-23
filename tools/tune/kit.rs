@@ -7,25 +7,32 @@ use std::rc::Rc;
 
 use mochi_core::command::{Action, Invocation};
 use mochi_core::geometry::Rect;
-use mochi_glaze::{Palette, Scheme, Theme};
-use mochi_ui::{DrawOp, HitTarget, Laid, Measure, Node, RectF, controls, layout};
+use mochi_glaze::{Palette, Rgba, Scheme, Theme};
+use mochi_ui::{DrawOp, Font, HitTarget, Laid, Measure, Node, RectF, controls, glyph, layout};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors;
 use mochi_windows::paint::{Painter, Surface};
-use mochi_windows::window::{self, Modifiers, MouseButton, Waker, Window, WindowEvent, WindowKind, WindowSpec};
+use mochi_windows::window::{
+    self, CAPTION_BUTTON, CAPTION_HEIGHT, CaptionButton, Modifiers, MouseButton, Waker, Window, WindowEvent,
+    WindowKind, WindowSpec,
+};
 
 use crate::dropdown::{Dropdown, Heard, Menu};
 
 /// Space between the window's edge and its content, DIPs.
 pub(crate) const PAD: f32 = 20.0;
+/// The same at the top, where the window's buttons are; leaves room for a focus ring below them.
+const TOP: f32 = CAPTION_HEIGHT + 4.0;
 /// Space between the sidebar and the content, DIPs.
 const SIDEBAR_GAP: f32 = 36.0;
 /// The widest the sidebar may be, DIPs.
 const SIDEBAR_WIDTH: f32 = 180.0;
 /// Between the content and the footer's text, DIPs.
 const FOOTER_GAP: f32 = 14.0;
-/// About what a Windows 11 caption and frame add to the content, DIPs.
-const FRAME: (f32, f32) = (16.0, 40.0);
+/// What Windows 11's frame, and the taller top margin, add to a `Spec`'s size, DIPs.
+const FRAME: (f32, f32) = (16.0, 8.0 + TOP - PAD);
+/// Windows' own colour for a Close button under the pointer.
+const CLOSE_HOVER: Rgba = Rgba::rgb(196, 43, 28);
 /// How far the pointer moves with the button down before an item is being dragged, DIPs.
 const DRAG_START: f32 = 4.0;
 
@@ -132,6 +139,8 @@ pub(crate) struct Scroll {
     /// Past the last operation that scrolls: the footer's follow.
     end_op: usize,
     first_hit: usize,
+    /// The left edge of what scrolls.
+    left: f32,
     top: f32,
     height: f32,
     viewport: f32,
@@ -184,17 +193,18 @@ impl Scroll {
 pub(crate) fn lay_out(app: &dyn App, width: f32, height: f32, theme: &Theme, measure: &dyn Measure) -> (Laid, Scroll) {
     let Some(sidebar) = app.sidebar() else {
         let laid = app.body(width, theme, measure);
-        let scroll = Scroll { end_op: laid.ops.len(), height: laid.height, viewport: height, ..Scroll::default() };
+        let scroll =
+            Scroll { end_op: laid.ops.len(), left: -PAD, height: laid.height, viewport: height, ..Scroll::default() };
         return (laid, scroll);
     };
     let mut laid = layout(&sidebar, SIDEBAR_WIDTH, theme, measure);
     let x = laid.width + SIDEBAR_GAP;
     let body = app.body((width - x).max(0.0), theme, measure);
     let edge = x - SIDEBAR_GAP / 2.0;
-    let rect = RectF::new(-PAD, -PAD, edge + PAD, height + 2.0 * PAD);
+    let rect = RectF::new(-PAD, -TOP, edge + PAD, height + TOP + PAD);
     let colour = theme.palette.raised.with_alpha(10);
     laid.ops.insert(0, DrawOp::Fill { rect, radius: 0.0, colour });
-    let rule = RectF::new(edge, -PAD, 1.0, rect.h);
+    let rule = RectF::new(edge, -TOP, 1.0, rect.h);
     laid.ops.push(DrawOp::Fill { rect: rule, radius: 0.0, colour: theme.palette.border });
     let footer = app.footer().map(|node| layout(&node, (width - x).max(0.0), theme, measure));
     let viewport = footer.as_ref().map_or(height, |footer| height - footer.height - FOOTER_GAP);
@@ -202,6 +212,7 @@ pub(crate) fn lay_out(app: &dyn App, width: f32, height: f32, theme: &Theme, mea
         first_op: laid.ops.len(),
         end_op: 0,
         first_hit: laid.hits.len(),
+        left: edge + 1.0,
         top: 0.0,
         height: body.height,
         viewport,
@@ -234,6 +245,34 @@ struct Dragging {
     origin: (f32, f32),
 }
 
+/// The window's buttons at the right end of a strip `width` wide; `hover` is the one under the pointer.
+fn caption(width: f32, maximised: bool, hover: Option<CaptionButton>, theme: &Theme) -> Vec<DrawOp> {
+    let mut ops = Vec::new();
+    let left = width - CAPTION_BUTTON * CaptionButton::ALL.len() as f32;
+    for (i, button) in CaptionButton::ALL.into_iter().enumerate() {
+        let rect = RectF::new(left + i as f32 * CAPTION_BUTTON, 0.0, CAPTION_BUTTON, CAPTION_HEIGHT);
+        let mut colour = theme.palette.text;
+        if hover == Some(button) {
+            let fill = if button == CaptionButton::Close {
+                colour = Rgba::rgb(255, 255, 255);
+                CLOSE_HOVER
+            } else {
+                theme.palette.raised.with_alpha(28)
+            };
+            ops.push(DrawOp::Fill { rect, radius: 0.0, colour: fill });
+        }
+        let icon = match button {
+            CaptionButton::Minimise => glyph::MINIMISE,
+            CaptionButton::Maximise if maximised => glyph::RESTORE,
+            CaptionButton::Maximise => glyph::MAXIMISE,
+            CaptionButton::Close => glyph::CLOSE,
+        };
+        let font = Font { family: theme.icon_font.clone(), size: 10.0, bold: false };
+        ops.push(DrawOp::Text { rect, text: icon.into(), font, colour, centre: true });
+    }
+    ops
+}
+
 struct Kit<A> {
     app: A,
     theme: Theme,
@@ -249,6 +288,8 @@ struct Kit<A> {
     scroll: Scroll,
     focus: Option<usize>,
     hover: Option<usize>,
+    /// The window button under the pointer.
+    caption: Option<CaptionButton>,
     /// The control under the pointer when the left button went down, and where.
     press: Option<(usize, i32, i32)>,
     /// The item being dragged; `hover` is then the item it would be dropped on.
@@ -306,6 +347,7 @@ pub(crate) fn run<A: App + 'static>(spec: &Spec, theme: Theme, mut app: A) -> Re
         scroll: Scroll::default(),
         focus: None,
         hover: None,
+        caption: None,
         press: None,
         dragging: None,
         menu: None,
@@ -367,7 +409,7 @@ impl<A: App> Kit<A> {
             self.theme.palette = palette;
         }
         let width = (w as f32 / s - 2.0 * PAD).max(0.0);
-        let height = (h as f32 / s - 2.0 * PAD).max(0.0);
+        let height = (h as f32 / s - TOP - PAD).max(0.0);
         let (mut laid, mut scroll) = lay_out(&self.app, width, height, &self.theme, self.painter.measurer());
         let focus = follow(&self.laid, &laid, self.focus);
         self.focus = match self.app.take_focus() {
@@ -417,12 +459,20 @@ impl<A: App> Kit<A> {
         }
         let radius = (self.theme.radius * 0.6).round();
         let palette = &self.theme.palette;
-        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, PAD), radius, &self.theme);
+        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, TOP), radius, &self.theme);
+        let width = w as f32 / s;
+        if self.scroll.top > 0.0 {
+            // Covers what scrolled under the window's buttons.
+            let left = PAD + self.scroll.left;
+            let rect = RectF::new(left, 0.0, width - left, CAPTION_HEIGHT);
+            ops.push(DrawOp::Fill { rect, radius: 0.0, colour: palette.surface.with_alpha(255) });
+        }
+        ops.extend(caption(width, self.window.is_maximised(), self.caption, &self.theme));
         if self.scroll.limit() > 0.0 {
             let track = self.scroll.viewport;
             let thumb = (track * track / self.scroll.height).max(24.0).min(track);
             let y = (track - thumb) * self.scroll.top / self.scroll.limit();
-            let rect = RectF::new(w as f32 / s - PAD / 2.0, PAD + y, 4.0, thumb);
+            let rect = RectF::new(width - PAD / 2.0, TOP + y, 4.0, thumb);
             ops.push(DrawOp::Fill { rect, radius: 2.0, colour: palette.text_muted });
         }
         if let Some(drag) = self.dragging {
@@ -432,7 +482,7 @@ impl<A: App> Kit<A> {
         }
         if let Some(menu) = &self.menu {
             let list = menu.ops(&self.theme, self.painter.measurer());
-            ops.extend(list.into_iter().map(|op| op.offset(PAD, PAD)));
+            ops.extend(list.into_iter().map(|op| op.offset(PAD, TOP)));
         }
         self.painter.draw(&self.surface, &ops, s)
     }
@@ -480,7 +530,7 @@ impl<A: App> Kit<A> {
             }
             self.window.capture();
             let rect = self.laid.hits[index].rect;
-            (px as f32 / scale - PAD - rect.x, py as f32 / scale - PAD - rect.y)
+            (px as f32 / scale - PAD - rect.x, py as f32 / scale - TOP - rect.y)
         };
         let origin = (x as f32 / scale - grab.0, y as f32 / scale - grab.1);
         self.dragging = Some(Dragging { index, grab, origin });
@@ -508,7 +558,10 @@ impl<A: App> Kit<A> {
 
     fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
         let s = self.scale();
-        let (x, y) = (x as f32 / s - PAD, y as f32 / s - PAD);
+        let (x, y) = (x as f32 / s - PAD, y as f32 / s - TOP);
+        if y < CAPTION_HEIGHT - TOP {
+            return None;
+        }
         // What scrolled under the footer is out of reach; the sidebar is not.
         let shown = |i: &usize| {
             *i < self.scroll.first_hit || y < self.scroll.viewport || self.scroll.end_op == self.laid.ops.len()
@@ -554,7 +607,7 @@ impl<A: App> Kit<A> {
     /// Gives `event` to the open list; None when there is none or the event is not for it.
     fn menu_event(&mut self, event: &WindowEvent) -> Option<Flow> {
         let s = self.scale();
-        let at = |x: i32, y: i32| (x as f32 / s - PAD, y as f32 / s - PAD);
+        let at = |x: i32, y: i32| (x as f32 / s - PAD, y as f32 / s - TOP);
         let menu = self.menu.as_mut()?;
         let heard = match *event {
             WindowEvent::MouseDown { x, y, .. } => {
@@ -600,6 +653,11 @@ impl<A: App> Kit<A> {
             return flow;
         }
         match event {
+            WindowEvent::Caption(button) => {
+                self.caption = button;
+                let _ = self.paint();
+                Flow::Stay
+            }
             WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
                 self.press = self.hit_at(x, y).map(|i| (i, x, y));
                 Flow::Stay

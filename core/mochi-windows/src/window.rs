@@ -17,10 +17,10 @@ use windows::Win32::System::Power::{
 };
 use windows::Win32::System::SystemServices::GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS;
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetCapture, GetKeyState, ReleaseCapture, SetCapture, TME_HOVER, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, VK_CONTROL, VK_MENU, VK_SHIFT,
+    GetAsyncKeyState, GetCapture, GetKeyState, ReleaseCapture, SetCapture, TME_HOVER, TME_LEAVE, TME_NONCLIENT,
+    TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -30,6 +30,11 @@ const WM_WAKE: u32 = WM_APP + 1;
 pub const APPBAR_MESSAGE: u32 = WM_APP + 3;
 const WM_MOUSEHOVER: u32 = 0x02A1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
+/// The strip at the top of an `App` window that drags it and holds its buttons, DIPs. The window draws it.
+pub const CAPTION_HEIGHT: f32 = 32.0;
+/// The width of each button at the strip's right end, DIPs.
+pub const CAPTION_BUTTON: f32 = 46.0;
 const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
 /// The resource id app/build.rs gives mochi.exe's icon.
 const ICON: usize = 1;
@@ -44,8 +49,9 @@ pub enum WindowKind {
     Popup,
     /// A normal captioned window with a plain background.
     Normal,
-    /// A normal captioned, resizable application window drawn only through composition (Mochi Tune, setup). It
-    /// receives `WindowEvent::Resized` and honours `Window::set_min_size`.
+    /// A resizable application window drawn only through composition (Mochi Tune, setup). Its content reaches the top
+    /// edge: it draws its own `CaptionButton`s in the top `CAPTION_HEIGHT`, and Windows still drags, snaps and
+    /// maximises it by that strip. It receives `WindowEvent::Resized` and honours `Window::set_min_size`.
     App,
     /// Never shown; exists to receive timers and broadcasts such as TaskbarCreated.
     Hidden,
@@ -63,6 +69,31 @@ pub enum MouseButton {
     Left,
     Right,
     Middle,
+}
+
+/// The buttons at the top right of an `App` window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptionButton {
+    Minimise,
+    Maximise,
+    Close,
+}
+
+impl CaptionButton {
+    /// From left to right.
+    pub const ALL: [Self; 3] = [Self::Minimise, Self::Maximise, Self::Close];
+
+    fn hit(self) -> u32 {
+        match self {
+            Self::Minimise => HTMINBUTTON,
+            Self::Maximise => HTMAXBUTTON,
+            Self::Close => HTCLOSE,
+        }
+    }
+
+    fn from_hit(hit: WPARAM) -> Option<Self> {
+        Self::ALL.into_iter().find(|button| button.hit() as usize == hit.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,6 +178,8 @@ pub enum WindowEvent {
     Broadcast(u32),
     /// An `App` window's client area changed size (not sent while it is minimised).
     Resized,
+    /// The pointer moved onto one of an `App` window's buttons, or off them (None). Pressing them needs no answer.
+    Caption(Option<CaptionButton>),
     /// The window held the mouse capture (`Window::capture`) and lost it to something else, such as Alt+Tab. Not
     /// sent for `Window::release_capture`.
     CaptureLost,
@@ -165,6 +198,9 @@ struct Slot {
     surrogate: Cell<Option<u16>>,
     /// Whether this is an `App` window, which hears about size changes.
     app: bool,
+    /// The window button under the pointer, and the one the left button went down on.
+    caption: Cell<Option<CaptionButton>>,
+    caption_pressed: Cell<Option<CaptionButton>>,
     /// The smallest outer size, in DIPs, the user may drag the window to.
     min_size: Cell<Option<(f32, f32)>>,
 }
@@ -213,6 +249,8 @@ impl Window {
             pressed: Cell::new(None),
             surrogate: Cell::new(None),
             app: spec.kind == WindowKind::App,
+            caption: Cell::new(None),
+            caption_pressed: Cell::new(None),
             min_size: Cell::new(None),
         });
         let raw = Rc::into_raw(slot.clone());
@@ -312,7 +350,11 @@ impl Window {
         }
     }
 
-    /// Draws the caption and frame dark (true) or light, to match the content of an `App` window.
+    pub fn is_maximised(&self) -> bool {
+        unsafe { IsZoomed(self.0) }.as_bool()
+    }
+
+    /// Draws the frame and system menu dark (true) or light, to match the content of an `App` window.
     pub fn set_dark_caption(&self, dark: bool) {
         use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
         let value = windows::core::BOOL::from(dark);
@@ -535,6 +577,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
+    // SAFETY: `raw` is the live slot of this window (checked above).
+    if unsafe { (*raw).app }
+        && let Some(result) = caption_message(raw, hwnd, msg, wparam, lparam)
+    {
+        return result;
+    }
     if msg == WM_NCDESTROY {
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -574,6 +622,98 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         // Device notices expect TRUE.
         WM_DEVICECHANGE => LRESULT(1),
         _ => LRESULT(0),
+    }
+}
+
+/// The height of the frame's top edge at the window's scale, which resizes it and lies off screen when maximised.
+fn frame_height(hwnd: HWND) -> i32 {
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd);
+        GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    }
+}
+
+/// What stands in for Windows' title bar on an `App` window: its content covers the bar, and hit tests give the top
+/// strip and its buttons their usual meaning, Windows 11's snap layouts on Maximise included.
+fn caption_message(raw: *const Slot, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    let default = || unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    let hover = |button| {
+        // SAFETY: `raw` is the live slot of this window (checked by the caller); the borrow ends before `dispatch`.
+        if unsafe { (*raw).caption.replace(button) } != button {
+            dispatch(raw, hwnd, WindowEvent::Caption(button));
+        }
+    };
+    match msg {
+        WM_NCCALCSIZE => {
+            let rect = lparam.0 as *mut RECT;
+            // SAFETY: lparam of WM_NCCALCSIZE points to a RECT, or to a NCCALCSIZE_PARAMS that begins with one.
+            let top = unsafe { (*rect).top };
+            let result = default();
+            let inset = if unsafe { IsZoomed(hwnd) }.as_bool() { frame_height(hwnd) } else { 0 };
+            // SAFETY: as above.
+            unsafe { (*rect).top = top + inset };
+            Some(result)
+        }
+        WM_NCHITTEST => {
+            let result = default();
+            if result.0 != HTCLIENT as isize {
+                return Some(result);
+            }
+            let (x, y) = point(lparam);
+            let mut p = POINT { x, y };
+            let _ = unsafe { ScreenToClient(hwnd, &mut p) };
+            let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+            if p.y as f32 >= CAPTION_HEIGHT * scale {
+                return Some(result);
+            }
+            if p.y < frame_height(hwnd) && !unsafe { IsZoomed(hwnd) }.as_bool() {
+                return Some(LRESULT(HTTOP as isize));
+            }
+            let from_right = (Window(hwnd).client_size().0 - 1 - p.x) as f32 / (CAPTION_BUTTON * scale);
+            let button = CaptionButton::ALL.into_iter().rev().nth(from_right.max(0.0) as usize);
+            Some(LRESULT(button.map_or(HTCAPTION, CaptionButton::hit) as isize))
+        }
+        WM_NCMOUSEMOVE => {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE | TME_NONCLIENT,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            let _ = unsafe { TrackMouseEvent(&mut track) };
+            hover(CaptionButton::from_hit(wparam));
+            Some(default())
+        }
+        WM_NCMOUSELEAVE => {
+            // SAFETY: as in `hover`. A press that left the strip is no longer a click.
+            unsafe { (*raw).caption_pressed.set(None) };
+            hover(None);
+            Some(default())
+        }
+        // Left to Windows, a press on a button draws the old title bar's buttons.
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+            let button = CaptionButton::from_hit(wparam);
+            // SAFETY: as in `hover`.
+            unsafe { (*raw).caption_pressed.set(button) };
+            button.map(|_| LRESULT(0))
+        }
+        WM_NCLBUTTONUP => {
+            // SAFETY: as in `hover`.
+            let pressed = unsafe { (*raw).caption_pressed.take() };
+            let button = CaptionButton::from_hit(wparam)?;
+            if pressed == Some(button) {
+                let command = match button {
+                    CaptionButton::Minimise => SC_MINIMIZE,
+                    CaptionButton::Maximise if unsafe { IsZoomed(hwnd) }.as_bool() => SC_RESTORE,
+                    CaptionButton::Maximise => SC_MAXIMIZE,
+                    CaptionButton::Close => SC_CLOSE,
+                };
+                hover(None);
+                let _ = unsafe { PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(0)) };
+            }
+            Some(LRESULT(0))
+        }
+        _ => None,
     }
 }
 

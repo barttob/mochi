@@ -12,12 +12,13 @@
   first. Lists (`[blob] bits`, Bar zones) are written whole from the parsed settings, defaults included, and a
   turned-on item goes back to its usual place. Writing one `[keys]` entry writes the defaults too, since a `[keys]`
   table replaces them.
-- **App windows reuse the shell's kit** (`tools/tune/kit.rs`): a `WindowKind::App` window (normal caption, dark
-  caption to match, resizable, `WS_EX_NOREDIRECTIONBITMAP`), a solid composition panel, `mochi_ui::layout` painted
-  by `Painter`, and `mochi_ui::controls` for hover, focus, typing and keys. A sidebar is laid out apart from the
-  content and merged, since a `Row` centres its children. Focus follows the control (a button's action, a field's
-  `on_change`) across layouts, so a row added above does not move it onto another control. Every section fits the
-  window's smallest size; layout tests hold that.
+- **App windows reuse the shell's kit** (`tools/tune/kit.rs`): a `WindowKind::App` window (resizable,
+  `WS_EX_NOREDIRECTIONBITMAP`, no title bar: the content reaches the top edge and draws the window buttons, while hit
+  tests keep Windows' dragging, double-click, system menu and snap layouts), a solid composition panel,
+  `mochi_ui::layout` painted by `Painter`, and `mochi_ui::controls` for hover, focus, typing and keys. A sidebar is
+  laid out apart from the content and merged, since a `Row` centres its children. Focus follows the control (a
+  button's action, a field's `on_change`) across layouts, so a row added above does not move it onto another control.
+  Every section fits the window's smallest size; layout tests hold that.
 - **The installer is the same `mochi.exe`** (`MochiShellSetup.exe` installs when started without arguments;
   `tools/fresh/install.rs`). Per user, no administrator rights: `%LOCALAPPDATA%\Programs\MochiShell\mochi.exe`, two
   Start menu shortcuts (`IShellLinkW`), the Apps entry under `HKCU\...\Uninstall\MochiShell`, and optionally the
