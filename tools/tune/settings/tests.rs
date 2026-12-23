@@ -155,6 +155,7 @@ fn every_option_can_be_changed_and_reset() {
             Kind::Choose(fields::Source::Rest) => "line".into(),
             Kind::Choose(fields::Source::WebKeyword) => String::new(),
             Kind::Choose(fields::Source::SnapLayout) => "thirds".into(),
+            Kind::Font => "Arial".into(),
             Kind::Several(_) | Kind::Words(_) | Kind::Map(..) | Kind::Tiles => continue,
         };
         s.run("pick", &[&id, &value]);
@@ -164,6 +165,27 @@ fn every_option_can_be_changed_and_reset() {
         assert_eq!(s.message, None, "{at}");
         assert_eq!(s.shown(&table, field.key), before, "{at} after Reset");
     }
+}
+
+#[test]
+fn a_font_is_chosen_from_the_installed_ones() {
+    let mut s = on_file("font", "[glaze]\nfont = \"georgia\"\n");
+    s.section = Section::Look;
+    let id = Place::new(&["glaze"], "font").id();
+    let family = |name: &str, symbols| Family { name: name.into(), symbols };
+    let fonts = vec![family("Arial", false), family("Georgia", false), family("Wingdings", true)];
+    s.tx.send(Done::Fonts(id, Ok(fonts))).unwrap();
+    s.woke();
+    let menu = s.take_menu().unwrap();
+    assert!(s.take_menu().is_none(), "opens once");
+    let laid = s.lay();
+    let button = laid.hits.iter().find(|hit| hit.target == HitTarget::Action(menu.anchor.clone())).unwrap();
+    assert_eq!(button.label, "Font: georgia");
+    assert_eq!(menu.chosen, Some(1), "whatever its case");
+    assert_eq!(menu.choices[2].font, None, "a name in pictures cannot be read");
+    let Action::Command(pick) = menu.choices[0].action.clone() else { panic!("a command") };
+    s.act(pick);
+    assert_eq!((s.message.as_deref(), s.config.glaze.font.as_str()), (None, "Arial"));
 }
 
 #[test]

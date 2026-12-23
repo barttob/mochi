@@ -1,5 +1,6 @@
 //! Mochi Tune: the settings window (its own process, `mochi tune`), and the setup and uninstall windows.
 
+mod dropdown;
 mod edits;
 mod fields;
 mod kit;

@@ -153,6 +153,13 @@ impl Settings {
                 let children = self.text_field(&id, &text, hint, width.min(room));
                 row.control = Some(Node::Row { children, gap: Some(2.0) });
             }
+            Kind::Font => {
+                let name = Node::text(&text).max_width(180.0).into();
+                let chevron = Node::icon_sized(glyph::CHEVRON_DOWN, TextSize::Caption, Tone::Muted);
+                let content = Node::Row { children: vec![super::lane(180.0, name), chevron], gap: Some(8.0) };
+                let label = format!("{}: {text}", field.name);
+                row.control = Some(Node::raised(Node::button(content, label, command("fonts", &id))));
+            }
             Kind::Several(options) => {
                 let chosen = strings(value.as_ref());
                 let chips = options.iter().map(|(word, words)| {

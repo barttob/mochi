@@ -14,6 +14,8 @@ use mochi_windows::monitors;
 use mochi_windows::paint::{Painter, Surface};
 use mochi_windows::window::{self, Modifiers, MouseButton, Waker, Window, WindowEvent, WindowKind, WindowSpec};
 
+use crate::dropdown::{Dropdown, Heard, Menu};
+
 /// Space between the window's edge and its content, DIPs.
 pub(crate) const PAD: f32 = 20.0;
 /// Space between the sidebar and the content, DIPs.
@@ -29,15 +31,15 @@ const DRAG_START: f32 = 4.0;
 
 pub(crate) const VK_TAB: u16 = 0x09;
 pub(crate) const VK_ESCAPE: u16 = 0x1B;
-const VK_BACK: u16 = 0x08;
-const VK_RETURN: u16 = 0x0D;
+pub(crate) const VK_BACK: u16 = 0x08;
+pub(crate) const VK_RETURN: u16 = 0x0D;
 const VK_SPACE: u16 = 0x20;
-const VK_PAGE_UP: u16 = 0x21;
-const VK_PAGE_DOWN: u16 = 0x22;
+pub(crate) const VK_PAGE_UP: u16 = 0x21;
+pub(crate) const VK_PAGE_DOWN: u16 = 0x22;
 const VK_LEFT: u16 = 0x25;
-const VK_UP: u16 = 0x26;
+pub(crate) const VK_UP: u16 = 0x26;
 const VK_RIGHT: u16 = 0x27;
-const VK_DOWN: u16 = 0x28;
+pub(crate) const VK_DOWN: u16 = 0x28;
 
 /// Whether the window stays after something happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +103,11 @@ pub(crate) trait App {
     /// The item `key` was dragged and let go over the item `onto`.
     fn dropped(&mut self, _key: &str, _onto: &str) -> Flow {
         Flow::Stay
+    }
+
+    /// A list to drop down from one of the buttons, asked after every change.
+    fn take_menu(&mut self) -> Option<Menu> {
+        None
     }
 
     /// An explicit navigation request, asked after every change.
@@ -246,6 +253,8 @@ struct Kit<A> {
     press: Option<(usize, i32, i32)>,
     /// The item being dragged; `hover` is then the item it would be dropped on.
     dragging: Option<Dragging>,
+    /// The list dropped down over the content; the mouse and keyboard are its own while it is open.
+    menu: Option<Dropdown>,
 }
 
 /// Runs `app` in a new window until it closes.
@@ -299,6 +308,7 @@ pub(crate) fn run<A: App + 'static>(spec: &Spec, theme: Theme, mut app: A) -> Re
         hover: None,
         press: None,
         dragging: None,
+        menu: None,
     };
     kit.refresh();
     *slot.borrow_mut() = Some(kit);
@@ -380,6 +390,19 @@ impl<A: App> Kit<A> {
             // What was under the pointer may be gone.
             self.cancel_drag();
         }
+        if let Some(menu) = self.app.take_menu() {
+            self.menu = Some(Dropdown::new(menu));
+        }
+        self.menu = self.menu.take().and_then(|mut menu| {
+            let anchor = |target: &HitTarget| matches!(target, HitTarget::Action(action) if action == menu.anchor());
+            let button = self.laid.hits.iter().find(|hit| anchor(&hit.target))?.rect;
+            // The page may have scrolled before the list was ready.
+            if button.y < 0.0 || button.bottom() > self.scroll.viewport {
+                return None;
+            }
+            menu.place(button, height);
+            Some(menu)
+        });
         // A failed paint leaves the last frame; the next change tries again.
         let _ = self.paint();
     }
@@ -406,6 +429,10 @@ impl<A: App> Kit<A> {
             let rect = self.laid.hits[drag.index].rect;
             let offset = (drag.origin.0 - rect.x, drag.origin.1 - rect.y);
             ops.extend(mochi_ui::preview::item(&self.laid.ops, rect, offset, radius, &self.theme));
+        }
+        if let Some(menu) = &self.menu {
+            let list = menu.ops(&self.theme, self.painter.measurer());
+            ops.extend(list.into_iter().map(|op| op.offset(PAD, PAD)));
         }
         self.painter.draw(&self.surface, &ops, s)
     }
@@ -524,7 +551,54 @@ impl<A: App> Kit<A> {
         }
     }
 
+    /// Gives `event` to the open list; None when there is none or the event is not for it.
+    fn menu_event(&mut self, event: &WindowEvent) -> Option<Flow> {
+        let s = self.scale();
+        let at = |x: i32, y: i32| (x as f32 / s - PAD, y as f32 / s - PAD);
+        let menu = self.menu.as_mut()?;
+        let heard = match *event {
+            WindowEvent::MouseDown { x, y, .. } => {
+                let (x, y) = at(x, y);
+                menu.pressed(x, y)
+            }
+            WindowEvent::MouseMove { x, y } => {
+                let (x, y) = at(x, y);
+                menu.moved(x, y)
+            }
+            WindowEvent::Click { button: MouseButton::Left, x, y } => {
+                let (x, y) = at(x, y);
+                menu.released(x, y)
+            }
+            WindowEvent::Wheel { delta, x, y } => {
+                let (x, y) = at(x, y);
+                menu.wheel(delta, x, y)
+            }
+            WindowEvent::MouseLeave => {
+                menu.left();
+                Heard::Nothing
+            }
+            WindowEvent::Key { vk, .. } => menu.key(vk),
+            WindowEvent::Char(ch) => menu.typed(ch),
+            WindowEvent::Activated(false) => Heard::Close,
+            _ => return None,
+        };
+        match heard {
+            Heard::Nothing => return Some(Flow::Stay),
+            Heard::Changed => {}
+            Heard::Close => self.menu = None,
+            Heard::Choose(action) => {
+                self.menu = None;
+                return Some(self.act(Some(action)));
+            }
+        }
+        let _ = self.paint();
+        Some(Flow::Stay)
+    }
+
     fn event(&mut self, event: WindowEvent) -> Flow {
+        if let Some(flow) = self.menu_event(&event) {
+            return flow;
+        }
         match event {
             WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
                 self.press = self.hit_at(x, y).map(|i| (i, x, y));

@@ -18,10 +18,12 @@ use mochi_fresh::update::Manifest;
 use mochi_fresh::{crash, install, update};
 use mochi_glaze::{Palette, Rgba, TextSize, Theme, dominant, templates};
 use mochi_ui::{Align, HitTarget, Laid, ListItem, Measure, Node, Tone, glyph};
+use mochi_windows::fonts::{self, Family};
 use mochi_windows::shell;
 use mochi_windows::window::{Modifiers, Waker};
 use toml::{Spanned, Value};
 
+use crate::dropdown::{Choice, Dropdown, Menu};
 use crate::edits::{self, Edit, Place, Scope};
 use crate::fields::{self, Field, Kind};
 use crate::kit::{App, Flow, Focus, PAD, VK_ESCAPE, VK_TAB, lay_out};
@@ -241,6 +243,8 @@ enum Done {
     Wallpaper(Option<Rgba>),
     Checked(Result<Option<Manifest>, String>),
     Downloaded(Result<PathBuf, String>),
+    /// The installed fonts, for the option at this place.
+    Fonts(String, Result<Vec<Family>, String>),
 }
 
 /// One saved change: mochi.toml before and after it, and what it was.
@@ -411,6 +415,8 @@ pub(crate) struct Settings {
     /// What the search field holds; while it is not empty, matching settings show instead of the section.
     query: String,
     focus: Option<Focus>,
+    /// A list to drop down.
+    menu: Option<Menu>,
     undo: Vec<Step>,
     redo: Vec<Step>,
     /// The item chosen in the Bar's layout or among the Blob's tabs, for moving it with buttons.
@@ -460,6 +466,7 @@ impl Settings {
             drafts: BTreeMap::new(),
             query: String::new(),
             focus: None,
+            menu: None,
             undo: Vec::new(),
             redo: Vec::new(),
             selected: None,
@@ -723,6 +730,29 @@ impl Settings {
         if let Err(e) = spawned {
             self.updating = Updating::Failed(e.to_string());
         }
+    }
+
+    /// Reads the installed fonts, to drop them down for the option at the place `id`.
+    fn list_fonts(&mut self, id: String) {
+        let (Some(waker), tx) = (self.waker, self.tx.clone()) else { return };
+        let spawned = std::thread::Builder::new().name("mochi-tune-fonts".into()).spawn(move || {
+            let _ = tx.send(Done::Fonts(id, fonts::installed().map_err(|e| e.to_string())));
+            waker.wake();
+        });
+        self.message = spawned.err().map(|e| format!("Cannot list the fonts: {e}"));
+    }
+
+    /// The list of `families` for the option at the place `id`, each name in its own font.
+    fn font_menu(&self, id: &str, families: Vec<Family>) -> Option<Menu> {
+        let (place, field) = self.field_at(id)?;
+        let now = self.value(&place, field).as_ref().map(shown).unwrap_or_default().to_lowercase();
+        let chosen = families.iter().position(|family| family.name.to_lowercase() == now);
+        let choices = families.into_iter().map(|Family { name, symbols }| Choice {
+            action: command("pick", args(&[id, &name])),
+            font: (!symbols).then(|| name.clone()),
+            text: name,
+        });
+        Some(Menu { anchor: command("fonts", id), hint: "Type to find a font", choices: choices.collect(), chosen })
     }
 
     fn install_update(&mut self) {
@@ -1119,6 +1149,18 @@ pub fn samples(palette: PaletteFor, theme: &Theme, measure: &dyn Measure) -> (f3
         settings.section = section;
         out.push((section.name().to_lowercase(), look(&settings)));
     }
+    settings.section = Section::Look;
+    let mut laid = look(&settings);
+    let families = ["Arial", "Bahnschrift", "Consolas", "Georgia", "Segoe UI", "Segoe UI Variable Text", "Verdana"];
+    let families = families.map(|name| Family { name: name.into(), symbols: false }).into();
+    if let Some(menu) = settings.font_menu(&Place::new(&["glaze"], "font").id(), families)
+        && let Some(button) = laid.hits.iter().find(|hit| hit.target == HitTarget::Action(menu.anchor.clone()))
+    {
+        let mut list = Dropdown::new(menu);
+        list.place(button.rect, laid.height.max(height));
+        laid.ops.extend(list.ops(theme, measure));
+    }
+    out.push(("fonts".into(), laid));
     settings.query = "border".into();
     out.push(("search".into(), look(&settings)));
     (PAD, out)
@@ -1261,6 +1303,8 @@ impl App for Settings {
                         self.refresh_colours();
                     }
                 }
+                Done::Fonts(id, Ok(families)) => self.menu = self.font_menu(&id, families),
+                Done::Fonts(_, Err(e)) => self.message = Some(format!("Cannot list the fonts: {e}")),
                 Done::Checked(Ok(Some(manifest))) => self.updating = Updating::Found(manifest),
                 Done::Checked(Ok(None)) => self.updating = Updating::UpToDate,
                 Done::Checked(Err(e)) | Done::Downloaded(Err(e)) => self.updating = Updating::Failed(e),
@@ -1328,6 +1372,10 @@ impl App for Settings {
         Flow::Stay
     }
 
+    fn take_menu(&mut self) -> Option<Menu> {
+        self.menu.take()
+    }
+
     fn take_focus(&mut self) -> Option<Focus> {
         self.focus.take()
     }
@@ -1383,6 +1431,7 @@ impl App for Settings {
             }
             "new-kind" => self.new_kind = arg,
             "pick" => self.write(first, second),
+            "fonts" => self.list_fonts(arg),
             "toggle" | "member" => self.toggle(first, second),
             "drop" => {
                 let index = second.parse().unwrap_or(usize::MAX);

@@ -17,6 +17,7 @@ mod drives;
 pub mod elevation;
 pub mod files;
 pub mod filewatch;
+pub mod fonts;
 mod gpu;
 pub mod hotkey;
 pub mod http;

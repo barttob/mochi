@@ -21,6 +21,8 @@ pub enum Kind {
     },
     /// Any text, with an example.
     Text(&'static str),
+    /// One of the fonts installed on this PC.
+    Font,
     /// Some of a few words, in order.
     Several(&'static [(&'static str, &'static str)]),
     /// A list of texts, with an example.
@@ -87,7 +89,7 @@ pub const LOOK: &[Field] = &[
     ),
     field("radius", "Corner radius", "Of pills and panels; 0 is square", number(0.0, 48.0, 1.0, "px"), "16"),
     field("gap", "Gap between pills", "0 joins the pills of a zone", number(0.0, 32.0, 1.0, "px"), "6"),
-    field("font", "Font", "Any font installed on this PC", Kind::Text("Font name"), "\"Segoe UI Variable Text\""),
+    field("font", "Font", "Any font installed on this PC", Kind::Font, "\"Segoe UI Variable Text\""),
     field("font_size", "Text size", "Every other size follows it", number(9.0, 24.0, 1.0, "px"), "13"),
     field("motion", "Animations", "Off also when Windows has them off", Kind::Switch, "true"),
 ];
