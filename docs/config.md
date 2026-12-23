@@ -14,7 +14,7 @@ One table per Bar. Without any, there is one Bar called `main` with the defaults
 | Option | Default | Values |
 | --- | --- | --- |
 | `edge` | `"top"` | `top`, `bottom`, `left`, `right` |
-| `screens` | `"all"` | `all` shows the Bar on every monitor; `main` shows it only on the Windows primary monitor. In Tune, choose **Bar layout → Bar monitors → Main only**. |
+| `screens` | `"all"` | `all` shows the Bar on every monitor; `main` shows it only on the Windows primary monitor. In Tune, **Bar → Screens**. |
 | `left`, `centre`, `right` | `["launcher", "tasks"]`, `["blob"]`, `["tray", "system", "status", "clock"]` | Bit ids, and `blob` for the Blob's place |
 | `rail` | `"transparent"` | `transparent`, `solid`, `glass`: what is drawn behind the whole Bar |
 | `pills` | `"separate"` | `separate` gives each Bit a pill of its own; `joined` puts the Bits of a zone in one pill with fine dividers |
@@ -369,7 +369,7 @@ running as administrator cannot be moved by Mochi.
 
 Updates come from the latest release on github.com/barttob/mochi. Mochi downloads `mochi-update.txt` and its
 signature, and checks the signature against the key built into Mochi. A newer version is only announced (a peek in
-the Blob); it is installed from Tune, Updates, after you click Install. The setup program is checked against the
+the Blob); it is installed from Tune, General, after you click Install. The setup program is checked against the
 size and SHA-256 the signed manifest gives before it runs.
 
 **Online:** only when you click Check for updates or Install, or once a day with `check = "daily"`; see
@@ -378,36 +378,37 @@ size and SHA-256 the signed manifest gives before it runs.
 ## Tune, setup and uninstall
 
 `mochi tune`, the Start menu's Mochi Tune, the power menu's Mochi settings and the `tune.open` command open Tune, a
-settings window in its own process. It has these sections:
+settings window in its own process. Every option on this page can be changed there:
 
-- **General:** start at sign-in, daily update checks, and Edit mochi.toml.
-- **Elements:** the Blob, its tabs, Puff, Pop, Flip, Box, Spread, Snap and the Bar's Bits on or off.
-- **Bar layout:** choose which monitors show the main Bar and arrange its zones with sample data. Drag a Bit onto another to put it
-  in front of it, or onto a zone's **+** to put it at the end; or select it and use the arrows or Remove; the
-  buttons below add Bits that are not on the Bar.
-- **Style:** colour, surface, Blob style, Bar edge, Blob edge for side Bars, maximum width, height, margin and corner radius, Puff position, motion.
-  Pick a size preset or type a custom value in DIPs and press Enter or click **Apply**. Esc cancels an edit.
-- **Effects:** Bar rail, glass blur and tint, border width, opacity and colour, pill radius, gap and font size.
-  Choose the target first: global defaults, a Bar rail, a Bit on the Bar, the Blob, Pop or Puff. Pick a preset
-  or enter a value and press Enter or **Apply**. Reset an individual setting to inherit it again.
-  Use **Style → Surface → Glass** for glass pills or choose a glass rail for a continuous backdrop.
-  A Bar radius set in Style overrides the pill radius on that Bar.
+- **General:** start at sign-in, updates, Edit mochi.toml, and crash reports.
+- **Look:** `[glaze]`: colours, material, corners, gap, text and animations.
+- **Effects:** blur, tint and borders. Choose what to change first: everything, a Bar, a Bit on a Bar, the Blob, Pop or
+  Puff. **Reset** makes a part follow everything else again. Choose **Look → Material → Glass**, or a glass background
+  for the Bar, to see blur and tint.
 - **Flavours:** choose one of the five looks or an imported one (and, when your own settings hide some of its
   values, **Use <flavour>'s** takes yours away); **Export** writes the current look to
   `%APPDATA%\MochiShell\flavours\<name>.toml` (never over an existing file); **Open** reads a flavour file and shows
   everything it would change, run and reach before **Import and use**; **Windows Terminal** adds a colour scheme
   called Mochi Shell to Terminal (`%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\MochiShell\mochi.json`), and
   **VS Code** writes `%APPDATA%\MochiShell\templates\vscode-colours.json` to copy into VS Code's settings.json.
+- **Bar:** add and remove Bars, arrange each one's zones with sample data, and its edge, screens, size and look. Drag a
+  Bit onto another to put it in front of it, or onto the arrow at the end of a zone; or click it and use the arrows or
+  Remove.
+- **Blob:** on or off, its tabs in order (drag them, or click one to move it, remove it, let it go first or keep it
+  quiet), its shape, what it shows at rest, and how it opens.
+- **Bits:** every Bit with its options, whether it is on the Bar chosen under Bar and in the Blob, and what clicks on it
+  do. **A Bit of your own** makes one from a command, a file or a web address, or a second one of Mochi's.
+- **Pop**, **Box**, **Windows** (Flip, Spread and Snap, with your own zones) and **Puff**.
 - **Shortcuts:** `[keys]`.
-- **Profiles:** `[profile.<name>]`: add one with its conditions, remove one, or Edit it. While a profile is being
-  edited, Elements, Bar layout, Style, Effects and Shortcuts show the settings with it laid over and write to its tables.
-- **Updates.**
-- **Crash reports.**
+- **Profiles:** `[profile.<name>]`: add one, change its conditions, or remove it.
 
-**Search settings** (Ctrl+F) shows the settings of every section whose name or values match every word typed.
-**Reset** beside a setting gives it its default back (in a profile, the everyday value); it shows only when the
-setting is written in mochi.toml. **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) take back and make again Tune's last 50
-changes, as long as mochi.toml has not been changed elsewhere since.
+With a profile, the sections it can change have **Settings for** at the top: choose the profile there to see the settings
+with it laid over, and to write to its tables. Press Enter or the tick to save what you type in a field; Esc cancels it.
+
+**Search** (Ctrl+F) shows the settings of every section whose name, description or name in mochi.toml match every word
+typed. **Reset** (the round arrow) beside a setting gives it its default back (in a profile, the everyday value); it shows
+only when the setting is written in mochi.toml. **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) take back and make again Tune's
+last 50 changes, as long as mochi.toml has not been changed elsewhere since.
 
 Tune changes only the lines it needs in mochi.toml and keeps your comments (also those after a value and beside
 the items of a list written over several lines), the indentation and the line endings. It writes nothing the shell
@@ -424,7 +425,7 @@ Uninstalling from Settings, Apps (or `mochi uninstall`) removes all of that, and
 unless you keep them.
 
 When Mochi crashes, it saves a report in `%LOCALAPPDATA%\MochiShell\crashes` and says so once at the next start.
-Tune lists them under Crash reports. Review the local file first: Send opens GitHub with the report in the
+Tune lists them under General. Review the local file first: Send opens GitHub with the report in the
 address, so GitHub receives the text immediately. The issue only becomes public if you submit it.
 
 ## `[glaze]`

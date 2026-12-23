@@ -50,7 +50,7 @@ The Bar has your running apps, tray icons and quick settings, and everything tak
   find a window. The Desktops Bit shows a dot per desktop.
 - **Snap**: hold Shift while dragging a window to drop it into a zone, or use Win+Ctrl+Alt with the arrows. Set zones
   per screen, and save a set of windows to open again in place.
-- **Tune**: a settings window; everything is also in one text file, `mochi.toml`, reloaded as you save it.
+- **Tune**: a settings window with every option; everything is also in one text file, `mochi.toml`, reloaded as you save it.
 - One native executable, no extra runtime. See [footprint measurements](docs/footprint.md) for tested builds.
 
 ## Install

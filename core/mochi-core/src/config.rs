@@ -1160,8 +1160,9 @@ pub fn parse_hex(text: &str) -> Option<[u8; 3]> {
 /// The file `config.open` writes when there is none yet: every option at its default, commented out.
 pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes apply at once.
 # Lines starting with # are off: remove the # to use one, and the # before its [table] too.
-# Options left out keep their default, shown here. Sizes are DIPs (pixels at 100% scale).
-# Every option in full: https://github.com/barttob/mochi/blob/main/docs/config.md
+# Every option is here with its default, or an example where it has none. Sizes are DIPs (pixels at 100% scale),
+# lengths of time are like "500ms", "30s", "5m" or "2h". Tune (`mochi tune`) changes all of this with buttons too.
+# More about each option: https://github.com/barttob/mochi/blob/main/docs/config.md
 
 # flavour = "mochi"             # mochi | matcha | sakura | kuro | yuzu | an imported one; your settings go over it
 
@@ -1181,7 +1182,12 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # thickness = 36                # height on top/bottom, width on left/right (24 to 96 DIPs)
 # max_width = 0                 # top/bottom: 0 for full width, or 320 to 32768 to centre a narrower Bar
 # margin = 0                    # 0 to 48, between the Bar and the screen edge
-# radius = 12                   # optional Bar-only corner radius (0 to 48 DIPs); 0 for square corners
+# radius = 12                   # 0 to 48: corners of this Bar only; left out, as [glaze] radius
+# [bar.second]                  # more Bars, each with a name of its own and the same options. Once any [bar.…] is
+# edge = "bottom"               #   on, only those written are there: turn on [bar.main] too
+# left = []
+# centre = ["clock"]
+# right = []
 
 # [blob]
 # style = "pill"                # pill | notch | hidden
@@ -1217,7 +1223,9 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # w = "https://en.wikipedia.org/w/index.php?search={query}"
 # yt = "https://www.youtube.com/results?search_query={query}"
 # [pop.snippets]                # name = text, pasted into the window in front
+# regards = "Kind regards, Ana"
 # [pop.scripts]                 # keyword = command line; {args} is what you type after the keyword
+# deploy = "pwsh -File C:\\tools\\deploy.ps1 {args}"
 
 # [flip]                        # the window switcher on Alt+Tab (Ctrl+Alt+Tab stays open)
 # enabled = true                # false leaves Alt+Tab to Windows
@@ -1246,7 +1254,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # drag = true                   # hold Shift while dragging a window to see the zones
 # layout = "halves"             # halves | thirds | quarters | focus | main | one of your own below
 # gap = 8                       # 0 to 64
-# [snap.screens]                # 1 is the main screen
+# [snap.screens]                # screen = layout, where it is not the one above; 1 is the main screen (up to 16)
 # 2 = "thirds"
 # [snap.layouts.coding]         # zone name = "x y width height", in percent of the screen
 # editor = "0 0 65 100"
@@ -1269,13 +1277,21 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # font_size = 13                # 9 to 24
 # motion = true                 # false switches animations off
 
-# Override just the effects you want. Others follow [glaze].
-# [glaze.bar.main]              # the rail on [bar.main]; set rail = "glass" there to see blur
-# blur = 32
-# [glaze.bit.clock]             # any Bar Bit id, including your own
+# Effects of one part only: any of these five in any of these tables. Those left out follow [glaze].
+# [glaze.bar.main]              # behind [bar.main]; set rail = "glass" there to see its blur
+# blur = 32                     # 0 to 60
+# tint_opacity = 60             # 0 to 100
+# border_width = 1              # 0 to 4
+# border_opacity = 25           # 0 to 100
+# border_colour = "accent"      # auto | accent | white | black | "#rrggbb"
+# [glaze.bit.clock]             # the pill of any Bit on a Bar, your own too
 # border_width = 0
-# [glaze.blob]                  # also [glaze.pop] and [glaze.puff]
-# border_colour = "accent"
+# [glaze.blob]                  # needs [blob] surface = "glaze"
+# blur = 24
+# [glaze.pop]
+# tint_opacity = 90
+# [glaze.puff]
+# border_width = 1
 
 # [keys]                        # replaces every default shortcut: turn on the lines you want to keep too
 # "bar.focus" = "Win+Alt+Z"
@@ -1285,6 +1301,8 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # "snap.right" = "Win+Ctrl+Alt+Right"
 # "snap.up" = "Win+Ctrl+Alt+Up"
 # "snap.down" = "Win+Ctrl+Alt+Down"
+# "media.play_pause" = "Ctrl+Alt+P"   # any command: `mochi commands` lists them all
+# "bit.clock.open" = "Win+Alt+C"       # or one of a Bit in use
 # "power.lock" = ""             # "" for no shortcut
 
 # A profile changes some settings while all its conditions hold (later profiles win):
@@ -1292,15 +1310,31 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # screens = 1                   # exactly this many screens
 # time = "09:00-17:00"          # may cross midnight
 # apps = ["code", "Teams.exe"]  # one of these apps in front
-# [profile.laptop.bar.main]     # any of [bar.*], [bit.*], [blob], [puff], [pop], [flip], [box], [spread], [snap] …
+# [profile.laptop.bar.main]     # then any table of this file but [fresh]: [bar.*], [blob], [glaze], [keys], [bit.*] …
 # edge = "bottom"
+
+# A look of your own, for `flavour` above. Tune imports and exports them as files:
+# [flavours.night]
+# description = "Dark and quiet"
+# [flavours.night.glaze]        # also bar (under every Bar), blob, puff, pop, bit and keys (which only adds shortcuts)
+# colour = "dark"
+
+# Options of a Bit: its id after "bit.". Every Bit also takes these, for what clicks on it do instead of its own:
+# a command, a link, a settings page or a command line.
+# [bit.power]
+# on_click = "bit.power.open"
+# on_right_click = "ms-settings:powersleep"
+# on_middle_click = "power.lock"
+# on_wheel_up = "https://example.com"
+# on_wheel_down = "notepad"
+# window, tray, todo, pocket, power, desktops, snap and home have no options besides.
 
 # [bit.ai]                      # add "ai" to a Bar zone; open it to sign in or turn on Auto refresh
 # period = "5h"                 # 5h | week
 
 # [bit.clock]
-# format = "HH:mm  ddd d MMM"   # Windows date and time pictures
-# on_right_click = "ms-settings:dateandtime"
+# format = "HH:mm  ddd d MMM"   # Windows' letters: H or h, mm, ss, tt, d to dddd, M to MMMM, yyyy; text in single
+#                               # quotes. Left out, as Windows writes the time and date
 
 # [bit.media]
 # bars = true                   # bars that move beside what plays
@@ -1319,18 +1353,18 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # places = ["London", "New York", "Tokyo"]   # or { name = "Ana", zone = "Lisbon" }
 
 # [bit.timers]
-# focus = "25m"
+# focus = "25m"                 # each 1m to 4h
 # short_break = "5m"
 # long_break = "15m"
-# rounds = 4
+# rounds = 4                    # focus sessions before a long break, 1 to 12
 
 # [bit.clipboard]
-# keep = 50                     # entries, not counting pinned ones
+# keep = 50                     # 1 to 500 entries, not counting pinned ones
 # secrets = "skip"              # skip | encrypt: what password managers copy
 # save = false                  # keep the history between runs, encrypted for you
 
 # [bit.pings]                   # Windows' notifications, by app, with history and quiet times
-# keep = 100                    # past notifications kept as history
+# keep = 100                    # 1 to 500 past notifications kept as history
 # save = false                  # keep the history between runs, encrypted for you
 # quiet_hours = "22:00-07:00"   # no peeks then; also none in focus sessions and fullscreen apps
 # quiet_in_focus = true
@@ -1339,7 +1373,11 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # [bit.status]                  # the Panel: quick settings
 # tiles = ["wifi", "bluetooth", "vpn", "hotspot", "airplane", "night_light", "dark", "projection", "power_mode", "keep_awake"]
 # sliders = ["volume", "microphone", "brightness"]
-# custom = []                   # e.g. [{ name = "Work VPN", glyph = "shield", on = "…", off = "…", check = "…" }]
+# custom = [{ name = "Work VPN", glyph = "shield", on = "rasdial Work", off = "rasdial Work /disconnect", check = "pwsh -File vpn-on.ps1", every = "30s" }]
+#                               # tiles of your own, none by default. `on` runs on a click, `off` on the next, `check` says
+#                               # whether it is on (its first line: on, true, 1 …) every `every`; only name and on are needed.
+#                               # glyph: bolt, shield, globe, lock, home, terminal, code, cloud, sync, link, eye, bulb,
+#                               # music, bell, flag, star, coffee, power
 
 # [bit.tasks]
 # numbers = true                # Win+1 … Win+0 bring up (or start) the first ten apps
@@ -1355,14 +1393,21 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # text = "Search"               # words beside the icon; none by default
 # query = ">"                   # what Pop starts with, e.g. ">" commands or "/" files; none by default
 
-# A Bit of your own:
+# A Bit of your own: any name after "bit.", then put that name in a Bar zone or in the Blob's bits.
+# type is custom, or one of Mochi's own Bits to have it twice with other options.
 # [bit.vpn]
 # type = "custom"
-# source = "pwsh -File vpn-status.ps1"
-# every = "30s"
-# text = "{name}"
-# icon = "E705"
-# on_click = "bit.vpn.refresh"
+# source = "pwsh -File vpn-status.ps1"   # a command whose output it shows, or instead:
+#   file = "C:\\builds\\status.txt"      # a file, or
+#   url = "https://example.com/status"   # a web address (online)
+# every = "30s"                 # how often, at least 1s; left out, only once
+# text = "{output}"             # {output}, {line1}, {line2} … or a field of JSON output, such as {name}
+# icon = "E705"                 # a Segoe Fluent Icons code or any character
+# tooltip = "{output}"
+# details = false               # true: a click lists every line; else a click runs it again
+# title = "VPN"                 # its tab's name in the Blob
+# live = false                  # true shows it in the Blob while there is some text
+# peek = false                  # true pops up in the Blob when the text changes
 "##;
 
 #[cfg(test)]

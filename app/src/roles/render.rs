@@ -68,6 +68,12 @@ pub fn run(options: RenderOptions) -> crate::Result {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    if options.bit.as_deref() == Some("tune") {
+        for path in render_tune(&measure, scale, &out)? {
+            println!("{}", path.display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     // Snap is also a Bit, drawn below like the others.
     if options.bit.as_deref() == Some("snap") {
         for path in render_zones(&theme, scale, &out)? {
@@ -77,7 +83,7 @@ pub fn run(options: RenderOptions) -> crate::Result {
     let kinds: Vec<&Kind> = match &options.bit {
         Some(name) => vec![mochi_bits::resolve::kind(name).ok_or_else(|| {
             format!(
-                "there is no Bit kind '{name}' (or 'blob', 'puff', 'pop', 'flip', 'box' or 'spread' for their looks)"
+                "there is no Bit kind '{name}' (or 'blob', 'puff', 'pop', 'flip', 'box', 'spread' or 'tune' for their looks)"
             )
         })?],
         None => KINDS.iter().collect(),
@@ -387,6 +393,28 @@ pub fn box_looks(
         .into_iter()
         .map(|(name, state)| (name, size, mochi_box::view::look(&state, size, theme, measure)))
         .collect()
+}
+
+/// Tune's sections, one picture each, as tall as what they hold.
+fn render_tune(measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
+    let theme = Theme { gap: 6.0, ..sample_theme(Scheme::Dark) };
+    let palette = theme.palette;
+    let palettes: mochi_tune::PaletteFor = Box::new(move |glaze| match glaze.colour.get_ref().as_str() {
+        "light" => sample_theme(Scheme::Light).palette,
+        _ => palette,
+    });
+    let (margin, sections) = mochi_tune::samples(palettes, &theme, measure);
+    let mut paths = Vec::new();
+    for (name, laid) in sections {
+        let (w, h) = (laid.width + 2.0 * margin, laid.height + 2.0 * margin);
+        let rect = RectF::new(0.0, 0.0, w, h);
+        let mut ops = vec![DrawOp::Fill { rect, radius: 0.0, colour: theme.palette.surface.with_alpha(255) }];
+        ops.extend(laid.ops.into_iter().map(|op| op.offset(margin, margin)));
+        let path = out.join(format!("tune-{name}@{}.png", (scale * 100.0).round()));
+        render_png(&ops, w, h, scale, None, &path)?;
+        paths.push(path);
+    }
+    Ok(paths)
 }
 
 fn render_box(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
@@ -830,7 +858,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mochi-render-box-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for scale in [1.0, 1.5, 2.0] {
-            for path in render_box(&sample_theme(Scheme::Dark), &measure, scale, &dir).unwrap() {
+            let tune = render_tune(&measure, scale, &dir).unwrap();
+            for path in render_box(&sample_theme(Scheme::Dark), &measure, scale, &dir).unwrap().into_iter().chain(tune)
+            {
                 let bytes = std::fs::read(&path).unwrap();
                 assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() > 200, "{}", path.display());
             }

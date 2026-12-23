@@ -58,7 +58,7 @@ config watch, command pipe ───────────────▶     
 |`surfaces/puff/`|`Puff` (click-through bubble window, placement in `geometry.rs`, `view::look` shared with the Blob's peek)|
 |`surfaces/blob/`|`Blob` (commands, events, tabs, peeks), `island.rs` (window, `Morph`, input region), pure `logic.rs`, `geometry.rs`, `view.rs`|
 |`bits/{home,media,calendar,timers,clipboard,pocket}/`|The Blob's Bits; `calendar/ics.rs` reads ICS feeds (`mochi_core::json` reads JSON for Custom, lyrics and Pop's browsers)|
-|`tools/tune/`|Tune, setup and uninstall windows: `kit.rs` (app window), `edits.rs` (pure mochi.toml changes, tested), `settings.rs` (sections), `setup.rs`|
+|`tools/tune/`|Tune, setup and uninstall windows: `kit.rs` (app window), `fields.rs` (every option with its name, range and default), `edits.rs` (pure mochi.toml changes, tested), `settings.rs` (state and actions), `settings/sections.rs` (what each section shows), `settings/page.rs` (layout), `setup.rs`|
 |`tools/fresh/`|`install.rs` (per-user install, Run value, uninstall), `update.rs` (signed manifest, download checks), `crash.rs` (reports, issue URL), `release.rs` (key and signing), `identity.rs` (identity package: manifest, .msix writer, register and remove)|
 | `scripts/`, `docs/` | `measure.ps1`, `uiaccess.ps1`, `release.ps1` (release build, manifest, signature); `config.md` (every option), `privacy.md` (everything that goes online or is stored), `footprint.md`, `decisions/`, `screenshots/` (README images, composed from `mochi render --scale 150`) |
 
@@ -83,6 +83,7 @@ cargo run -- render box                            # Box's looks: pins, all apps
 cargo run -- run flip.open                         # open Flip staying open (as Ctrl+Alt+Tab); Alt+Tab is the hook's
 cargo run -- run pop.open ">"                      # open Pop with a prefix (the shortcut, Alt+Space, can take focus; this cannot)
 cargo run -- run blob.peek Build finished          # drive the Blob: blob.open [id], blob.tab next, blob.close
+cargo run -- render tune                           # Tune's sections and a search, with sample settings
 cargo run -- tune                                  # the settings window; edits %APPDATA%\MochiShell\mochi.toml
 cargo run -- install | uninstall                   # REAL per-user install/uninstall of this build (HKCU, Start menu)
 cargo run -- identity                              # package identity: status; register [--package F.msix], remove, pack F
@@ -98,7 +99,7 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 - `unsafe_code = "forbid"` everywhere except `mochi-windows`, which denies `unsafe_op_in_unsafe_fn`; give each unsafe call its own block and add `// SAFETY:` notes on pointer dereferences. WinRT calls count as system calls: they belong in `mochi-windows`.
 - **Adding a Bit:** create `bits/<name>/` (`mod.rs` with `pub const KIND: Kind`, `config.rs` using `options::only/string/duration`, `logic.rs` with tests, `view.rs`), then add one entry to `KINDS`. Keep it pure: no I/O, threads or Windows calls. Return `true` from `update` only when a visible value changed. Give it a `title()` for its Blob tab; add `live()` for something running and `take_peek()` (hand each peek out once) when it has news. Give `sample()` events for `mochi render`, and document its options in `docs/config.md`.
 - **Adding a service:** add a `Need` variant if needed, a folder in `services/`, and a branch in `start()`. Run on a named thread, send the current state at once, and stop and join promptly on drop. Never block in WinRT event handlers; forward the event to the service thread.
-- **Adding a setting:** give it a default, a range or value check with a `Spanned` line, a test in `config.rs`, and a line in `docs/config.md` and `TEMPLATE`.
+- **Adding a setting:** give it a default, a range or value check with a `Spanned` line, a test in `config.rs`, a line in `docs/config.md` and `TEMPLATE`, and a `Field` in `tools/tune/fields.rs` (its tests fail when Tune or the template lacks an option).
 - Sizes are DIPs; multiply by `Monitor::scale()` or `dpi / 96` for pixels. Respect `Theme::motion`, which combines `glaze.motion` and Windows' animation setting.
 - Off means off: an unused Bit or service creates no window, thread, timer or hook; hidden Bars need no services.
 - Shared rules go in one place: keyboard focus, slider, text-field and keep-open behaviour live in `mochi_ui::controls`; the latest-state cache key is `Event::state_key`; durations parse with `mochi_core::time::parse_duration`; dates and times use `LocalTime` arithmetic in `mochi_core::time` and plain words `mochi_core::when`; COM set-up is `mochi_windows::com::Com`.
@@ -106,7 +107,7 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 - **State that outlives a run belongs to a service** (reminders, clipboard, pocket): it owns its file through `mochi_services::store` and sends the list as an event; Bits change it with named commands routed in `Controller::command`. Web fetches go through `Need::Output` with a URL, not a new service.
 - **Text fields:** `Node::input(value, placeholder, "bit.<id>.<cmd>", width).on_submit(cmd)`. The Bit keeps the text: typing runs the change command with the whole new text; surfaces handle focus, caret and keys.
 - **Online:** anything Mochi sends over the network must be off by default or follow from an address the user typed or a click, and be listed in `docs/privacy.md` (the promise is that nothing goes online unless listed there), `docs/config.md` and the decision record, in the same change.
-- **App windows (`tools/tune/kit.rs`):** implement `kit::App` (`view`, optional `sidebar`, `act` on button/field commands, `woke` for thread results). A window handler never hears events its own synchronous calls send (`WM_DESTROY` from `destroy`), so call `window::quit()` right after `destroy()`. Keep the logic that decides a mochi.toml change in pure functions with tests (`edits.rs`), and keep every section inside the window's smallest size (layout tests).
+- **App windows (`tools/tune/kit.rs`):** implement `kit::App` (`view`, optional `sidebar`, `act` on button/field commands, `woke` for thread results). A window handler never hears events its own synchronous calls send (`WM_DESTROY` from `destroy`), so call `window::quit()` right after `destroy()`. Keep the logic that decides a mochi.toml change in pure functions with tests (`edits.rs`), and keep every section inside the smallest width and the sidebar inside the smallest height (layout tests); sections scroll.
 - **Installing touches the real account.** `mochi install` writes `%LOCALAPPDATA%\Programs\MochiShell`, Start menu shortcuts and HKCU keys; test install logic against a temp folder and a test registry key, and uninstall after any desktop check.
 
 ## Important Files

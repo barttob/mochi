@@ -1,9 +1,12 @@
 //! Mochi Tune: the settings window (its own process, `mochi tune`), and the setup and uninstall windows.
 
 mod edits;
+mod fields;
 mod kit;
 mod settings;
 mod setup;
+
+pub use settings::{PaletteFor, samples};
 
 use std::path::PathBuf;
 
@@ -12,8 +15,8 @@ use mochi_windows::toplevel;
 
 use crate::kit::Spec;
 
-// Every section and step fits the smallest size too (see the layout tests), so nothing is ever cut.
-const TUNE: Spec = Spec { title: "Mochi Tune", width: 860.0, height: 610.0, min_width: 720.0, min_height: 600.0 };
+// Tune's sections scroll; its sidebar and the setup's steps fit the smallest size too (see the layout tests).
+const TUNE: Spec = Spec { title: "Mochi Tune", width: 980.0, height: 720.0, min_width: 780.0, min_height: 600.0 };
 const SETUP: Spec =
     Spec { title: "Install Mochi Shell", width: 520.0, height: 300.0, min_width: 520.0, min_height: 260.0 };
 const UNINSTALL: Spec =
@@ -21,12 +24,12 @@ const UNINSTALL: Spec =
 
 /// Runs the settings window for `config` (mochi.toml) until it is closed. A second Tune brings the first to the
 /// front instead.
-pub fn run_tune(config: PathBuf, mut theme: Theme, palette: settings::PaletteFor) -> Result<(), String> {
+pub fn run_tune(config: PathBuf, mut theme: Theme, palette: PaletteFor) -> Result<(), String> {
     if let Some(open) = toplevel::find_by_title(TUNE.title) {
         toplevel::bring_to_front(open);
         return Ok(());
     }
-    // Keep Tune's fixed sidebar and segmented controls usable even at the shell's largest text and gaps.
+    // Keep Tune's fixed sidebar and rows usable even at the shell's largest text and gaps.
     theme.font_size = theme.font_size.min(13.0);
     theme.gap = theme.gap.min(6.0);
     kit::run(&TUNE, theme, settings::Settings::new(config, mochi_windows::locale::names(), palette))

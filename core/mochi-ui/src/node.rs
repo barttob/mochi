@@ -168,6 +168,12 @@ pub enum Node {
         /// Accent-filled instead of plain.
         filled: bool,
     },
+    /// An on/off switch; pressing it runs `action`.
+    Switch {
+        on: bool,
+        action: Action,
+        label: String,
+    },
     /// A horizontal slider; changing it runs `command` with the new value (0 to 1) as argument.
     Slider {
         value: f32,
@@ -324,6 +330,7 @@ impl Node {
             Node::Group { content, style } => Node::Group { content: Box::new(content.inert()), style },
             Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.inert(),
             Node::Slider { value, width, .. } => Node::Progress { value, width, tone: Tone::Normal },
+            Node::Switch { on, .. } => Node::text(if on { "On" } else { "Off" }).into(),
             Node::Input { value, placeholder, width, .. } => {
                 let empty = value.is_empty();
                 Node::text(if empty { placeholder } else { value })
@@ -359,7 +366,7 @@ impl Node {
     pub fn actions(&self) -> Vec<Action> {
         let mut out = Vec::new();
         self.visit(&mut |node| match node {
-            Node::Button { action, .. } => out.push(action.clone()),
+            Node::Button { action, .. } | Node::Switch { action, .. } => out.push(action.clone()),
             Node::List(items) => out.extend(items.iter().filter_map(|i| i.action.clone())),
             Node::Slider { command, .. } => out.push(Action::command(command.clone())),
             Node::Input { on_change, on_submit, .. } => {

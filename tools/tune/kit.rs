@@ -20,6 +20,8 @@ pub(crate) const PAD: f32 = 20.0;
 const SIDEBAR_GAP: f32 = 36.0;
 /// The widest the sidebar may be, DIPs.
 const SIDEBAR_WIDTH: f32 = 180.0;
+/// Between the content and the footer's text, DIPs.
+const FOOTER_GAP: f32 = 14.0;
 /// About what a Windows 11 caption and frame add to the content, DIPs.
 const FRAME: (f32, f32) = (16.0, 40.0);
 /// How far the pointer moves with the button down before an item is being dragged, DIPs.
@@ -46,7 +48,8 @@ pub(crate) enum Flow {
 
 /// Where navigation should put the keyboard after a change of page.
 pub(crate) enum Focus {
-    Field(&'static str),
+    /// The text field with this `on_change`.
+    Field(String),
     Content,
     Top,
 }
@@ -58,6 +61,11 @@ pub(crate) trait App {
 
     /// What goes in a column on the left, laid out at its own height.
     fn sidebar(&self) -> Option<Node> {
+        None
+    }
+
+    /// A message kept in sight below the content, however far that is scrolled; nothing in it can be pressed.
+    fn footer(&self) -> Option<Node> {
         None
     }
 
@@ -114,6 +122,8 @@ pub(crate) struct Spec {
 #[derive(Default)]
 pub(crate) struct Scroll {
     first_op: usize,
+    /// Past the last operation that scrolls: the footer's follow.
+    end_op: usize,
     first_hit: usize,
     top: f32,
     height: f32,
@@ -132,7 +142,7 @@ impl Scroll {
             return false;
         }
         self.top = top;
-        for op in &mut laid.ops[self.first_op..] {
+        for op in &mut laid.ops[self.first_op..self.end_op] {
             let rect = match op {
                 DrawOp::Text { rect, .. }
                 | DrawOp::Fill { rect, .. }
@@ -167,7 +177,7 @@ impl Scroll {
 pub(crate) fn lay_out(app: &dyn App, width: f32, height: f32, theme: &Theme, measure: &dyn Measure) -> (Laid, Scroll) {
     let Some(sidebar) = app.sidebar() else {
         let laid = app.body(width, theme, measure);
-        let scroll = Scroll { height: laid.height, viewport: height, ..Scroll::default() };
+        let scroll = Scroll { end_op: laid.ops.len(), height: laid.height, viewport: height, ..Scroll::default() };
         return (laid, scroll);
     };
     let mut laid = layout(&sidebar, SIDEBAR_WIDTH, theme, measure);
@@ -179,18 +189,30 @@ pub(crate) fn lay_out(app: &dyn App, width: f32, height: f32, theme: &Theme, mea
     laid.ops.insert(0, DrawOp::Fill { rect, radius: 0.0, colour });
     let rule = RectF::new(edge, -PAD, 1.0, rect.h);
     laid.ops.push(DrawOp::Fill { rect: rule, radius: 0.0, colour: theme.palette.border });
-    let scroll = Scroll {
+    let footer = app.footer().map(|node| layout(&node, (width - x).max(0.0), theme, measure));
+    let viewport = footer.as_ref().map_or(height, |footer| height - footer.height - FOOTER_GAP);
+    let mut scroll = Scroll {
         first_op: laid.ops.len(),
+        end_op: 0,
         first_hit: laid.hits.len(),
         top: 0.0,
         height: body.height,
-        viewport: height,
+        viewport,
     };
     laid.ops.extend(body.ops.into_iter().map(|op| op.offset(x, 0.0)));
     laid.hits.extend(body.hits.into_iter().map(|mut hit| {
         hit.rect = hit.rect.offset(x, 0.0);
         hit
     }));
+    scroll.end_op = laid.ops.len();
+    if let Some(footer) = footer {
+        // Covers what scrolls under it.
+        let rect = RectF::new(edge + 1.0, viewport, width - edge + PAD, height - viewport + PAD);
+        laid.ops.push(DrawOp::Fill { rect, radius: 0.0, colour: theme.palette.surface.with_alpha(255) });
+        let rule = RectF::new(rect.x, rect.y, rect.w, 1.0);
+        laid.ops.push(DrawOp::Fill { rect: rule, radius: 0.0, colour: theme.palette.border });
+        laid.ops.extend(footer.ops.into_iter().map(|op| op.offset(x, viewport + FOOTER_GAP)));
+    }
     laid.width = x + body.width;
     laid.height = laid.height.max(body.height);
     (laid, scroll)
@@ -342,7 +364,7 @@ impl<A: App> Kit<A> {
             Some(Focus::Field(field)) => laid
                 .hits
                 .iter()
-                .position(|h| matches!(&h.target, HitTarget::Input { on_change, .. } if on_change == field)),
+                .position(|h| matches!(&h.target, HitTarget::Input { on_change, .. } if *on_change == field)),
             Some(Focus::Content) => (scroll.first_hit < laid.hits.len()).then_some(scroll.first_hit).or(focus),
             Some(Focus::Top) => focus.filter(|&i| i < scroll.first_hit),
             None => {
@@ -459,7 +481,12 @@ impl<A: App> Kit<A> {
 
     fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
         let s = self.scale();
-        self.laid.hit_at(x as f32 / s - PAD, y as f32 / s - PAD).map(|(i, _)| i)
+        let (x, y) = (x as f32 / s - PAD, y as f32 / s - PAD);
+        // What scrolled under the footer is out of reach; the sidebar is not.
+        let shown = |i: &usize| {
+            *i < self.scroll.first_hit || y < self.scroll.viewport || self.scroll.end_op == self.laid.ops.len()
+        };
+        self.laid.hit_at(x, y).map(|(i, _)| i).filter(shown)
     }
 
     fn act(&mut self, action: Option<Action>) -> Flow {

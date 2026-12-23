@@ -145,6 +145,17 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             hits.extend(inner.hits.into_iter().map(|h| offset_hit(h, dx, dy)));
             Laid { width, height, ops, hits }
         }
+        Node::Switch { on, action, label } => {
+            let p = &ctx.theme.palette;
+            let rect = RectF::new(0.0, 0.0, 38.0, 20.0);
+            let (track, knob, x) =
+                if *on { (p.accent, p.on_accent, rect.w - 17.0) } else { (p.text_muted.with_alpha(70), p.text, 3.0) };
+            let knob = DrawOp::Fill { rect: RectF::new(x, 3.0, 14.0, 14.0), radius: 7.0, colour: knob };
+            let ops = vec![DrawOp::Fill { rect, radius: 10.0, colour: track }, knob];
+            let target = HitTarget::Action(action.clone());
+            let hits = vec![Hit { rect, target, label: label.clone(), drag: None }];
+            Laid { width: rect.w, height: rect.h, ops, hits }
+        }
         Node::Slider { value, command, label, width, duration_ms } => {
             let width = width.min(max_width);
             let value = value.clamp(0.0, 1.0);

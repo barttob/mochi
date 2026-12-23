@@ -31,7 +31,8 @@ roles:
   render [BIT]       draw Bits with sample data into PNG files (all of them by default);
                      `render blob` draws the Blob's looks, `render puff` Puff's pop-ups,
                      `render pop` Pop's looks, `render flip` Flip's, `render box` Box's,
-                     `render spread` Spread's, `render snap` Snap's zones
+                     `render spread` Spread's, `render snap` Snap's zones,
+                     `render tune` Tune's sections
       --open             draw the open look instead of the pill
       --out DIR          where to write (default target\\render)
       --scale PERCENT    100, 150, 200 ... (default 100)

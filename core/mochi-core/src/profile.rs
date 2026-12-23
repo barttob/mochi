@@ -297,7 +297,7 @@ pub(crate) fn key_text(key: &str) -> String {
 }
 
 /// A value on one line: arrays inline, and tables inside them as inline tables.
-fn value_text(value: &Value) -> String {
+pub fn value_text(value: &Value) -> String {
     match value {
         Value::String(text) => string(text),
         Value::Integer(n) => n.to_string(),
