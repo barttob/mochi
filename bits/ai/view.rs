@@ -14,7 +14,8 @@ pub fn closed([codex, claude]: [Shown; 2], period: Period) -> Node {
         children: vec![Node::Mark { mark, size: TextSize::Body }, Node::text(sub.value(period)).bold().into()],
         gap: Some(5.0),
     };
-    Node::row([label(Mark::OpenAi, codex), label(Mark::Claude, claude)])
+    // Well over the gap inside a label, so each percentage reads with its own mark.
+    Node::Row { children: vec![label(Mark::OpenAi, codex), label(Mark::Claude, claude)], gap: Some(14.0) }
 }
 
 const WIDTH: f32 = 324.0;
