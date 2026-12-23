@@ -40,7 +40,7 @@ use mochi_windows::paint::Painter;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{self, Waker, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{
-    clipboard, colours, desktops, hotkey, keyboard, locale, monitors, power, process, shell, system, tasks,
+    clipboard, colours, desktops, hotkey, keyboard, locale, monitors, power, process, shell, system, taskbar, tasks,
 };
 
 use crate::args::ShellOptions;
@@ -57,6 +57,11 @@ const FRESH_TIMER: usize = 4;
 const FRESH_EVERY_MS: u32 = 3 * 60 * 60 * 1000;
 /// Fires when a profile's time starts or ends.
 const PROFILE_TIMER: usize = 5;
+/// Checks a few times that Windows still keeps the Bars' space, after a start, a change of settings (the work area is
+/// one) and a new taskbar: a restarted Explorer knows no Bars and needs a while.
+const SPACE_TIMER: usize = 6;
+const SPACE_EVERY_MS: u32 = 2000;
+const SPACE_CHECKS: u32 = 15;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct Controller {
@@ -103,6 +108,10 @@ struct Controller {
     /// The active profiles together do not work; the settings shown are older.
     profile_problem: Option<String>,
     shortcut_problem: Option<String>,
+    /// How many times `SPACE_TIMER` still looks; 0 while it is off.
+    space_checks: u32,
+    /// The broadcast that says Explorer has a new taskbar.
+    taskbar_created: u32,
     ready: bool,
 }
 
@@ -184,6 +193,8 @@ pub fn run(options: ShellOptions) -> crate::Result {
         config_problem: None,
         profile_problem: None,
         shortcut_problem: None,
+        space_checks: 0,
+        taskbar_created: taskbar::created_message(),
         ready: false,
     };
     *slot.borrow_mut() = Some(controller);
@@ -222,6 +233,16 @@ impl Controller {
             WindowEvent::SettingChanged | WindowEvent::Timer(RETHEME_TIMER) => {
                 window.kill_timer(RETHEME_TIMER);
                 self.retheme(true);
+                self.watch_space();
+            }
+            WindowEvent::Broadcast(message) if message == self.taskbar_created => self.watch_space(),
+            WindowEvent::Timer(SPACE_TIMER) => {
+                self.space_checks = self.space_checks.saturating_sub(1);
+                if self.space_checks == 0 {
+                    window.kill_timer(SPACE_TIMER);
+                }
+                self.host.keep_space();
+                self.wake();
             }
             WindowEvent::DisplayChanged => window.set_timer(SCREENS_TIMER, 500),
             WindowEvent::TimeChanged => {
@@ -254,6 +275,11 @@ impl Controller {
             WindowEvent::Timer(FRESH_TIMER) => self.check_updates(false),
             _ => {}
         }
+    }
+
+    fn watch_space(&mut self) {
+        self.space_checks = SPACE_CHECKS;
+        self.window.set_timer(SPACE_TIMER, SPACE_EVERY_MS);
     }
 
     /// Handles everything that has come in, then starts or stops services to match what is on screen.
@@ -407,6 +433,7 @@ impl Controller {
         self.update_notice();
         if !self.ready {
             self.ready = true;
+            self.watch_space();
             let _ = composition::wait_for_frame();
             println!("ready startup_ms={}", process::uptime_ms());
             self.tell_about_crashes();

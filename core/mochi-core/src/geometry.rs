@@ -21,6 +21,11 @@ impl Rect {
     pub const fn bottom(&self) -> i32 {
         self.y + self.height
     }
+
+    /// Whether the two share any area; touching edges do not.
+    pub const fn overlaps(&self, other: &Self) -> bool {
+        self.x < other.right() && other.x < self.right() && self.y < other.bottom() && other.y < self.bottom()
+    }
 }
 
 /// The Blob's horizontal anchor, in a Bar or at a screen edge. Physical pixels.
@@ -36,4 +41,17 @@ pub struct Slot {
     pub edge: crate::config::Edge,
     /// Physical pixels per DIP on that screen.
     pub scale: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Rect;
+
+    #[test]
+    fn a_strip_overlaps_only_a_work_area_that_covers_it() {
+        let strip = Rect::new(0, 0, 3440, 36);
+        assert!(strip.overlaps(&Rect::new(0, 0, 3440, 1440)), "nothing is kept free");
+        assert!(!strip.overlaps(&Rect::new(0, 36, 3440, 1404)), "they only touch");
+        assert!(!strip.overlaps(&Rect::new(-1440, -634, 1440, 2560)), "another screen");
+    }
 }

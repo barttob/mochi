@@ -81,6 +81,11 @@ pub fn show() {
     }
 }
 
+/// The id of `WindowEvent::Broadcast` when Explorer has made its taskbar, or one like it was made.
+pub fn created_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }
+}
+
 /// Keeps the taskbar hidden while it lives: hides it again whenever Explorer shows it, including after Explorer
 /// restarts. Needs the creating thread's message loop. Dropping it stops watching but does not show the taskbar.
 pub struct Keeper {
@@ -91,7 +96,7 @@ pub struct Keeper {
 impl Keeper {
     pub fn start() -> crate::Result<Self> {
         let hook = Rc::new(Cell::new(watch_explorer()));
-        let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+        let taskbar_created = created_message();
         let handler_hook = hook.clone();
         let spec = WindowSpec { title: "Mochi taskbar keeper", kind: WindowKind::Hidden, rect: Rect::default() };
         let window = Window::create(&spec, move |_, event| {

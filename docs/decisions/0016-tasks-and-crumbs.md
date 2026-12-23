@@ -10,6 +10,9 @@
     when Mochi stops.
   - It raises itself again after `TaskbarCreated`, after a change of the window in front, and once a second while
     Explorer's taskbar exists.
+  - The Bars' own `SHAppBarMessage` calls reach it too. Windows puts their rectangle in memory shared with the taskbar's
+    process, which is then Mochi itself, so Explorer would get a pointer it cannot read, answer that all is well and keep
+    no space. Those calls get a block of Explorer's own, and its answer is copied back (`own_app_bar`).
   - One window serves the whole process: the Tasks service (progress, badges) and the Tray service (icons) share it.
     The last one to drop it destroys it and broadcasts `TaskbarCreated`, so apps give their icons back to Explorer.
 - **Tasks** (`services/tasks/`, `bits/tasks/`):

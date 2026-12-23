@@ -169,6 +169,17 @@ impl Host {
         self.with(Inner::rebuild);
     }
 
+    /// Makes the Bars again when Explorer has lost them or their space, as when it starts again.
+    pub fn keep_space(&self) {
+        self.with(|inner| {
+            let monitors = monitors::all();
+            let work = |bar: &Bar| monitors.iter().find(|m| m.name == bar.monitor.name).map(|m| m.work);
+            if inner.bars.iter().any(|bar| work(bar).is_some_and(|work| bar.lost_space(work))) {
+                inner.rebuild();
+            }
+        });
+    }
+
     pub fn set_theme(&self, theme: Theme) {
         self.with(|inner| {
             inner.theme = theme;

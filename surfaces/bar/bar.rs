@@ -280,7 +280,10 @@ pub(crate) struct Bar {
     pub monitor: Monitor,
     pub config: BarConfig,
     window: Window,
+    /// None until Explorer takes the registration.
     appbar: Option<AppBar>,
+    /// The strip Explorer granted, for a Bar that keeps windows off it.
+    strip: Option<Rect>,
     layer: Layer,
     surface: Surface,
     panels: Vec<Panel>,
@@ -356,7 +359,8 @@ impl Bar {
         }
         let spec = WindowSpec { title: "Mochi Bar", kind: WindowKind::Overlay, rect: monitor.rect };
         let window = Window::create(&spec, env.handler(Target::Bar(id)))?;
-        let appbar = AppBar::register(&window)?;
+        // Explorer may be too busy at sign-in; `Host::keep_space` tries again.
+        let appbar = AppBar::register(&window).ok();
         let layer = Layer::attach(&env.compositor, &window)?;
         let surface = env.painter.surface(1, 1)?;
         layer.add_surface(&surface, 0.0, 0.0)?;
@@ -365,7 +369,8 @@ impl Bar {
             monitor,
             config,
             window,
-            appbar: Some(appbar),
+            appbar,
+            strip: None,
             layer,
             surface,
             panels: Vec::new(),
@@ -404,12 +409,21 @@ impl Bar {
         let strip = if self.config.reserve
             && let Some(appbar) = &self.appbar
         {
-            appbar.reserve(edge, self.monitor.rect, thickness + margin)
+            let strip = appbar.reserve(edge, self.monitor.rect, thickness + margin);
+            self.strip = Some(strip);
+            strip
         } else {
+            self.strip = None;
             geometry::strip(self.monitor.work, edge, thickness + margin)
         };
         let max_width = (self.config.max_width.get_ref() * scale).round() as i32;
         self.window.set_rect(geometry::bar_rect(strip, edge, margin, max_width))
+    }
+
+    /// Whether Explorer does not have the Bar or its strip, as after it started again: `work` is the work area of the
+    /// Bar's screen now.
+    pub fn lost_space(&self, work: Rect) -> bool {
+        self.appbar.is_none() || self.config.reserve && self.strip.is_none_or(|strip| strip.overlaps(&work))
     }
 
     pub fn visible(&self) -> bool {

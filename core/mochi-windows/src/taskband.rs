@@ -27,7 +27,9 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
-use windows::Win32::UI::Shell::{SHLockShared, SHUnlockShared};
+use windows::Win32::UI::Shell::{
+    ABM_GETTASKBARPOS, ABM_QUERYPOS, ABM_SETPOS, SHAllocShared, SHFreeShared, SHLockShared, SHUnlockShared,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     EVENT_SYSTEM_FOREGROUND, FindWindowExW, FindWindowW, GetMessageW, GetPropW, GetWindowThreadProcessId,
@@ -69,7 +71,9 @@ const TASKBAND_PROPERTY: PCWSTR = w!("TaskbandHWND");
 /// The property that marks Mochi's taskbar window, in any process.
 const MOCHI_PROPERTY: PCWSTR = w!("MochiTaskband");
 
-/// `WM_COPYDATA` from `Shell_NotifyIcon` (0 is `SHAppBarMessage`).
+/// `WM_COPYDATA` from `SHAppBarMessage`.
+const APP_BAR_DATA: usize = 0;
+/// `WM_COPYDATA` from `Shell_NotifyIcon`.
 const NOTIFY_ICON_DATA: usize = 1;
 /// `WM_COPYDATA` from `Shell_NotifyIconGetRect`, sent for the icon's size, then its corner. Explorer answers 0 or -1
 /// when it does not show the icon.
@@ -506,11 +510,59 @@ fn copy_data(wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         fan_out(|| TaskbandNews::Icon(message.owned_copy()));
         return LRESULT(accepted.into());
     }
-    // App bars (Mochi's own Bars too), icon positions and anything else are Explorer's to answer.
+    if copy.dwData == APP_BAR_DATA
+        && is_own(wparam.0 as isize)
+        && let Some(answer) = own_app_bar(data, wparam)
+    {
+        return answer;
+    }
+    // Other app bars, icon positions and anything else are Explorer's to answer.
     let answer = forward(explorer(), WM_COPYDATA, wparam, lparam).unwrap_or_default();
     if copy.dwData == ICON_RECT_DATA && matches!(answer.0 as i32, 0 | -1) {
         return LRESULT(tray::locate(data).unwrap_or_default());
     }
+    answer
+}
+
+/// Passes on what a Bar of this process sends with a rectangle in it. `SHAppBarMessage` puts that in memory shared with
+/// the taskbar's process; as that is this one, it is only a pointer here. Explorer cannot read it, yet answers that all is
+/// well, and gives the Bar no space. So Explorer gets a block of its own, and what it writes there is copied back.
+/// None when there is no such block, or it cannot be shared.
+fn own_app_bar(data: &[u8], wparam: WPARAM) -> Option<LRESULT> {
+    /// Offsets in the data, and its size: an `APPBARDATA` of 40 bytes, the message, then the block and its process.
+    const MESSAGE: usize = 40;
+    const BLOCK: usize = 48;
+    const PROCESS: usize = 56;
+    const SIZE: usize = 64;
+    let mut data: [u8; SIZE] = data.try_into().ok()?;
+    let message = u32::from_le_bytes(data[MESSAGE..MESSAGE + 4].try_into().ok()?);
+    let block = usize::from_le_bytes(data[BLOCK..PROCESS].try_into().ok()?);
+    if !matches!(message, ABM_QUERYPOS | ABM_SETPOS | ABM_GETTASKBARPOS) || block == 0 {
+        return None;
+    }
+    let to = explorer()?;
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(to, Some(&mut pid)) };
+    let own = unsafe { SHLockShared(HANDLE(block as *mut _), GetCurrentProcessId()) };
+    if own.is_null() {
+        return None;
+    }
+    let shared = unsafe { SHAllocShared(Some(own), MESSAGE as u32, pid) };
+    let mut answer = None;
+    if !shared.is_invalid() {
+        data[BLOCK..PROCESS].copy_from_slice(&(shared.0 as usize).to_le_bytes());
+        data[PROCESS..PROCESS + 4].copy_from_slice(&pid.to_le_bytes());
+        let copy = COPYDATASTRUCT { dwData: APP_BAR_DATA, cbData: SIZE as u32, lpData: data.as_mut_ptr().cast() };
+        answer = forward(Some(to), WM_COPYDATA, wparam, LPARAM(&raw const copy as isize));
+        let theirs = unsafe { SHLockShared(shared, pid) };
+        if !theirs.is_null() {
+            // SAFETY: both blocks hold the 40 bytes of an APPBARDATA, and stay locked until after the copy.
+            unsafe { std::ptr::copy_nonoverlapping(theirs.cast::<u8>(), own.cast::<u8>(), MESSAGE) };
+            let _ = unsafe { SHUnlockShared(theirs) };
+        }
+        let _ = unsafe { SHFreeShared(shared, pid) };
+    }
+    let _ = unsafe { SHUnlockShared(own) };
     answer
 }
 
@@ -633,6 +685,38 @@ mod tests {
         assert!(first_tray().is_some_and(is_mochis), "on again with a holder makes a new one");
         drop(second);
         assert!(first_tray().is_none_or(|tray| !is_mochis(tray)));
+    }
+
+    #[test]
+    fn a_bar_of_this_process_gets_its_space() {
+        use crate::appbar::AppBar;
+        use crate::monitors;
+        use mochi_core::config::Edge;
+        let _serial = lock(&TEST_LOCK);
+        if explorer_tray().is_none() || monitors::all().is_empty() {
+            return;
+        }
+        let band = Taskband::acquire(|_| {}).expect("the taskband");
+        let spec = window::WindowSpec {
+            title: "Mochi test bar",
+            kind: window::WindowKind::Hidden,
+            rect: mochi_core::geometry::Rect::default(),
+        };
+        let bar_window = window::Window::create(&spec, |_, _| {}).unwrap();
+        // More than once: the first message can still reach Explorer by itself.
+        for _ in 0..3 {
+            let before = monitors::all().remove(0);
+            let bar = AppBar::register(&bar_window).expect("Explorer lists it");
+            let strip = bar.reserve(Edge::Bottom, before.rect, 12);
+            std::thread::sleep(Duration::from_millis(400));
+            let work = monitors::all().remove(0).work;
+            assert!(!strip.overlaps(&work), "{strip:?} is kept free of {work:?}");
+            drop(bar);
+            std::thread::sleep(Duration::from_millis(400));
+            assert_eq!(monitors::all().remove(0).work, before.work, "and given back");
+        }
+        bar_window.destroy();
+        drop(band);
     }
 
     #[test]

@@ -29,6 +29,8 @@ config watch, command pipe ─▶ channel ─┤  wake
   taskbar's, so the two stack. Every Bar hears `ABN_FULLSCREENAPP` and hides when the window in front covers its
   screen. A floating Bar with a transparent rail sets its window region to its pills, so clicks between pills reach
   the windows below. This is phase 0's open point (0002) solved for the Bar.
+  A restarted Explorer knows no Bars, so for 30 s after a start, a change of settings and `TaskbarCreated`, the shell
+  looks every 2 s whether the work area leaves the strips free, and makes the Bars again when it does not.
 - **Commands:** every action has a name (`mochi commands`). A click, a `[keys]` shortcut (RegisterHotKey) and
   `mochi run` over the local pipe all lead to the same code.
 - **Single instance:** the command pipe is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a second shell refuses
