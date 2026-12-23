@@ -60,8 +60,8 @@ config watch, command pipe ───────────────▶     
 |`bits/{home,media,calendar,timers,clipboard,pocket}/`|The Blob's Bits; `calendar/ics.rs` reads ICS feeds (`mochi_core::json` reads JSON for Custom, lyrics and Pop's browsers)|
 |`tools/tune/`|Tune, setup and uninstall windows: `kit.rs` (app window), `fields.rs` (every option with its name, range and default), `edits.rs` (pure mochi.toml changes, tested), `settings.rs` (state and actions), `settings/sections.rs` (what each section shows), `settings/page.rs` (layout), `setup.rs`|
 |`tools/fresh/`|`install.rs` (per-user install, Run value, uninstall), `update.rs` (signed manifest, download checks), `crash.rs` (reports, issue URL), `release.rs` (key and signing), `identity.rs` (identity package: manifest, .msix writer, register and remove)|
-|`assets/`|`make.py` draws the logo and icon (`brand/`), makes the embedded fonts (`fonts/`) and prints `Mark::Mochi`; run it with `uv run assets/make.py`, never edit its output|
-| `scripts/`, `docs/` | `measure.ps1`, `uiaccess.ps1`, `release.ps1` (release build, manifest, signature); `config.md` (every option), `privacy.md` (everything that goes online or is stored), `footprint.md`, `decisions/`, `screenshots/` (README images, composed from `mochi render --scale 150`) |
+|`assets/`|`make.py` draws the logo and icon (`brand/`), makes the embedded fonts (`fonts/`) and prints `Mark::Mochi`; run it with `uv run assets/make.py`, never edit its output. `screenshots.py` makes the README's pictures the same way|
+| `scripts/`, `docs/` | `measure.ps1`, `uiaccess.ps1`, `release.ps1` (release build, manifest, signature); `config.md` (every option), `privacy.md` (everything that goes online or is stored), `footprint.md`, `decisions/`, `screenshots/` (README images, made by `assets/screenshots.py` from `mochi render --scale 150`)|
 
 ## Development Commands
 
