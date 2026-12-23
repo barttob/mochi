@@ -18,9 +18,12 @@
 - **`app/build.rs` writes the icon's resource file itself.** The format is a few headers, and it saves a dependency and
   the need for Windows' resource compiler.
 - **The flavour `sakura` no longer sets a font** (0021), so that it keeps Mochi's.
+- **The identity package's version goes up when its contents change** (1.0.1.0 with the picture), since an install keeps
+  a package of the same version.
 
 ## Limits
 
 - Fredoka lacks Cyrillic, Greek and many accented letters (`ą`, `ź`). A heading with a letter it lacks is in Nunito Sans
   as a whole, rather than in two fonts within a word.
-- The identity package (0019) still carries no picture, so Windows' notification settings may show none for it.
+- The identity package (0019) carries the picture for Windows' notification settings, but only a release signed with a
+  certificate the PC trusts registers it; other builds show there without it.

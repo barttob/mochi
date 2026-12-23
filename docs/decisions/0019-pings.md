@@ -15,9 +15,9 @@
     are kept, matched across runs by app, Windows id and arrival time. With `save` the history is kept in
     `pings.bin`, encrypted for the user (DPAPI); rules (`quiet`, `hide`) always in `pings.txt`.
 - **A small identity package** (`tools/fresh/identity.rs`): a package with external location named
-  `MochiShell.Identity`, holding only its manifest (capabilities `runFullTrust`, `unvirtualizedResources`,
-  `userNotificationListener`; `AppListEntry="none"`), and an `<msix>` element in mochi.exe's manifest that ties the
-  exe to it.
+  `MochiShell.Identity`, holding only Mochi's picture (0033) and its manifest (capabilities `runFullTrust`,
+  `unvirtualizedResources`, `userNotificationListener`; `AppListEntry="none"`), and an `<msix>` element in
+  mochi.exe's manifest that ties the exe to it.
   - Mochi writes the .msix itself (a plain ZIP with stored entries, its block map and content types), so building
     one needs no SDK: `mochi identity pack FILE`.
   - `scripts/release.ps1 -Certificate <thumbprint>` builds with the certificate's subject as publisher

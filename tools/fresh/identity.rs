@@ -11,8 +11,9 @@ use mochi_windows::identity::{self, Registered};
 pub const NAME: &str = "MochiShell.Identity";
 /// The one application in the package; `app/mochi.manifest` names the same one.
 pub const APPLICATION: &str = "Mochi";
-/// The package's version, which never changes: the package only lends identity, so there is nothing to update.
-pub const VERSION: [u16; 4] = [1, 0, 0, 0];
+/// The package's version. Raise it with every change to what the package holds: the same version is left as it is
+/// where it is registered.
+pub const VERSION: [u16; 4] = [1, 0, 1, 0];
 /// The publisher of a build made without `MOCHI_IDENTITY_PUBLISHER`. Not the OID publisher Windows wants for unsigned
 /// packages: Windows will not start an exe whose manifest names that publisher, so identity always needs a signature.
 pub const DEFAULT_PUBLISHER: &str = "CN=Mochi Shell";
@@ -29,6 +30,9 @@ static SIGNED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/identity.msix")
 const MANIFEST: &str = "AppxManifest.xml";
 const BLOCK_MAP: &str = "AppxBlockMap.xml";
 const CONTENT_TYPES: &str = "[Content_Types].xml";
+/// Mochi's picture, which Windows shows beside its name. The manifest and block map write `\` for the `/` of the ZIP.
+const PICTURE: &str = "Assets/Mochi.png";
+static PICTURE_DATA: &[u8] = include_bytes!("../../assets/brand/mochi.png");
 /// The block map hashes files in blocks of this size.
 const BLOCK: usize = 64 * 1024;
 /// The size of a ZIP local file header before its file name.
@@ -197,8 +201,7 @@ pub fn version_text(version: [u16; 4]) -> String {
 }
 
 /// The package manifest: identity for `mochi.exe` in the external folder, with the capabilities Pings needs.
-/// Microsoft: the logo paths of a package with external location need not resolve, so the package holds nothing
-/// else.
+/// Its logos are all `PICTURE`, which Windows scales.
 pub fn manifest(publisher: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
@@ -233,34 +236,39 @@ pub fn manifest(publisher: &str) -> String {
     )
 }
 
-/// The unsigned `.msix` for `publisher`: a ZIP of the manifest, its block map and the content types, all stored.
+/// The unsigned `.msix` for `publisher`: a ZIP of the manifest, the picture, their block map and the content types,
+/// all stored.
 pub fn package(publisher: &str) -> Vec<u8> {
     let manifest = manifest(publisher);
-    let block_map = block_map(MANIFEST, manifest.as_bytes());
+    let block_map = block_map(&[(MANIFEST, manifest.as_bytes()), (PICTURE, PICTURE_DATA)]);
     zip(&[
         (MANIFEST, manifest.as_bytes()),
+        (PICTURE, PICTURE_DATA),
         (BLOCK_MAP, block_map.as_bytes()),
         (CONTENT_TYPES, content_types().as_bytes()),
     ])
 }
 
-/// The block map of one stored file: SHA-256 of each 64 KiB block. Blocks of stored files carry no Size.
-fn block_map(name: &str, data: &[u8]) -> String {
+/// The block map of stored files: SHA-256 of each 64 KiB block. Blocks of stored files carry no Size.
+fn block_map(files: &[(&str, &[u8])]) -> String {
     let mut map = String::from(concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="no"?>"#,
         "\n",
         r#"<BlockMap xmlns="http://schemas.microsoft.com/appx/2010/blockmap" HashMethod="http://www.w3.org/2001/04/xmlenc#sha256">"#
     ));
-    map.push_str(&format!(
-        r#"<File Name="{}" Size="{}" LfhSize="{}">"#,
-        escape(name),
-        data.len(),
-        LOCAL_HEADER + name.len()
-    ));
-    for block in data.chunks(BLOCK) {
-        map.push_str(&format!(r#"<Block Hash="{}"/>"#, base64(&sha256(block))));
+    for (name, data) in files {
+        map.push_str(&format!(
+            r#"<File Name="{}" Size="{}" LfhSize="{}">"#,
+            escape(&name.replace('/', "\\")),
+            data.len(),
+            LOCAL_HEADER + name.len()
+        ));
+        for block in data.chunks(BLOCK) {
+            map.push_str(&format!(r#"<Block Hash="{}"/>"#, base64(&sha256(block))));
+        }
+        map.push_str("</File>");
     }
-    map.push_str("</File></BlockMap>");
+    map.push_str("</BlockMap>");
     map
 }
 
@@ -269,6 +277,7 @@ fn content_types() -> &'static str {
         r#"<?xml version="1.0" encoding="UTF-8"?>"#,
         r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
         r#"<Default Extension="xml" ContentType="application/vnd.ms-appx.manifest+xml"/>"#,
+        r#"<Default Extension="png" ContentType="image/png"/>"#,
         r#"<Override PartName="/AppxBlockMap.xml" ContentType="application/vnd.ms-appx.blockmap+xml"/>"#,
         "</Types>"
     )
@@ -426,7 +435,11 @@ mod tests {
             Some("CN=Tom &amp; &quot;Jerry&quot;, O=Cats &lt;Inc&gt;")
         );
         assert_eq!(attribute(&manifest, "Identity", "Name"), Some(NAME));
-        assert_eq!(attribute(&manifest, "Identity", "Version"), Some("1.0.0.0"));
+        let picture = PICTURE.replace('/', "\\");
+        assert!(manifest.contains(&format!("<Logo>{picture}</Logo>")));
+        for logo in ["Square150x150Logo", "Square44x44Logo"] {
+            assert_eq!(attribute(&manifest, "uap:VisualElements", logo), Some(picture.as_str()));
+        }
         assert_eq!(attribute(&manifest, "Application", "Id"), Some(APPLICATION));
         assert_eq!(attribute(&manifest, "Application", "Executable"), Some("mochi.exe"));
         for capability in ["runFullTrust", "unvirtualizedResources", "userNotificationListener"] {
@@ -447,7 +460,7 @@ mod tests {
     #[test]
     fn block_map_hashes_each_block() {
         let data = vec![7u8; BLOCK + 10];
-        let map = block_map(MANIFEST, &data);
+        let map = block_map(&[(MANIFEST, &data)]);
         assert_eq!(attribute(&map, "File", "Size"), Some("65546"));
         assert_eq!(attribute(&map, "File", "LfhSize"), Some("46"));
         assert_eq!(attribute(&map, "BlockMap", "HashMethod"), Some("http://www.w3.org/2001/04/xmlenc#sha256"));
@@ -466,13 +479,13 @@ mod tests {
         // The end of central directory record: entry count, central directory size and offset.
         let end = bytes.len() - 22;
         assert_eq!(u32_at(&bytes, end), 0x0605_4b50);
-        assert_eq!(u16_at(&bytes, end + 10), 3);
+        assert_eq!(u16_at(&bytes, end + 10), 4);
         let (length, start) = (u32_at(&bytes, end + 12) as usize, u32_at(&bytes, end + 16) as usize);
         assert_eq!(start + length, end);
 
         let mut at = start;
         let mut names = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..4 {
             assert_eq!(u32_at(&bytes, at), 0x0201_4b50);
             assert_eq!(u16_at(&bytes, at + 10), 0, "stored");
             let (crc, size) = (u32_at(&bytes, at + 16), u32_at(&bytes, at + 24) as usize);
@@ -489,12 +502,18 @@ mod tests {
                 assert_eq!(data, manifest(DEFAULT_PUBLISHER).as_bytes());
             }
             if name == BLOCK_MAP {
-                assert_eq!(data, block_map(MANIFEST, manifest(DEFAULT_PUBLISHER).as_bytes()).as_bytes());
+                let map = std::str::from_utf8(data).unwrap();
+                let files: Vec<&str> =
+                    map.split("<File Name=\"").skip(1).map(|rest| &rest[..rest.find('"').unwrap()]).collect();
+                assert_eq!(files, [MANIFEST, r"Assets\Mochi.png"], "every file but the package's own");
+            }
+            if name == PICTURE {
+                assert!(data.starts_with(b"\x89PNG"));
             }
             names.push(name);
             at += 46 + name_len;
         }
-        assert_eq!(names, [MANIFEST, BLOCK_MAP, CONTENT_TYPES]);
+        assert_eq!(names, [MANIFEST, PICTURE, BLOCK_MAP, CONTENT_TYPES]);
     }
 
     fn registered(full_name: &str, publisher: &str, version: [u16; 4], external: Option<&str>) -> Registered {

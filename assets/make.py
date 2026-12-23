@@ -200,6 +200,9 @@ def main():
     # On dark pages the lines are white and the face is the dark of the page.
     (brand / "logo-dark.svg").write_text(logo(bold, FACE, INK), newline="\n")
     (brand / "mochi.ico").write_bytes(ico([16, 20, 24, 32, 40, 48, 64, 256]))
+    # The identity package's picture, for Windows' lists of apps.
+    drawn = resvg_py.svg_to_bytes(svg_string=square(INK, FACE), width=150, height=150)
+    Image.open(io.BytesIO(bytes(drawn))).save(brand / "mochi.png", "PNG", optimize=True)
 
     # One colour each: the lines, and the glow where the body does not hide it. Thicker, as they show small.
     whole = stroked(BODY, 32)
