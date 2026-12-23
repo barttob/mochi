@@ -106,6 +106,11 @@ impl History {
         Some(windows_id)
     }
 
+    /// Windows' ids of the current pings.
+    pub fn current(&self) -> Vec<u32> {
+        self.items.iter().filter(|item| item.ping.current).map(|item| item.windows_id).collect()
+    }
+
     /// Marks every ping gone.
     pub fn clear(&mut self) -> bool {
         // This can be the first report after restore, when every entry is already marked gone.
@@ -351,7 +356,9 @@ mod tests {
 
         let mut none = History::restore(0, Vec::new());
         none.merge(vec![toast(1, "app", 1, "t1", "")], NOW);
+        assert!(!none.current().is_empty());
         assert!(none.clear());
+        assert!(none.current().is_empty());
         assert!(!none.clear());
         assert!(none.pings().is_empty());
     }

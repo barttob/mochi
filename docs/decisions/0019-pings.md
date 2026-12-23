@@ -4,8 +4,8 @@
 
 - **Pings reads notifications through Windows' own `UserNotificationListener`** (`mochi_windows::notifications`),
   in the Pings service (`services/pings/`), which runs only while a pings Bit is on screen. It lists the toasts in
-  Windows' notification centre (app, title, text, arrival), dismisses one (`RemoveNotification`) or all
-  (`ClearNotifications`), and asks Windows once for access (`RequestAccessAsync`, answered in Settings › Privacy &
+  Windows' notification centre (app, title, text, arrival), dismisses one or all
+  (`RemoveNotification` for each, see the known limits), and asks Windows once for access (`RequestAccessAsync`, answered in Settings › Privacy &
   security › Notifications).
   - The service runs a message loop on its own thread (a single-threaded apartment, as the access request wants a
     UI thread); the access answer and change notes only wake that loop.
@@ -73,8 +73,9 @@
 - Peeks come from the Bit only when Pings is a Blob tab; on a Bar it lists and counts.
 - Do not disturb set in the open look lasts until mochi.toml is applied again.
 - A notification that arrives and goes within one read (2 s) is never seen.
-- Not tried live: dismissing and clearing real notifications (covered by the service's logic tests only), an access
-  request answered in Settings, and whether identity makes `NotificationChanged` work.
+- "Clear all" first used `ClearNotifications`, and was reported not to work in an install without identity. It now
+  calls `RemoveNotification` for each one, which removed three test toasts live, without identity, and left the others.
+- Not tried live: an access request answered in Settings, and whether identity makes `NotificationChanged` work.
 
 ## Measured
 

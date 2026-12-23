@@ -100,14 +100,10 @@ impl Listener {
         Ok(request.GetResults()?.into_iter().filter_map(|notification| toast(&notification).ok()).collect())
     }
 
-    /// Removes one notification from the notification centre.
+    /// Removes one notification from the notification centre. To remove all, call it for each: this works without
+    /// package identity, where clearing all at once (`ClearNotifications`) was reported not to.
     pub fn remove(&self, id: u32) -> crate::Result<()> {
         self.listener.RemoveNotification(id)
-    }
-
-    /// Removes every notification from the notification centre.
-    pub fn clear(&self) -> crate::Result<()> {
-        self.listener.ClearNotifications()
     }
 
     /// Calls `on_change` (on a Windows thread-pool thread; it must not block) whenever a notification arrives or

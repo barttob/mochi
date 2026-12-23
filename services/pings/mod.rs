@@ -256,11 +256,16 @@ impl Run {
                 true
             }
             ServiceCommand::PingClear => {
+                let windows_ids = history.current();
                 if !history.clear() {
                     return false;
                 }
-                if self.listener.as_ref().is_some_and(|listener| listener.clear().is_err()) {
-                    self.read();
+                if let Some(listener) = &self.listener {
+                    // Every one is tried, even after one that Windows kept.
+                    let kept = windows_ids.into_iter().filter(|&id| listener.remove(id).is_err()).count();
+                    if kept > 0 {
+                        self.read();
+                    }
                 }
                 true
             }
