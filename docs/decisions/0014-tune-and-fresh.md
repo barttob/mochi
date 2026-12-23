@@ -50,9 +50,7 @@
 
 ## Limits
 
-- **Not seen end to end: a signed update.** No release is published yet. The check reached GitHub and got 404,
-  shown as "Cannot get the latest release from github.com/barttob/mochi (…)". Signing, verifying, the manifest and
-  the download checks are covered by tests only.
+- **A signed update was seen end to end on one PC only:** 0.1.0 to 0.1.1 from Tune, with the settings kept.
 - **Not seen on this desktop: a crash writing its own report.** The only crash switch, `taskbar hold
   --panic-after-ms`, hides the real taskbar. Writing reports is tested in a temporary folder; on the desktop, Tune
   listed reports put in the folder, Delete removed one, and opening the section wrote `seen`.

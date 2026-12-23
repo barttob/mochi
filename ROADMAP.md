@@ -152,7 +152,7 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 ### Tune and Fresh
 - [x] Simple settings window in its own process: switch elements, pick a style, change shortcuts
 - [x] Installer and uninstaller that need no administrator rights
-- [ ] Signed updates, installed only after a click
+- [x] Signed updates, installed only after a click (0.1.0 to 0.1.1, on one PC)
 - [ ] Crash reports saved locally, sent only if the user chooses to
 
 ### Before the alpha
