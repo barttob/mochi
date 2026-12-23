@@ -115,9 +115,7 @@ impl Timers {
     fn focus_labels(&self, focus: &Focus) -> (String, String) {
         let left = logic::clock(focus.left(self.now(), &self.series));
         match focus.phase {
-            Phase::Focus => {
-                (format!("Focus {left} · {}/{}", focus.round, self.lengths.rounds), format!("Focus {left}"))
-            }
+            Phase::Focus => (format!("Focus {left} · {}/{}", focus.round, self.series.rounds), format!("Focus {left}")),
             Phase::ShortBreak => (format!("Break {left}"), format!("Break {left}")),
             Phase::LongBreak => (format!("Long break {left}"), format!("Break {left}")),
         }

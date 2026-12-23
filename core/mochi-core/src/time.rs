@@ -329,6 +329,28 @@ mod tests {
     }
 
     #[test]
+    fn reads_lengths_as_typed() {
+        for (text, seconds) in [
+            ("90s", 90),
+            ("5m", 300),
+            ("10 min", 600),
+            ("1 hour 30 minutes", 5400),
+            ("1h30m", 5400),
+            ("1m 30s", 90),
+            ("25", 1500),
+            (" 2H ", 7200),
+            ("24h", LONGEST_TIMER),
+        ] {
+            assert_eq!(parse_length(text), Some(seconds), "{text}");
+        }
+        for bad in ["", "soon", "5x", "m5", "0", "0m", "1h30", "25h", "500ms", "-5", "1440m1s", "99999999999999999999h"]
+        {
+            assert_eq!(parse_length(bad), None, "{bad}");
+        }
+        assert_eq!([0, 45, 300, 5400].map(length_words), ["0 s", "45 s", "5 min", "1 h 30 min"]);
+    }
+
+    #[test]
     fn reads_durations() {
         assert_eq!(parse_duration("250ms"), Some(Duration::from_millis(250)));
         assert_eq!(parse_duration("30s"), Some(Duration::from_secs(30)));
