@@ -92,6 +92,8 @@ pub enum GroupStyle {
     Raised,
     /// A card around one button that fills it: no padding of its own, and corners like the button's hover.
     Cell,
+    /// A cell in the accent colour, with what is on it in the colour that reads there.
+    Filled,
     /// Compact tinted backing for a glyph or status label.
     Tile(Tone),
 }

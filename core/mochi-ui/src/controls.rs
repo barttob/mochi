@@ -116,8 +116,8 @@ pub fn remap_focus(old: &Laid, new: &Laid, focus: Option<usize>) -> Option<usize
     if new.hits.get(index).is_some_and(same) { Some(index) } else { new.hits.iter().position(same) }
 }
 
-/// `laid` drawn at (`dx`, `dy`), with a fill under the hovered or focused button and a ring around the focused
-/// control.
+/// `laid` drawn at (`dx`, `dy`), with a fill under the hovered or focused button's content and a ring around the
+/// focused control.
 pub fn draw(
     laid: &Laid,
     hover: Option<usize>,
@@ -128,14 +128,22 @@ pub fn draw(
 ) -> Vec<DrawOp> {
     let palette = &theme.palette;
     let mut ops = Vec::with_capacity(laid.ops.len() + 4);
+    ops.extend(laid.ops.iter().cloned().map(|op| op.offset(dx, dy)));
     let hovered = hover.and_then(|i| laid.hits.get(i));
     for hit in [hovered, focus.filter(|&i| Some(i) != hover).and_then(|i| laid.hits.get(i))].into_iter().flatten() {
         if matches!(hit.target, HitTarget::Action(_) | HitTarget::Item { .. }) {
-            ops.push(DrawOp::Fill { rect: hit.rect.offset(dx, dy), radius, colour: palette.raised });
+            let rect = hit.rect.offset(dx, dy);
+            // Under everything, or it would hide what is on the button; but over a fill that would hide it.
+            let filled = ops.iter().rposition(|op| {
+                matches!(op, DrawOp::Fill { rect: fill, colour, .. } if *colour == palette.accent
+                    && fill.x <= rect.x && fill.y <= rect.y
+                    && fill.right() >= rect.right() && fill.bottom() >= rect.bottom())
+            });
+            let (at, colour) = filled.map_or((0, palette.raised), |i| (i + 1, palette.on_accent.with_alpha(34)));
+            ops.insert(at, DrawOp::Fill { rect, radius, colour });
         }
     }
-    ops.extend(laid.ops.iter().cloned().map(|op| op.offset(dx, dy)));
-    // A filled button hides the hover background. Trace its inner edge above the fill as well.
+    // With borders, the hovered button's edge shows as well.
     if let Some(hit) = hovered
         && hover != focus
         && !matches!(hit.target, HitTarget::Slider { .. })
@@ -294,6 +302,27 @@ pub fn keeps_open(action: &Action) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hovering_shows_on_plain_and_on_filled_buttons() {
+        use crate::{Node, layout, layout::tests::FixedMeasure};
+        let theme = Theme::default();
+        let button = |filled| Node::Button {
+            content: Box::new(Node::text("Go").into()),
+            action: Action::command("blob.close"),
+            label: "Go".into(),
+            filled,
+        };
+        for (filled, at) in [(false, 0), (true, 1)] {
+            let laid = layout(&button(filled), 200.0, &theme, &FixedMeasure);
+            let ops = draw(&laid, Some(0), None, (3.0, 4.0), 5.0, &theme);
+            assert_eq!(ops.len(), laid.ops.len() + 1);
+            let DrawOp::Fill { rect, colour, .. } = ops[at] else { panic!("{ops:?}") };
+            assert_eq!(rect, laid.hits[0].rect.offset(3.0, 4.0));
+            assert_ne!(colour, theme.palette.accent);
+            assert!(matches!(ops.last(), Some(DrawOp::Text { .. })), "never over the words");
+        }
+    }
 
     #[test]
     fn focus_wraps() {

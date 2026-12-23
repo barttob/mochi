@@ -30,6 +30,14 @@
 - **Puff stays quiet for changes the Panel makes.** For 1.5 s after a Panel volume, microphone or brightness command,
   Puff drops its news of that kind, as Windows' quick settings show no pop-up for their own sliders.
 
+## Amended 2026-12-23
+
+- **Two sizes of tile.** Wi-Fi and Bluetooth, the tiles with a page behind a chevron, are large and come first. The
+  others are a glyph over one word, in rows as even as they get, so twelve things no longer look equally important.
+  A small tile shows on or off by its fill alone; its full name and state stay in its label for screen readers.
+- **VPN without a chevron.** With one VPN a click connects or disconnects it; with several it opens the page, also
+  while one is connected.
+
 ## Turned down
 
 - **A separate Panel surface:** it would duplicate the popover's focus, keyboard and slider handling for no gain.

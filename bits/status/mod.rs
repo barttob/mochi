@@ -261,10 +261,17 @@ mod tests {
     fn grid_sliders_and_footer() {
         let open = bit("").open().unwrap();
         let texts = open.texts();
-        for name in ["Wi-Fi", "Bluetooth", "VPN", "Mobile hotspot", "Airplane mode", "Night light", "Dark mode"] {
+        for name in ["Wi-Fi", "Bluetooth", "VPN", "Hotspot", "Airplane", "Night", "Dark"] {
             assert!(texts.contains(&name), "{name} in {texts:?}");
         }
-        assert!(texts.contains(&"Home 5G") && texts.contains(&"WH-1000XM4") && texts.contains(&"Extend"));
+        assert!(texts.contains(&"Home 5G") && texts.contains(&"WH-1000XM4"));
+        let mut labels = Vec::new();
+        open.visit(&mut |node| {
+            if let Node::Button { label, .. } = node {
+                labels.push(label.clone());
+            }
+        });
+        assert!(labels.contains(&"Project: Extend".to_string()), "small tiles say their state to a screen reader");
         let actions = does(&open);
         for expected in [
             "network.wifi off",
@@ -343,7 +350,7 @@ mod tests {
         assert!(!bit.command("back", None));
         assert!(bit.command("page", Some("vpn")));
         assert!(bit.update(&Event::Command(Invocation::new("bit.status.open"))), "opening starts on the grid");
-        assert!(bit.open().unwrap().texts().contains(&"Night light"));
+        assert!(bit.open().unwrap().texts().contains(&"Night"));
         assert!(!bit.update(&Event::Command(Invocation::new("bit.status.open"))));
 
         // A page for something the PC lacks is not shown.
@@ -427,6 +434,6 @@ mod tests {
         assert!(!bit.update(&output("other:tile1", "on")));
         assert!(does(&bit.open().unwrap()).contains(&"vpn up".to_string()));
         assert!(bit.update(&Event::Output { key: "status:tile1".into(), result: Err("exit code 1".into()) }));
-        assert!(bit.open().unwrap().texts().contains(&"…"), "unknown after a failed check");
+        assert!(bit.open().unwrap().texts().contains(&"Work VPN …"), "unknown after a failed check");
     }
 }

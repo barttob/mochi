@@ -856,10 +856,11 @@ battery with its percentage when there is one; the tooltip says the same in word
 Left click opens the Panel:
 
 - **Header**: battery level and charging or saver status when available, and a shortcut to Windows settings.
-- **Tiles**, two to a row: the icon, name and state (the network, `Off`, `2 connected`) share a click target,
-  tinted in the accent colour when on. A click switches it with an explicit command (`network.wifi off` when Wi-Fi is
-  on). Wi-Fi, Bluetooth and VPN have a chevron beside them that opens their page; Project and Power mode open their
-  page with the click itself, and so does VPN when there are several and none is connected. Tiles for what this PC
+- **Tiles**: Wi-Fi and Bluetooth are large, first, and show their state (the network, `Off`, `2 connected`); the
+  others are small, up to four to a row, in the order of `tiles`. A tile is filled with the accent colour when on. A
+  click switches it with an explicit command (`network.wifi off` when Wi-Fi is on). Wi-Fi and Bluetooth have a chevron
+  that opens their page; Project and Power mode open their page with the click itself, and so does VPN when more
+  than one is set up. Tiles for what this PC
   lacks (no Wi-Fi adapter, no Bluetooth, no VPN set up, nothing to share a hotspot from, one screen for Project, no
   power mode) are left out.
 - **Sliders**: the volume with a mute button and a chevron into the Sound page; the microphone with its mute button;

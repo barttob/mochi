@@ -111,7 +111,8 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
         }
         Node::Group { content, style } => {
             let pad = group_pad(*style, max_width);
-            let inner = lay(content, max_width - 2.0 * pad, ctx);
+            let on_fill = (*style == GroupStyle::Filled).then_some(ctx.theme.palette.on_accent).or(ctx.on_fill);
+            let inner = lay(content, max_width - 2.0 * pad, &Ctx { on_fill, ..*ctx });
             let width = inner.width + 2.0 * pad;
             let height = inner.height + 2.0 * pad;
             let mut out = Laid { width, height, ops: Vec::with_capacity(inner.ops.len() + 2), hits: Vec::new() };
@@ -384,7 +385,7 @@ fn group_pad(style: GroupStyle, max_width: f32) -> f32 {
         GroupStyle::Card => 10.0,
         GroupStyle::Segments => 3.0,
         GroupStyle::Tile(_) => 6.0,
-        GroupStyle::Raised | GroupStyle::Cell => 0.0,
+        GroupStyle::Raised | GroupStyle::Cell | GroupStyle::Filled => 0.0,
     };
     pad.min(max_width / 2.0)
 }
@@ -398,6 +399,7 @@ fn frame(out: &mut Laid, rect: RectF, style: GroupStyle, ctx: &Ctx) {
         GroupStyle::Card => (theme.radius * 1.2, p.raised.with_alpha(10)),
         GroupStyle::Segments => (theme.radius * 0.9, p.raised.with_alpha(16)),
         GroupStyle::Cell => (button_radius(theme), p.raised.with_alpha(20)),
+        GroupStyle::Filled => (button_radius(theme), p.accent),
         GroupStyle::Raised => (button_radius(theme), p.raised),
         GroupStyle::Tile(tone) => (theme.radius, ctx.colour(tone).with_alpha(28)),
     };

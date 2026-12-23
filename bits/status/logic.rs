@@ -202,17 +202,19 @@ pub struct State {
     pub custom: Vec<Option<bool>>,
 }
 
-/// A tile as the grid shows it.
+/// A tile as the Panel shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TileLook {
     pub glyph: char,
     pub name: String,
+    /// Its name in a word, for a small tile.
+    pub short: String,
     /// A short line under the name: the network, `Off`, `2 connected`.
     pub state: String,
     /// Accent-filled.
     pub on: bool,
     pub action: Action,
-    /// A page with more, reached by the chevron beside the tile.
+    /// A page with more, reached by the chevron beside the tile. A tile with one is large; the others are small.
     pub page: Option<Page>,
 }
 
@@ -389,9 +391,10 @@ impl State {
     /// Built-in tile `tile`, or None when this PC lacks it (or its service has not said yet).
     pub fn tile(&self, tile: Tile, id: &str) -> Option<TileLook> {
         let on_off = |on: bool| if on { "On" } else { "Off" }.to_string();
-        let look = |glyph, name: &str, state: String, on, action, page| TileLook {
+        let look = |glyph, name: &str, short: &str, state: String, on, action, page| TileLook {
             glyph,
             name: name.to_string(),
+            short: short.to_string(),
             state,
             on,
             action,
@@ -407,7 +410,7 @@ impl State {
                     (Some(ssid), true) => (signal_glyph(wifi.signal), ssid.clone()),
                     (None, true) => (icon::WIFI, "Not connected".to_string()),
                 };
-                look(glyph, "Wi-Fi", state, wifi.on, switch("network.wifi", !wifi.on), Some(Page::Wifi))
+                look(glyph, "Wi-Fi", "Wi-Fi", state, wifi.on, switch("network.wifi", !wifi.on), Some(Page::Wifi))
             }
             Tile::Bluetooth => {
                 let bluetooth = self.bluetooth.as_ref()?;
@@ -422,50 +425,75 @@ impl State {
                     },
                 };
                 let action = switch("bluetooth.power", !on);
-                look(icon::BLUETOOTH, "Bluetooth", state, on, action, Some(Page::Bluetooth))
+                look(icon::BLUETOOTH, "Bluetooth", "Bluetooth", state, on, action, Some(Page::Bluetooth))
             }
             Tile::Vpn => {
                 let vpns = &network?.vpns;
                 let connected = vpns.iter().find(|v| v.connected);
-                let (state, action) = match (connected, vpns.as_slice()) {
-                    (_, []) => return None,
-                    (Some(vpn), _) => (vpn.name.clone(), with_arg("network.vpn_disconnect", &vpn.name)),
-                    (None, [only]) => ("Not connected".to_string(), with_arg("network.vpn_connect", &only.name)),
-                    // Which one to connect is a choice: the click shows them.
-                    (None, _) => ("Not connected".to_string(), page_action(id, Page::Vpn)),
+                let action = match vpns.as_slice() {
+                    [] => return None,
+                    [only] if only.connected => with_arg("network.vpn_disconnect", &only.name),
+                    [only] => with_arg("network.vpn_connect", &only.name),
+                    // Which one is a choice: the click shows them.
+                    _ => page_action(id, Page::Vpn),
                 };
-                look(icon::VPN, "VPN", state, connected.is_some(), action, Some(Page::Vpn))
+                let state = connected.map_or("Not connected", |vpn| vpn.name.as_str()).to_string();
+                look(icon::VPN, "VPN", "VPN", state, connected.is_some(), action, None)
             }
             Tile::Hotspot => {
                 let on = network?.hotspot?;
-                look(icon::HOTSPOT, "Mobile hotspot", on_off(on), on, switch("network.hotspot", !on), None)
+                look(icon::HOTSPOT, "Mobile hotspot", "Hotspot", on_off(on), on, switch("network.hotspot", !on), None)
             }
             Tile::Airplane => {
                 let on = network?.airplane?;
-                look(icon::AIRPLANE, "Airplane mode", on_off(on), on, switch("network.airplane", !on), None)
+                look(icon::AIRPLANE, "Airplane mode", "Airplane", on_off(on), on, switch("network.airplane", !on), None)
             }
             Tile::NightLight => {
                 let on = display?.night_light?;
-                look(icon::NIGHT_LIGHT, "Night light", on_off(on), on, switch("display.night_light", !on), None)
+                look(
+                    icon::NIGHT_LIGHT,
+                    "Night light",
+                    "Night",
+                    on_off(on),
+                    on,
+                    switch("display.night_light", !on),
+                    None,
+                )
             }
             Tile::Dark => {
                 let on = display?.dark;
-                look(icon::DARK, "Dark mode", on_off(on), on, switch("display.dark", !on), None)
+                look(icon::DARK, "Dark mode", "Dark", on_off(on), on, switch("display.dark", !on), None)
             }
             Tile::Projection => {
                 let mode = display?.projection?;
                 let name = PROJECTIONS.iter().find(|(m, _)| *m == mode).map_or("", |(_, n)| *n);
                 // Four choices, not a switch: the click shows them.
-                look(icon::PROJECTION, "Project", name.to_string(), false, page_action(id, Page::Projection), None)
+                look(
+                    icon::PROJECTION,
+                    "Project",
+                    "Project",
+                    name.to_string(),
+                    false,
+                    page_action(id, Page::Projection),
+                    None,
+                )
             }
             Tile::PowerMode => {
                 let mode = self.power.as_ref()?.mode?;
                 let name = crate::power::mode_name(mode);
-                look(icon::POWER_MODE, "Power mode", name.to_string(), false, page_action(id, Page::PowerMode), None)
+                look(
+                    icon::POWER_MODE,
+                    "Power mode",
+                    "Power",
+                    name.to_string(),
+                    false,
+                    page_action(id, Page::PowerMode),
+                    None,
+                )
             }
             Tile::KeepAwake => {
                 let on = self.power.as_ref()?.keep_awake;
-                look(icon::KEEP_AWAKE, "Keep awake", on_off(on), on, switch("power.keep_awake", !on), None)
+                look(icon::KEEP_AWAKE, "Keep awake", "Awake", on_off(on), on, switch("power.keep_awake", !on), None)
             }
         })
     }
@@ -484,7 +512,9 @@ impl State {
             Some(off) if on => off.clone(),
             _ => tile.on.clone(),
         };
-        TileLook { glyph: tile.glyph, name: tile.name.clone(), state, on, action, page: None }
+        // A switch that cannot say how it is says so.
+        let short = if state == "…" { format!("{} …", tile.name) } else { tile.name.clone() };
+        TileLook { glyph: tile.glyph, name: tile.name.clone(), short, state, on, action, page: None }
     }
 
     /// Every tile the grid shows, in order: the chosen built-in ones this PC has, then the custom ones.
@@ -596,8 +626,11 @@ mod tests {
         assert_eq!(state(&network).tile(Tile::Vpn, "s").unwrap().action, page_action("s", Page::Vpn));
         network.vpns[1].connected = true;
         let tile = state(&network).tile(Tile::Vpn, "s").unwrap();
-        assert_eq!((tile.on, tile.action), (true, with_arg("network.vpn_disconnect", "Home")));
+        assert_eq!((tile.on, tile.state.as_str()), (true, "Home"));
+        assert_eq!(tile.action, page_action("s", Page::Vpn), "the others stay within reach");
         assert_eq!(state(&network).vpn(), Some("Home"));
+        network.vpns.remove(0);
+        assert_eq!(state(&network).tile(Tile::Vpn, "s").unwrap().action, with_arg("network.vpn_disconnect", "Home"));
     }
 
     #[test]

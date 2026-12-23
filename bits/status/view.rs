@@ -16,10 +16,10 @@ const WIDTH: f32 = 376.0;
 /// A card insets its contents by 10 DIPs on either side.
 const INNER: f32 = WIDTH - 20.0;
 const TILE_GAP: f32 = 8.0;
-/// A tinted tile insets its content by six DIPs on either side.
-const TILE_INSET: f32 = 12.0;
-const CHEVRON: f32 = 32.0;
-const TILE_HEIGHT: f32 = 34.0;
+const CHEVRON: f32 = 36.0;
+/// How tall the content of large and small tiles is.
+const LARGE_TILE: f32 = 76.0;
+const SMALL_TILE: f32 = 50.0;
 /// An icon button with a body-sized glyph: the glyph's box and the padding.
 const ICON_BUTTON: f32 = 47.0;
 const ROW_GAP: f32 = 6.0;
@@ -84,21 +84,26 @@ pub fn closed(state: &State) -> Node {
     Node::row(children)
 }
 
-/// The grid, the sliders and the footer; or `page` when it has something to show.
+/// The tiles, the sliders and the footer; or `page` when it has something to show.
 pub fn open(state: &State, config: &Config, id: &str, page: Option<Page>) -> Node {
     if let Some(page) = page {
         return self::page(state, id, page);
     }
     let mut children = vec![header(state.power.as_ref())];
-    let tiles = state.tiles(config, id);
-    if !tiles.is_empty() {
-        let count = tiles.len();
-        let cards = tiles.into_iter().enumerate().map(|(i, look)| {
-            let single = i % 2 == 0 && i + 1 == count;
-            let width = if single { WIDTH } else { (WIDTH - TILE_GAP) / 2.0 };
-            tile(look, id, width - TILE_INSET)
-        });
-        children.push(Node::Wrap { children: cards.collect(), gap: Some(TILE_GAP) });
+    let (large, small): (Vec<_>, Vec<_>) = state.tiles(config, id).into_iter().partition(|look| look.page.is_some());
+    let mut rows = Vec::new();
+    for (looks, most) in [(large, 2), (small, 4)] {
+        // As even as they get: nine small tiles make three rows of three, not a row with one.
+        let count = looks.len().div_ceil(most);
+        let mut looks = looks.into_iter();
+        for left in (1..=count).rev() {
+            let n = looks.len().div_ceil(left);
+            let width = (WIDTH - TILE_GAP * (n - 1) as f32) / n as f32;
+            rows.push(row(looks.by_ref().take(n).map(|look| tile(look, id, width)), TILE_GAP));
+        }
+    }
+    if !rows.is_empty() {
+        children.push(Node::Column { children: rows, gap: Some(TILE_GAP), align: Align::Start });
     }
     let has_volume =
         config.sliders.contains(&Slider::Volume) && state.audio.as_ref().is_some_and(|a| a.output.is_some());
@@ -110,42 +115,41 @@ pub fn open(state: &State, config: &Config, id: &str, page: Option<Page>) -> Nod
     Node::Column { children, gap: Some(10.0), align: Align::Start }
 }
 
-fn tile(look: TileLook, id: &str, inner: f32) -> Node {
+/// A tile `width` wide, filled with the accent colour while it is on. A large one shows its state and has a chevron to
+/// its page; a small one has its glyph over a word.
+fn tile(look: TileLook, id: &str, width: f32) -> Node {
     let label = if look.state.is_empty() { look.name.clone() } else { format!("{}: {}", look.name, look.state) };
-    let tone = if look.on { Tone::Accent } else { Tone::Muted };
-    let width = if look.page.is_some() { inner - CHEVRON } else { inner };
-    let icon = Node::icon_sized(look.glyph, TextSize::Subtitle, if look.on { tone } else { Tone::Normal });
-    // Reserve the icon and gap even for a long SSID or custom label.
-    let text_width = width - 2.0 * PAD - 32.0;
-    let name = Node::text(look.name).bold().max_width(text_width).into();
-    let labels = if look.state.is_empty() {
-        name
-    } else {
-        Node::Column {
+    let content = if let Some(page) = look.page {
+        let inner = width - CHEVRON - 2.0 * PAD;
+        let words = Node::Column {
             children: vec![
-                name,
-                Node::text(look.state)
-                    .size(TextSize::Caption)
-                    .tone(if look.on { Tone::Normal } else { Tone::Muted })
-                    .max_width(text_width)
-                    .into(),
+                Node::icon_sized(look.glyph, TextSize::Title, Tone::Normal),
+                Node::Spacer(8.0),
+                Node::text(look.name).size(TextSize::Subtitle).bold().max_width(inner).into(),
+                Node::text(look.state).size(TextSize::Caption).tone(Tone::Muted).max_width(inner).into(),
             ],
             gap: Some(0.0),
             align: Align::Start,
-        }
-    };
-    // Keep both lines inside the switch target. Only the trailing arrow opens the detail page.
-    let face = wide(width - 2.0 * PAD, row([vstrut(TILE_HEIGHT), row([icon, labels], 10.0)], 0.0));
-    let switch = Node::button(face, label, look.action);
-    let content = if let Some(page) = look.page {
-        let arrow = Node::icon_sized(glyph::CHEVRON_RIGHT, TextSize::Caption, tone);
+        };
+        // Only the arrow opens the page; the rest of the tile is the switch.
+        let face = wide(inner, row([vstrut(LARGE_TILE), words], 0.0));
+        let arrow = Node::icon_sized(glyph::CHEVRON_RIGHT, TextSize::Body, Tone::Normal);
         let more =
-            Node::button(boxed(CHEVRON - 2.0 * PAD, TILE_HEIGHT, arrow), page.label(), logic::page_action(id, page));
-        row([switch, more], 0.0)
+            Node::button(boxed(CHEVRON - 2.0 * PAD, LARGE_TILE, arrow), page.label(), logic::page_action(id, page));
+        row([Node::button(face, label, look.action), more], 0.0)
     } else {
-        switch
+        let inner = width - 2.0 * PAD;
+        let face = Node::Column {
+            children: vec![
+                Node::icon_sized(look.glyph, TextSize::Subtitle, Tone::Normal),
+                Node::text(look.short).size(TextSize::Caption).max_width(inner).into(),
+            ],
+            gap: Some(4.0),
+            align: Align::Centre,
+        };
+        Node::button(boxed(inner, SMALL_TILE, face), label, look.action)
     };
-    tinted(content, tone)
+    if look.on { Node::Group { style: GroupStyle::Filled, content: Box::new(content) } } else { Node::cell(content) }
 }
 
 /// Reserve the chevron lane even on rows without a page so tracks and readouts line up.
