@@ -194,6 +194,17 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
         ("rest", Mode::Rest, home.closed()),
         ("rest-line", Mode::Rest, view::line(Some(tabs[0].kind), tabs.len(), 0, BLOB_REST_WIDTH)),
         ("live", Mode::Live, view::live(&activities)),
+        (
+            "live-rest",
+            Mode::Live,
+            view::live_beside(
+                &activities[..1],
+                home.closed(),
+                geometry::content_room(Mode::Live, BLOB_ROOM),
+                theme,
+                measure,
+            ),
+        ),
         ("lyrics", Mode::Live, view::live(&[sourced("media", media.as_ref())])),
         ("peek", Mode::Peek, view::peek(&Sourced { id: None, activity: view::text_peek("Download finished") })),
         ("peek-ping", Mode::Peek, view::peek(&ping)),

@@ -216,6 +216,7 @@ fn encode(edit: &Edit) -> String {
     let on = |on: &bool| if *on { "on" } else { "off" };
     match edit {
         Edit::Blob(v) => format!("blob:{}", on(v)),
+        Edit::KeepRest(v) => format!("keep-rest:{}", on(v)),
         Edit::Tab(id, v) => format!("tab:{id}:{}", on(v)),
         Edit::Puff(v) => format!("puff:{}", on(v)),
         Edit::Pop(v) => format!("pop:{}", on(v)),
@@ -255,6 +256,7 @@ fn decode(text: &str) -> Option<Edit> {
     let (kind, rest) = text.split_once(':')?;
     Some(match kind {
         "blob" => Edit::Blob(on(rest)?),
+        "keep-rest" => Edit::KeepRest(on(rest)?),
         "puff" => Edit::Puff(on(rest)?),
         "pop" => Edit::Pop(on(rest)?),
         "flip" => Edit::Flip(on(rest)?),
@@ -310,6 +312,7 @@ fn decode(text: &str) -> Option<Edit> {
 fn setting_id(setting: &Setting) -> String {
     match setting {
         Setting::Zones => "zones".into(),
+        Setting::KeepRest => "keep-rest".into(),
         Setting::Tabs => "tabs".into(),
         Setting::Puff => "puff".into(),
         Setting::Pop => "pop".into(),
@@ -328,6 +331,7 @@ fn setting_id(setting: &Setting) -> String {
 fn setting_by_id(id: &str) -> Option<Setting> {
     Some(match id {
         "zones" => Setting::Zones,
+        "keep-rest" => Setting::KeepRest,
         "tabs" => Setting::Tabs,
         "puff" => Setting::Puff,
         "pop" => Setting::Pop,
@@ -405,6 +409,7 @@ fn describe(edit: &Edit) -> String {
     let on = |on: &bool| if *on { "on" } else { "off" };
     match edit {
         Edit::Blob(v) => format!("Blob {}", on(v)),
+        Edit::KeepRest(v) => format!("Rest look beside activities {}", on(v)),
         Edit::Tab(id, v) => format!("{} tab {}", capital(id), on(v)),
         Edit::Puff(v) => format!("Puff {}", on(v)),
         Edit::Pop(v) => format!("Pop {}", on(v)),
@@ -434,6 +439,7 @@ fn describe(edit: &Edit) -> String {
 fn setting_name(setting: &Setting) -> String {
     match setting {
         Setting::Zones => "the Bar layout".into(),
+        Setting::KeepRest => "the rest look beside activities".into(),
         Setting::Tabs => "the Blob's tabs".into(),
         Setting::Puff => "Puff".into(),
         Setting::Pop => "Pop".into(),
@@ -968,8 +974,15 @@ impl Settings {
         let zones = self.reset(Setting::Zones);
         vec![
             Entry::new(
-                "blob island",
-                titled("Blob", on_off("Blob", edits::blob_on(c), |v| set(&Edit::Blob(v))), zones.as_ref()),
+                "blob island keep rest look date time clock beside activities media song playing",
+                pair(
+                    titled("Blob", on_off("Blob", edits::blob_on(c), |v| set(&Edit::Blob(v))), zones.as_ref()),
+                    titled(
+                        "Rest look beside activities",
+                        on_off("Rest look beside activities", c.blob.keep_rest, |v| set(&Edit::KeepRest(v))),
+                        self.reset(Setting::KeepRest).as_ref(),
+                    ),
+                ),
             ),
             Entry::new(
                 "blob tabs home media calendar timers clipboard pocket",
@@ -2236,6 +2249,7 @@ mod tests {
         let mut all = vec![
             Edit::Blob(true),
             Edit::Blob(false),
+            Edit::KeepRest(true),
             Edit::Tab("clipboard".into(), false),
             Edit::Puff(true),
             Edit::Flip(false),
@@ -2259,7 +2273,7 @@ mod tests {
             Edit::RemoveProfile("work".into()),
         ];
         let features = [Setting::Puff, Setting::Pop, Setting::Flip, Setting::Box, Setting::Spread, Setting::Snap];
-        for setting in features.into_iter().chain([Setting::Zones, Setting::Tabs, Setting::Motion]) {
+        for setting in features.into_iter().chain([Setting::Zones, Setting::KeepRest, Setting::Tabs, Setting::Motion]) {
             all.push(Edit::Reset(setting));
         }
         all.extend([Setting::DailyCheck, Setting::Shortcuts, Setting::Shortcut("blob.open".into())].map(Edit::Reset));

@@ -144,6 +144,8 @@ pub struct BlobConfig {
     pub bits: Vec<Spanned<String>>,
     /// What shows at rest: `line`, or the id of a Bit whose Bar look the Blob shows.
     pub rest: Spanned<String>,
+    /// Whether the look of the Bit at rest stays, at the right of the activities, while something runs.
+    pub keep_rest: bool,
     /// Width at rest, and of the gap the Bar keeps, in DIPs.
     pub width: Spanned<f32>,
     /// Bit ids whose activities win over others, first first; the rest follow by how much each matters.
@@ -167,6 +169,7 @@ impl Default for BlobConfig {
                 .map(|id| spanned(id.to_string()))
                 .collect(),
             rest: spanned("home".into()),
+            keep_rest: false,
             width: spanned(160.0),
             priority: Vec::new(),
             mute: Vec::new(),
@@ -1186,6 +1189,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # edge = "top"                  # top | bottom when the Bar is on the left or right
 # bits = ["home", "media", "calendar", "timers", "clipboard", "pocket"]   # tabs, in order; their activities and peeks show too
 # rest = "home"                 # a Bit id, shown at rest (home: the date and time) | line
+# keep_rest = false             # true keeps it at the right of a song or whatever else runs, where it fits
 # width = 160                   # 60 to 400: at rest, and the gap the Bar keeps
 # priority = []                 # Bit ids whose activities win, first first
 # mute = []                     # Bit ids whose activities and peeks never show
@@ -1442,7 +1446,7 @@ radius = 14
     #[test]
     fn blob_options() {
         let config = Config::parse(
-            "[bar.main]\ncentre = []\nright = [\"blob\"]\n[blob]\nstyle = \"notch\"\nsurface = \"glaze\"\nbits = [\"clock\", \"media\"]\nrest = \"clock\"\npriority = [\"media\"]\npeek = \"1500ms\"\n",
+            "[bar.main]\ncentre = []\nright = [\"blob\"]\n[blob]\nstyle = \"notch\"\nsurface = \"glaze\"\nbits = [\"clock\", \"media\"]\nrest = \"clock\"\nkeep_rest = true\npriority = [\"media\"]\npeek = \"1500ms\"\n",
         )
         .unwrap();
         assert!(config.has_blob());
@@ -1450,6 +1454,7 @@ radius = 14
         assert_eq!(Config::default().blob.surface, BlobSurface::Black);
         assert_eq!(config.blob.peek_ms(), 1500);
         assert_eq!(config.blob.rest_bit(), Some("clock"));
+        assert!(config.blob.keep_rest && !Config::default().blob.keep_rest);
         assert_eq!(config.blob.bit_ids().map(|id| id.get_ref().as_str()).collect::<Vec<_>>(), ["clock", "media"]);
         assert!(!config.bar["main"].bit_ids().any(|id| id.get_ref() == BLOB), "the Blob's place is not a Bit");
 

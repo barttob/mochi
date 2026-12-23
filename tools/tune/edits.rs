@@ -55,6 +55,8 @@ impl Scope {
 pub enum Edit {
     /// The Blob's place in the main Bar's centre.
     Blob(bool),
+    /// Whether the rest look stays beside activities: `[blob] keep_rest`.
+    KeepRest(bool),
     /// One of the Blob's tabs (`TABS`).
     Tab(String, bool),
     /// Puff's pop-ups: off is `show = []`; on brings the default list back.
@@ -119,6 +121,7 @@ pub enum Edit {
 pub enum Setting {
     /// The main Bar's zones: where the Blob and every Bit are.
     Zones,
+    KeepRest,
     /// The Blob's tabs, with their priority and mute lists.
     Tabs,
     Puff,
@@ -445,6 +448,7 @@ fn owned(config: &Config, scope: &Scope, target: &EffectTarget, setting: &Settin
     match setting {
         Setting::Zones => ZONES.iter().map(|z| (scope.table(&main_table(config)), z.to_string())).collect(),
         Setting::Tabs => ["bits", "priority", "mute"].iter().map(|k| (scope.table("blob"), k.to_string())).collect(),
+        Setting::KeepRest => one("blob", "keep_rest"),
         Setting::Puff => one("puff", "show"),
         Setting::Pop => one("pop", "enabled"),
         Setting::Flip => one("flip", "enabled"),
@@ -686,6 +690,7 @@ fn edited(
             };
             edit::set(text, &scope.table(&table), key, &literal)
         }
+        Edit::KeepRest(on) => edit::set(text, &scope.table("blob"), "keep_rest", if *on { "true" } else { "false" }),
         Edit::Motion(on) => edit::set(text, &scope.table("glaze"), "motion", if *on { "true" } else { "false" }),
         Edit::DailyCheck(on) => edit::set(text, "fresh", "check", &edit::string(if *on { "daily" } else { "manual" })),
         Edit::Shortcut { command, shortcut } => {
@@ -893,6 +898,10 @@ mod tests {
         assert_eq!(Choice::Surface.current(&c), "solid");
         let (_, c) = run("", Edit::Motion(false));
         assert!(!c.glaze.motion);
+        let (text, c) = run("", Edit::KeepRest(true));
+        assert!(c.blob.keep_rest);
+        let (_, c) = run(&text, Edit::Reset(Setting::KeepRest));
+        assert!(!c.blob.keep_rest);
         let (_, c) = run("", Edit::DailyCheck(true));
         assert!(daily_check(&c));
     }

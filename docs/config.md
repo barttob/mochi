@@ -50,6 +50,7 @@ moment when something happens, and opens into its Bits as tabs.
 | `edge` | `"top"` | `top` or `bottom` when the Bar is on the left or right. A horizontal Bar always sets the Blob's edge. |
 | `bits` | `["home", "media", "calendar", "timers", "clipboard", "pocket"]` | Bit ids, shown as tabs in this order; their activities and peeks show too. Leave one out to switch it off |
 | `rest` | `"home"` | A Bit id shows that Bit's Bar look; `home` shows the date and time. `line` marks the tab that will reopen with its icon and an elongated dot when space allows. |
+| `keep_rest` | `false` | `true` keeps the look of the Bit at rest (`home`: the date and time) at the right of what runs, such as a song. It is left out when the activities leave too little room, when that Bit is one of them, and with `rest = "line"` |
 | `width` | `160` | 60 to 400 DIPs: the Blob at rest, and the gap the Bar keeps |
 | `priority` | `[]` | Bit ids from `bits` whose activities win, first first; the rest go by how much each matters (an alert, then something running, then a song), then tab order |
 | `mute` | `[]` | Bit ids from `bits` whose activities and peeks never show |

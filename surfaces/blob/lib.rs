@@ -795,7 +795,16 @@ impl Inner {
                 view::open(&titles, self.tab, content, geometry::open_width(width))
             }
             (Mode::Peek, Some(peek)) => view::peek(peek),
-            (Mode::Live, _) => view::live(&lives),
+            (Mode::Live, _) => {
+                let rest = self.rest.filter(|_| config.keep_rest).map(|index| &self.entries[index]);
+                match rest.filter(|entry| !lives.iter().any(|s| s.id.as_ref() == Some(&entry.id))) {
+                    Some(entry) => {
+                        let room = geometry::content_room(mode, placement.room());
+                        view::live_beside(&lives, entry.bit.closed(), room, &self.theme, self.painter.measurer())
+                    }
+                    None => view::live(&lives),
+                }
+            }
             _ => match self.rest {
                 Some(index) => self.entries[index].bit.closed(),
                 None => {
@@ -943,12 +952,12 @@ impl Inner {
         self.laid.hit_at(x, y).map(|(i, _)| i)
     }
 
-    /// The entry whose look shows the items: the open tab's Bit, or the Bit shown at rest.
+    /// The entry whose look shows the items: the open tab's Bit, or the Bit shown at rest, also beside activities.
     fn item_owner(&self) -> Option<usize> {
         match self.drawn.as_ref()?.mode {
             Mode::Open => self.tabs().get(self.tab).copied(),
-            Mode::Rest => self.rest,
-            Mode::Live | Mode::Peek => None,
+            Mode::Rest | Mode::Live => self.rest,
+            Mode::Peek => None,
         }
     }
 

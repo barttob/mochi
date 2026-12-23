@@ -3,7 +3,7 @@
 use mochi_bits::{Activity, Level};
 use mochi_core::command::{Action, Invocation};
 use mochi_glaze::{TextSize, Theme};
-use mochi_ui::{Align, DrawOp, Node, RectF, Tone, glyph};
+use mochi_ui::{Align, DrawOp, Measure, Node, RectF, Tone, glyph, layout};
 
 use crate::logic::{Mode, Sourced};
 
@@ -78,6 +78,17 @@ pub fn live(activities: &[Sourced]) -> Node {
         children.push(look);
     }
     Node::Row { children, gap: Some(6.0) }
+}
+
+/// `live` with `rest`, the look of the Bit at rest, at the right; without it when both do not fit in `room` DIPs.
+pub fn live_beside(activities: &[Sourced], rest: Node, room: f32, theme: &Theme, measure: &dyn Measure) -> Node {
+    const GAP: f32 = 12.0;
+    let live = live(activities);
+    let width = |node: &Node| layout(node, room, theme, measure).width;
+    if width(&live) + GAP + width(&rest) > room {
+        return live;
+    }
+    Node::Row { children: vec![live, rest], gap: Some(GAP) }
 }
 
 /// A peek; clicking one from a Bit opens its tab.
@@ -165,6 +176,24 @@ mod tests {
         assert_eq!(node.texts(), ["Song", "Compiling"]);
         assert_eq!(node.actions(), [Action::Command(open_tab("media")), Action::Command(open_tab("build"))]);
         assert!(peek(&sourced(None, "Saved")).actions().is_empty(), "text peeks have no tab");
+    }
+
+    #[test]
+    fn the_rest_look_stays_at_the_right_only_where_it_fits() {
+        struct TenEach;
+        impl Measure for TenEach {
+            fn text(&self, text: &str, _: &mochi_ui::Font) -> (f32, f32) {
+                (text.chars().count() as f32 * 10.0, 16.0)
+            }
+        }
+        let texts = |room| {
+            let rest = Node::text("09:41").into();
+            let node = live_beside(&[sourced(Some("media"), "Song")], rest, room, &Theme::default(), &TenEach);
+            assert_eq!(node.actions(), [Action::Command(open_tab("media"))]);
+            node.texts().into_iter().map(String::from).collect::<Vec<_>>()
+        };
+        assert_eq!(texts(200.0), ["Song", "09:41"]);
+        assert_eq!(texts(90.0), ["Song"], "the activity keeps its room");
     }
 
     #[test]
