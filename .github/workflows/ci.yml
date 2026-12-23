@@ -3,6 +3,8 @@ name: ci
 
 on:
   push:
+    # The website publishes itself (site.yml) and is no reason for a release.
+    paths-ignore: ["site/**"]
   pull_request:
 
 # Releases go one at a time, so that two merges never take the same version.

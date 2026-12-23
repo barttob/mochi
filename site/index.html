@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mochi Shell: a small, soft desktop shell for Windows 11</title>
+<meta name="description" content="One native Rust program for your taskbar, Start menu, Alt+Tab and quick settings, with a launcher and an island, all lit by your wallpaper. Free and open source.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Mochi Shell">
+<meta property="og:description" content="A small, soft desktop shell for Windows 11.">
+<meta property="og:url" content="https://barttob.github.io/mochi/">
+<meta property="og:image" content="https://barttob.github.io/mochi/pictures/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="mochi.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/Fredoka-Medium.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="blob.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <nav class="zone" aria-label="Main">
+    <a class="pill mark" href="#top" aria-label="Mochi, top of the page"><img src="mochi.svg" alt="" width="22" height="22"></a>
+    <a class="pill wide" href="#parts">Parts</a>
+    <a class="pill wide" href="#flavours">Flavours</a>
+    <a class="pill wide" href="#shortcuts">Shortcuts</a>
+  </nav>
+  <div class="blob" id="blob">
+    <button class="rest" id="blob-rest" type="button" aria-expanded="false" aria-controls="blob-open">
+      <span id="blob-text">Mochi</span>
+    </button>
+    <div class="open" id="blob-open" inert>
+      <div class="row">
+        <div>
+          <p class="hello" id="blob-hello">Hello</p>
+          <p class="quiet" id="blob-date"></p>
+        </div>
+        <p class="time" id="blob-time"></p>
+      </div>
+      <div class="card row">
+        <div>
+          <p class="quiet">Timer</p>
+          <p class="count" id="timer-left">1:00</p>
+        </div>
+        <button class="accent" id="timer-button" type="button">Start</button>
+      </div>
+      <div class="links">
+        <a class="card" href="#parts">Parts</a>
+        <a class="card" href="#flavours">Flavours</a>
+        <a class="card" href="#shortcuts">Shortcuts</a>
+        <a class="card" href="#install">Install</a>
+      </div>
+      <p class="quiet">Start the timer and close the Blob: it keeps counting in the pill.</p>
+    </div>
+  </div>
+  <div class="zone">
+    <a class="pill wide" href="https://github.com/barttob/mochi">GitHub</a>
+    <a class="pill get" href="#install">Install</a>
+  </div>
+</header>
+<p class="hidden" id="blob-news" role="status"></p>
+
+<main id="main">
+  <section class="hero" id="top">
+    <img class="face" src="mochi.svg" alt="" width="132" height="132">
+    <h1>Windows, reimagined.</h1>
+    <p class="lead">Mochi is a small, soft desktop shell for Windows 11. One native Rust program for your taskbar, Start
+      menu, Alt+Tab and quick settings, lit by your wallpaper.</p>
+    <p class="actions">
+      <a class="button main" href="https://github.com/barttob/mochi/releases/latest/download/MochiShellSetup.exe">Download for Windows 11</a>
+      <a class="button" href="https://github.com/barttob/mochi">See the source</a>
+    </p>
+    <p class="note">Free, MIT licensed, and an alpha. <a href="#install">Read this before you install.</a></p>
+    <a class="shot" href="pictures/desktop.webp">
+      <img src="pictures/desktop.webp" srcset="pictures/desktop-small.webp 1100w, pictures/desktop.webp 2400w" sizes="(max-width: 1240px) 94vw, 1160px" width="2400" height="1100" alt="Mochi's Bar along the top of the screen, with the Blob open on its Home tab, weather, a to-do list and quick settings">
+    </a>
+  </section>
+
+  <section class="facts" aria-label="Footprint">
+    <dl>
+      <div><dt>Program</dt><dd>3.4 MB</dd></div>
+      <div><dt>Memory, idle</dt><dd>27.5 MB</dd></div>
+      <div><dt>Processor, idle</dt><dd>0.04%</dd></div>
+    </dl>
+    <p>Measured with the default settings on two screens. No web view and no extra runtime.
+      <a href="https://github.com/barttob/mochi/blob/main/docs/footprint.md">See the measurements</a></p>
+  </section>
+
+  <section id="parts" class="part">
+    <div class="words">
+      <h2>The Blob keeps an eye on things</h2>
+      <p>It rests as a small pill, shows what is running, and peeks when something happens. Click it for your day at a
+        glance: music, calendar, timers, clipboard history, and Pocket for files you want to carry somewhere.</p>
+      <p>There is a small one at the top of this page. <button class="inline" id="try-blob" type="button">Open it</button></p>
+    </div>
+    <a class="shot" href="pictures/blob.webp">
+      <img loading="lazy" src="pictures/blob.webp" srcset="pictures/blob-small.webp 1100w, pictures/blob.webp 2039w" sizes="(max-width: 1240px) 94vw, 1160px" width="2039" height="1152" alt="The Blob at rest, with live activities and peeks, and its media, clipboard, calendar, timers and Pocket tabs">
+    </a>
+  </section>
+
+  <section class="part">
+    <div class="words">
+      <h2>Pop finds it, Box keeps it</h2>
+      <p>Press <kbd>Alt</kbd>+<kbd>Space</kbd> and type. Pop looks through apps, files, bookmarks, open windows and
+        settings, and learns what you pick. Press <kbd>Win</kbd> for Box, a start menu with your apps in groups and
+        folders.</p>
+    </div>
+    <a class="shot from-left" href="pictures/pop-and-box.webp">
+      <img loading="lazy" src="pictures/pop-and-box.webp" srcset="pictures/pop-and-box-small.webp 1100w, pictures/pop-and-box.webp 2160w" sizes="(max-width: 1240px) 94vw, 1160px" width="2160" height="1038" alt="Pop with search results and a calculation, beside Box with pinned apps, recent files and power buttons">
+    </a>
+    <table class="typed">
+      <caption>Things to type in Pop</caption>
+      <tbody>
+        <tr><th scope="row"><code>20% of 80</code></th><td>Works it out; Enter copies the answer</td></tr>
+        <tr><th scope="row"><code>time in tokyo</code></th><td>Tells you the time there</td></tr>
+        <tr><th scope="row"><code>focus 45</code></th><td>Starts a focus session</td></tr>
+        <tr><th scope="row"><code>/report</code></th><td>Looks only for files and folders</td></tr>
+        <tr><th scope="row"><code>@mail</code></th><td>Looks only through open windows</td></tr>
+        <tr><th scope="row"><code>&gt;</code></th><td>Lists every command Mochi has</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="part">
+    <div class="words">
+      <h2>Flip and Snap move your windows</h2>
+      <p>Flip is Alt+Tab in the order you last used things, across screens and virtual desktops. Keep
+        <kbd>Alt</kbd> held and type to filter. Hold <kbd>Shift</kbd> while you drag a window and Snap offers zones,
+        with a layout for each screen.</p>
+    </div>
+    <a class="shot from-left" href="pictures/windows.webp">
+      <img loading="lazy" src="pictures/windows.webp" srcset="pictures/windows-small.webp 1100w, pictures/windows.webp 2056w" sizes="(max-width: 1240px) 94vw, 1160px" width="2056" height="666" alt="Flip's list layout, beside Snap's zones with one chosen">
+    </a>
+  </section>
+
+  <section class="part">
+    <div class="words">
+      <h2>Quick settings, without the detour</h2>
+      <p>Sound, Wi-Fi, Bluetooth, brightness and power sit in the Bar. Notifications can group by app and copy login
+        codes with a click, and you choose which tray icons stay in sight.</p>
+      <p class="quiet">Notifications are off until you add them, and some Windows builds do not support them yet.</p>
+    </div>
+    <a class="shot" href="pictures/panel.webp">
+      <img loading="lazy" src="pictures/panel.webp" srcset="pictures/panel-small.webp 1100w, pictures/panel.webp 1962w" sizes="(max-width: 1240px) 94vw, 1160px" width="1962" height="1038" alt="The sound page, notifications grouped by app, and tray icon rules">
+    </a>
+  </section>
+
+  <section class="part">
+    <div class="words">
+      <h2>Puff says it quietly</h2>
+      <p>Volume, brightness, battery, devices and Caps Lock each get a small pop-up that never takes a click from you.</p>
+    </div>
+    <a class="shot from-left" href="pictures/puff.webp">
+      <img loading="lazy" src="pictures/puff.webp" srcset="pictures/puff-small.webp 1100w, pictures/puff.webp 1376w" sizes="(max-width: 1240px) 94vw, 1160px" width="1376" height="286" alt="Puff's pop-ups for volume, brightness, charging, headphones, Caps Lock and the microphone">
+    </a>
+  </section>
+
+  <section id="flavours" class="part">
+    <div class="words">
+      <h2>Pick a flavour</h2>
+      <p>Five looks come with Mochi. Choose one and watch the Bar at the top of this page: its colours, corners and
+        gaps are the flavour's own.</p>
+    </div>
+    <fieldset class="flavours">
+      <legend class="hidden">Flavour</legend>
+      <label class="mochi"><input type="radio" name="flavour" value="Mochi" checked><b>Mochi</b><span>Nearly black glass, lit by your wallpaper</span></label>
+      <label class="matcha"><input type="radio" name="flavour" value="Matcha"><b>Matcha</b><span>Deep green on a solid rail</span></label>
+      <label class="sakura"><input type="radio" name="flavour" value="Sakura"><b>Sakura</b><span>Pale pink, round, with room between</span></label>
+      <label class="kuro"><input type="radio" name="flavour" value="Kuro"><b>Kuro</b><span>Black and sharp, the Blob as a notch</span></label>
+      <label class="yuzu"><input type="radio" name="flavour" value="Yuzu"><b>Yuzu</b><span>Warm yellow glass, also with a notch</span></label>
+    </fieldset>
+  </section>
+
+  <section class="part beside">
+    <div class="words">
+      <h2>Every option, two ways</h2>
+      <p>Tune is the settings window, with search and undo. Everything it changes lives in one text file, so you can
+        edit that instead. Your comments stay, and a mistake never breaks your desktop: Mochi keeps the last settings
+        that worked and names the line.</p>
+<pre tabindex="0" aria-label="Example settings file"><code>flavour = "matcha"
+
+[bar.main]
+edge = "bottom"
+right = ["tray", "status", "clock"]
+
+[flip]
+layout = "list"</code></pre>
+      <p><a href="https://github.com/barttob/mochi/blob/main/docs/config.md">Read about every option</a></p>
+    </div>
+    <a class="shot whole" href="pictures/tune.webp">
+      <img loading="lazy" src="pictures/tune.webp" srcset="pictures/tune-small.webp 1100w, pictures/tune.webp 1566w" sizes="(max-width: 1000px) 94vw, 640px" width="1566" height="1227" alt="Tune's Look section, with colour, material, shape and text settings">
+    </a>
+  </section>
+
+  <section id="shortcuts" class="part">
+    <div class="words">
+      <h2>Keys to remember</h2>
+      <p>Every action also has a command, which your own shortcut or script can run.</p>
+    </div>
+    <table class="keys">
+      <tbody>
+        <tr><th scope="row"><kbd>Alt</kbd>+<kbd>Space</kbd></th><td>Open Pop</td></tr>
+        <tr><th scope="row"><kbd>Win</kbd></th><td>Open or close Box</td></tr>
+        <tr><th scope="row"><kbd>Alt</kbd>+<kbd>Tab</kbd></th><td>Switch windows with Flip</td></tr>
+        <tr><th scope="row"><kbd>Win</kbd>+<kbd>Tab</kbd></th><td>See every window and desktop with Spread</td></tr>
+        <tr><th scope="row"><kbd>Win</kbd>+<kbd>1</kbd> to <kbd>0</kbd></th><td>Go to an app on the Bar</td></tr>
+        <tr><th scope="row"><kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd></th><td>Open or close the Blob</td></tr>
+        <tr><th scope="row"><kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd></th><td>Move the keyboard to the Bar</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="part">
+    <div class="words">
+      <h2>It keeps to itself</h2>
+      <p>No account, telemetry, analytics or ads. With the default settings, Mochi goes online only when you check for
+        updates. Weather, lyrics and calendar feeds connect only after you set them up.
+        <a href="https://github.com/barttob/mochi/blob/main/docs/privacy.md">See every request it can make</a></p>
+    </div>
+  </section>
+
+  <section id="install" class="part install">
+    <div class="words">
+      <h2>Install Mochi</h2>
+      <p><strong>Mochi is an alpha.</strong> It hides the Windows taskbar while it runs and puts it back when it stops.
+        Expect rough edges, and please
+        <a href="https://github.com/barttob/mochi/issues/new/choose">report them</a>.</p>
+      <ol>
+        <li>Download the setup program and run it. It has no code signing certificate yet, so Windows SmartScreen may
+          warn you.</li>
+        <li>Choose whether Mochi starts when you sign in, then click <b>Install</b>.</li>
+        <li>Click <b>Start Mochi</b>, press <kbd>Alt</kbd>+<kbd>Space</kbd>, and type something.</li>
+      </ol>
+      <p class="actions">
+        <a class="button main" href="https://github.com/barttob/mochi/releases/latest/download/MochiShellSetup.exe">Download for Windows 11</a>
+        <a class="button" href="https://github.com/barttob/mochi/releases/latest">Release notes</a>
+      </p>
+      <p>It installs for your user only and needs no administrator rights. To quit, open Pop and type
+        <code>&gt;quit</code>. To remove it, use Windows Settings, under Installed apps.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p><a href="https://github.com/barttob/mochi">GitHub</a>
+    <a href="https://github.com/barttob/mochi/blob/main/docs/config.md">Options</a>
+    <a href="https://github.com/barttob/mochi/blob/main/docs/privacy.md">Privacy</a>
+    <a href="https://github.com/barttob/mochi/blob/main/LICENSE">MIT license</a></p>
+  <p>Pictures are drawn by Mochi itself with sample data. This page sets no cookies and has no analytics.</p>
+  <p>Mochi Shell is not affiliated with Microsoft. Windows is a trademark of Microsoft.</p>
+</footer>
+</body>
+</html>
