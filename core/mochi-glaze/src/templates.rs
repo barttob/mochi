@@ -2,6 +2,8 @@
 
 use std::fmt::Write;
 
+use mochi_core::json::string as json_string;
+
 use crate::palette::readable;
 use crate::{Palette, Rgba, Scheme};
 
@@ -232,27 +234,6 @@ fn object(out: &mut String, indent: &str, fields: &[(&str, String)]) {
         let _ = write!(out, "{indent}  {}: {value}", json_string(key));
     }
     let _ = write!(out, "\n{indent}}}");
-}
-
-/// `text` as a quoted JSON string.
-fn json_string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if u32::from(c) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// `"#rrggbb"`, or `"#rrggbbaa"` when the colour is see-through.

@@ -224,6 +224,11 @@ impl Host {
         self.with(|inner| inner.command(invocation))
     }
 
+    /// Whether Bit `id` is on a Bar.
+    pub fn has(&self, id: &str) -> bool {
+        self.with(|inner| inner.bars.iter().any(|bar| bar.pill_of(id).is_some()))
+    }
+
     /// The gap a visible Bar keeps for the Blob, if any.
     pub fn blob_slot(&self) -> Option<Slot> {
         self.with(|inner| inner.bars.iter().find_map(Bar::blob_slot))

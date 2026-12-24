@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+use mochi_core::command::Invocation;
+use mochi_core::poke::{self, Request};
+
 pub const USAGE: &str = "\
 usage: mochi [ROLE] [OPTIONS]
 
@@ -27,7 +30,13 @@ roles:
   identity remove    remove the identity package registered for this exe's folder
   identity pack FILE maintainer: write the unsigned identity package, for signing
   run COMMAND [ARG]  send a command to the running shell, e.g. `mochi run power.lock`
+  open WHAT [TEXT]   open pop, blob, box, flip, spread, tune, config, or a Bit by its id;
+                     TEXT is what Pop starts with, or the Blob's tab
+  flavour [NAME]     list the flavours, or use one
+  profile [NAME]     list the profiles, or hold one on whatever its conditions
+      --auto             let the conditions choose again
   commands           list every command and every kind of Bit
+                     these five take --json first, to answer in JSON for scripts
   claude-status      read Claude Code status-line JSON for the ai Bit; --passthrough forwards it unchanged
   render [BIT]       draw Bits with sample data into PNG files (all of them by default);
                      `render blob` draws the Blob's looks, `render puff` Puff's pop-ups,
@@ -136,8 +145,14 @@ pub enum Role {
     Uninstall,
     Release(ReleaseCommand),
     Identity(IdentityCommand),
-    Run(String),
-    Commands,
+    /// Ask the running shell.
+    Ask {
+        request: Request,
+        json: bool,
+    },
+    Commands {
+        json: bool,
+    },
     ClaudeStatus {
         passthrough: bool,
     },
@@ -226,6 +241,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
                 "release" => "release",
                 "identity" => "identity",
                 "run" => "run",
+                "open" => "open",
+                "flavour" => "flavour",
+                "profile" => "profile",
                 "commands" => "commands",
                 "claude-status" => "claude-status",
                 "render" => "render",
@@ -302,11 +320,45 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             }
         }
         "run" => {
+            // Only before the command: after it, everything is the command's argument.
+            let json = o.args.next_if(|word| word == "--json").is_some();
             let words: Vec<String> = o.args.collect();
             if words.is_empty() {
                 return Err(ArgError::Missing("a command, e.g. `mochi run power.lock`"));
             }
-            Ok(Role::Run(words.join(" ")))
+            Ok(Role::Ask { request: Request::Run(Invocation::parse(&words.join(" "))), json })
+        }
+        "open" => {
+            let json = o.args.next_if(|word| word == "--json").is_some();
+            let what = match o.next() {
+                Some(option) if option.starts_with("--") => return Err(o.unknown(option)),
+                Some(what) => what,
+                None => {
+                    return Err(ArgError::Missing("what to open: pop, blob, box, flip, spread, tune, config or a Bit"));
+                }
+            };
+            let text = o.args.by_ref().collect::<Vec<_>>().join(" ");
+            match poke::open(&what, (!text.is_empty()).then(|| text.clone())) {
+                Some(invocation) => Ok(Role::Ask { request: Request::Run(invocation), json }),
+                None => Err(o.unknown(text)),
+            }
+        }
+        "flavour" | "profile" => {
+            let (mut json, mut request) = (false, None);
+            while let Some(option) = o.next() {
+                match option.as_str() {
+                    "--json" => json = true,
+                    "--auto" if role == "profile" && request.is_none() => {
+                        request = Some(Request::Run(Invocation::new("profile.auto")));
+                    }
+                    name if !name.starts_with("--") && request.is_none() => {
+                        request = Some(Request::Run(Invocation::with_arg(format!("{role}.use"), name)));
+                    }
+                    _ => return Err(o.unknown(option)),
+                }
+            }
+            let list = if role == "flavour" { Request::Flavours } else { Request::Profiles };
+            Ok(Role::Ask { request: request.unwrap_or(list), json })
         }
         "claude-status" => {
             let passthrough = match o.next() {
@@ -319,10 +371,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             }
             Ok(Role::ClaudeStatus { passthrough })
         }
-        "commands" => match o.next() {
-            Some(option) => Err(o.unknown(option)),
-            None => Ok(Role::Commands),
-        },
+        "commands" => {
+            let json = o.args.next_if(|word| word == "--json").is_some();
+            match o.next() {
+                Some(option) => Err(o.unknown(option)),
+                None => Ok(Role::Commands { json }),
+            }
+        }
         "render" => {
             let mut opts = RenderOptions {
                 bit: None,
@@ -518,8 +573,38 @@ mod tests {
 
     #[test]
     fn run_takes_the_rest_of_the_line() {
-        assert_eq!(parse_str("run media.seek 0.5"), Ok(Role::Run("media.seek 0.5".into())));
-        assert!(matches!(parse_str("run"), Err(ArgError::Missing(_))));
+        let seek = Request::Run(Invocation::with_arg("media.seek", "0.5"));
+        assert_eq!(parse_str("run media.seek 0.5"), Ok(Role::Ask { request: seek.clone(), json: false }));
+        assert_eq!(parse_str("run --json media.seek 0.5"), Ok(Role::Ask { request: seek, json: true }));
+        let peek = Request::Run(Invocation::with_arg("blob.peek", "use --json"));
+        assert_eq!(parse_str("run blob.peek use --json"), Ok(Role::Ask { request: peek, json: false }));
+        for line in ["run", "run --json", "open", "open --json"] {
+            assert!(matches!(parse_str(line), Err(ArgError::Missing(_))), "{line}");
+        }
+    }
+
+    #[test]
+    fn open_flavour_and_profile_become_requests() {
+        let run = |name: &str, arg: Option<&str>| {
+            Request::Run(Invocation { name: name.into(), arg: arg.map(str::to_string) })
+        };
+        for (line, request, json) in [
+            ("open pop", run("pop.open", None), false),
+            ("open --json blob calendar", run("blob.open", Some("calendar")), true),
+            ("open clock", run("bit.clock.open", None), false),
+            ("flavour", Request::Flavours, false),
+            ("flavour --json", Request::Flavours, true),
+            ("flavour kuro --json", run("flavour.use", Some("kuro")), true),
+            ("profile", Request::Profiles, false),
+            ("profile auto", run("profile.use", Some("auto")), false),
+            ("profile --auto", run("profile.auto", None), false),
+        ] {
+            assert_eq!(parse_str(line), Ok(Role::Ask { request, json }), "{line}");
+        }
+        for line in ["open clock now", "open --x", "flavour --auto", "flavour a b", "profile a --auto", "commands x"] {
+            assert!(matches!(parse_str(line), Err(ArgError::UnknownOption { .. })), "{line}");
+        }
+        assert_eq!(parse_str("commands --json"), Ok(Role::Commands { json: true }));
     }
 
     #[test]

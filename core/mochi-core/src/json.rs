@@ -1,4 +1,7 @@
-//! A small JSON reader: web answers and command output for Bits, browser bookmarks and profiles for Pop.
+//! A small JSON reader and writer: web answers and command output for Bits, browser bookmarks and profiles for Pop,
+//! and Poke's answers.
+
+use std::fmt::{self, Write as _};
 
 /// A JSON value. Numbers keep the text they were written with.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +46,51 @@ impl Json {
             _ => None,
         }
     }
+}
+
+/// The value as JSON on one line.
+impl fmt::Display for Json {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Json::Null => f.write_str("null"),
+            Json::Bool(value) => write!(f, "{value}"),
+            Json::Number(text) => f.write_str(text),
+            Json::String(text) => f.write_str(&string(text)),
+            Json::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    write!(f, "{}{item}", if i == 0 { '[' } else { ',' })?;
+                }
+                f.write_str(if items.is_empty() { "[]" } else { "]" })
+            }
+            Json::Object(fields) => {
+                for (i, (key, value)) in fields.iter().enumerate() {
+                    write!(f, "{}{}:{value}", if i == 0 { '{' } else { ',' }, string(key))?;
+                }
+                f.write_str(if fields.is_empty() { "{}" } else { "}" })
+            }
+        }
+    }
+}
+
+/// `text` as a quoted JSON string.
+pub fn string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if u32::from(c) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Reads one JSON value filling the whole text (surrounding white space allowed).
@@ -295,6 +343,12 @@ mod tests {
             assert_eq!(parse(bad), None, "{bad}");
         }
         assert_eq!(parse(&"[".repeat(1000)), None);
+    }
+
+    #[test]
+    fn writes_what_it_reads() {
+        let text = r#"{"a":[],"b":{},"c":[1,-1.5e3,null,true],"d \"e\"":"C:\\x\n\u0001é😀"}"#;
+        assert_eq!(parse(text).unwrap().to_string(), text);
     }
 
     #[test]

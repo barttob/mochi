@@ -40,6 +40,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0033](0033-brand.md) | Mochi's character as logo and icon, Nunito Sans and Fredoka inside the program | Accepted, amends 0021 |
 | [0034](0034-releases.md) | Work on `dev`; every merge to `main` is built, signed and published by GitHub as the next version | Accepted, amends 0014 |
 | [0035](0035-website.md) | The website is one static page in `site/`, published to GitHub Pages from `dev` | Accepted |
+| [0036](0036-poke.md) | Poke: every command from a terminal, answered with what came of it, for the signed-in user only | Accepted, amends 0009 |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.

@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::Duration;
 
+use mochi_core::command::Invocation;
 use mochi_core::config::TEMPLATE;
+use mochi_core::poke::Request;
 use mochi_windows::{process, registry, shortcut};
 
 use crate::identity::{self, Outcome};
@@ -172,7 +174,7 @@ pub fn launch_shell() -> Result<(), String> {
 
 /// Asks a running shell to quit; when it answered and `wait`, waits for `exe` to end.
 fn quit_shell(exe: &Path, wait: bool) -> Result<(), String> {
-    let answered = mochi_services::send_command("mochi.quit").is_ok();
+    let answered = mochi_services::ask(&Request::Run(Invocation::new("mochi.quit"))).is_ok();
     if answered && wait && !process::wait_for_exit_of(exe, QUIT_TIMEOUT) {
         return Err("Mochi Shell is still running; close it and try again".into());
     }

@@ -19,12 +19,13 @@ use mochi_bits::resolve::{Spec, resolve};
 use mochi_blob::Blob;
 use mochi_box::BoxMenu;
 use mochi_core::command::{Action, Invocation, Outgoing};
-use mochi_core::config::{Config, ConfigError, UpdateCheck, line_of};
+use mochi_core::config::{Config, ConfigError, TEMPLATE, UpdateCheck, line_of};
 use mochi_core::drag::{Carried, Effect};
 use mochi_core::events::{ConfigFile, Event, Need, PuffKind, PuffNews, ServiceCommand, SnapMove, TrayClick, TrayRule};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
 use mochi_core::pins::PinEdit;
+use mochi_core::poke::{self, Reply, Request};
 use mochi_core::profile::{self, Profile, Situation};
 use mochi_core::snap::Dir;
 use mochi_core::time::LocaleNames;
@@ -92,6 +93,8 @@ struct Controller {
     everyday: Option<Everyday>,
     /// The profiles that applied when last looked, in file order; shown unless `profile_problem` says why not.
     active: Vec<String>,
+    /// The profile `profile.use` holds on in place of those that apply; forgotten when Mochi quits.
+    held: Option<String>,
     /// The app in front, for profiles with `apps`; Mochi's own windows leave it as it was.
     app: Option<String>,
     locale: LocaleNames,
@@ -182,6 +185,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         applied_text: None,
         everyday: None,
         active: Vec::new(),
+        held: None,
         app: None,
         locale: locale::names(),
         system,
@@ -291,6 +295,7 @@ impl Controller {
                 match event {
                     Event::Config(file) => self.apply_config(file),
                     Event::Command(invocation) => self.command(invocation),
+                    Event::Poke(request, answer) => answer.send(self.poke(request)),
                     Event::Puff(news) => self.show_puff(&news),
                     Event::Pop(results) => self.pop.results(results),
                     Event::Flip(news) => self.flip.news(news),
@@ -318,12 +323,18 @@ impl Controller {
             outgoing.extend(self.spread.take_outgoing());
             for item in outgoing {
                 busy = true;
-                match item {
-                    Outgoing::Action(action) => self.act(action),
+                let sent = match item {
+                    Outgoing::Action(action) => {
+                        self.act(action);
+                        Ok(())
+                    }
                     Outgoing::Dropped(items) => {
                         self.to_service(|n| *n == Need::Pocket, ServiceCommand::PocketAdd(items))
                     }
-                    Outgoing::Rearranged => self.place_blob(false),
+                    Outgoing::Rearranged => {
+                        self.place_blob(false);
+                        Ok(())
+                    }
                     Outgoing::Request(
                         command @ (ServiceCommand::FlipList | ServiceCommand::FlipAck | ServiceCommand::FlipHandOver),
                     ) => self.to_service(|n| matches!(n, Need::Flip(_)), command),
@@ -337,6 +348,9 @@ impl Controller {
                         self.to_service(|n| matches!(n, Need::Spread(_)), command)
                     }
                     Outgoing::Request(command) => self.to_service(|n| matches!(n, Need::Pop(_)), command),
+                };
+                if let Err(error) = sent {
+                    eprintln!("mochi: {error}");
                 }
             }
             // A focus session started or ended: tell every Bit (Pings keeps quiet during one).
@@ -411,6 +425,7 @@ impl Controller {
             Ok(everyday) => {
                 self.applied_text = Some(text);
                 self.config_problem = None;
+                self.held.take_if(|held| !everyday.profiles.iter().any(|p| p.name == *held));
                 self.everyday = Some(everyday);
                 self.set_profile_timer();
                 let active = self.situation_profiles();
@@ -446,8 +461,11 @@ impl Controller {
         self.everyday.as_ref().map_or(&[], |everyday| &everyday.profiles)
     }
 
-    /// Names of the profiles that apply now: the screens, the time and the app in front.
+    /// Names of the profiles that apply now: the one held on, else by the screens, the time and the app in front.
     fn situation_profiles(&self) -> Vec<String> {
+        if let Some(held) = &self.held {
+            return vec![held.clone()];
+        }
         let profiles = self.profiles();
         if profiles.is_empty() {
             return Vec::new();
@@ -656,34 +674,40 @@ impl Controller {
         }
     }
 
+    /// Answers another process (Poke).
+    fn poke(&mut self, request: Request) -> Reply {
+        match request {
+            Request::Run(invocation) => self.run_command(&invocation).map(|()| Vec::new()),
+            Request::Flavours => Ok(match &self.everyday {
+                Some(Everyday { written, .. }) => poke::flavours(&written.flavours(), written.flavour_name()),
+                None => poke::flavours(&Config::default().flavours(), "mochi"),
+            }),
+            Request::Profiles => Ok(poke::profiles(self.profiles(), &self.active, self.held.as_deref())),
+        }
+    }
+
     fn command(&mut self, invocation: Invocation) {
+        if let Err(error) = self.run_command(&invocation) {
+            eprintln!("mochi: {invocation}: {error}");
+        }
+    }
+
+    /// Runs a command, or says why it could not be. A service does its part on its own thread later, so what fails
+    /// there is not known here.
+    fn run_command(&mut self, invocation: &Invocation) -> Result<(), String> {
+        let name = invocation.name.as_str();
         let arg = invocation.arg.as_deref();
-        let window_target = || match arg.and_then(|a| a.parse::<isize>().ok()) {
-            Some(raw) => Some(WindowId::from_raw(raw)),
-            None => toplevel::foreground(),
-        };
+        let text = arg.map(str::trim).filter(|a| !a.is_empty());
+        let plain = |result: mochi_windows::Result<()>| result.map_err(|error| error.to_string());
         let media = |command| {
-            if !self.services.command(&Need::Media, command) {
-                eprintln!("mochi: no media Bit is running");
-            }
+            let sent = self.services.command(&Need::Media, command);
+            sent.then_some(()).ok_or_else(|| "no media Bit is on screen".to_string())
         };
-        let result: mochi_windows::Result<()> = match invocation.name.as_str() {
-            "mochi.quit" => {
-                window::quit();
-                Ok(())
-            }
-            "config.open" => {
-                self.open_config();
-                Ok(())
-            }
-            "tune.open" => {
-                self.open_tune();
-                Ok(())
-            }
-            "fresh.check" => {
-                self.check_updates(true);
-                Ok(())
-            }
+        match name {
+            "mochi.quit" => window::quit(),
+            "config.open" => return self.open_config(),
+            "tune.open" => return open_tune(),
+            "fresh.check" => self.check_updates(true),
             "config.reload" => {
                 self.applied_text = None;
                 let file = match std::fs::read_to_string(&self.config_path) {
@@ -692,92 +716,80 @@ impl Controller {
                     Err(error) => ConfigFile::Unreadable(error.to_string()),
                 };
                 self.apply_config(file);
-                Ok(())
+                return self.config_problem.clone().map_or(Ok(()), Err);
+            }
+            "flavour.use" => return self.use_flavour(text.ok_or("needs a flavour's name")?),
+            "profile.use" => {
+                let name = text.ok_or("needs a profile's name")?;
+                if !self.profiles().iter().any(|p| p.name == name) {
+                    return Err(format!("mochi.toml has no profile \"{name}\""));
+                }
+                self.held = Some(name.to_string());
+                self.profiles_changed();
+                return self.profile_problem.clone().map_or(Ok(()), Err);
+            }
+            "profile.auto" => {
+                self.held = None;
+                self.profiles_changed();
             }
             "pop.forget" => {
-                match arg.map(str::trim).filter(|a| !a.is_empty()) {
-                    Some(key) => self.to_service(|n| matches!(n, Need::Pop(_)), ServiceCommand::PopForget(key.into())),
-                    None => eprintln!("mochi: pop.forget needs a result's key"),
-                }
-                Ok(())
+                let key = text.ok_or("needs a result's key")?;
+                return self.to_service(|n| matches!(n, Need::Pop(_)), ServiceCommand::PopForget(key.into()));
             }
             "pop.open" | "pop.close" => {
                 // Pop, Box and Spread take over from each other; what was in front of the first gets the keyboard back.
                 let before = self.box_menu.previous().or_else(|| self.spread.previous());
-                if !self.pop.command(&invocation) {
-                    eprintln!("mochi: Pop is off ([pop] enabled = false)");
-                } else if let Some(window) = before {
+                if !self.pop.command(invocation) {
+                    return Err("Pop is off ([pop] enabled = false)".into());
+                }
+                if let Some(window) = before {
                     self.pop.returns_to(window);
                 }
-                Ok(())
             }
             "box.open" | "box.close" => {
                 let before = self.pop.previous().or_else(|| self.spread.previous());
-                if !self.box_menu.command(&invocation) {
-                    eprintln!("mochi: Box is off ([box] enabled = false)");
-                } else if let Some(window) = before {
+                if !self.box_menu.command(invocation) {
+                    return Err("Box is off ([box] enabled = false)".into());
+                }
+                if let Some(window) = before {
                     self.box_menu.returns_to(window);
                 }
-                Ok(())
             }
             "box.pin" | "box.unpin" => {
-                match arg.map(str::trim).filter(|a| !a.is_empty()) {
-                    Some(key) => {
-                        let edit = if invocation.name == "box.pin" { PinEdit::Pin } else { PinEdit::Unpin };
-                        self.to_service(|n| matches!(n, Need::Box(_)), ServiceCommand::BoxEdit(edit(key.into())));
-                    }
-                    None => eprintln!("mochi: {} needs an app's id or a full path", invocation.name),
-                }
-                Ok(())
+                let key = text.ok_or("needs an app's id or a full path")?;
+                let edit = if name == "box.pin" { PinEdit::Pin } else { PinEdit::Unpin };
+                return self.to_service(|n| matches!(n, Need::Box(_)), ServiceCommand::BoxEdit(edit(key.into())));
             }
             "spread.open" | "spread.close" => {
                 let before = self.pop.previous().or_else(|| self.box_menu.previous());
-                if !self.spread.command(&invocation) {
-                    eprintln!("mochi: Spread is off ([spread] enabled = false)");
-                } else if let Some(window) = before {
+                if !self.spread.command(invocation) {
+                    return Err("Spread is off ([spread] enabled = false)".into());
+                }
+                if let Some(window) = before {
                     self.spread.returns_to(window);
                 }
-                Ok(())
             }
             "desktops.switch" => {
-                match arg.and_then(|a| a.trim().parse().ok()).and_then(|number| desktops::read().steps_to(number)) {
-                    Some(steps) => desktops::step(steps),
-                    None => eprintln!("mochi: desktops.switch needs the number of a desktop there is"),
-                }
-                Ok(())
+                let steps = text.and_then(|a| a.parse().ok()).and_then(|number| desktops::read().steps_to(number));
+                desktops::step(steps.ok_or("needs the number of a desktop there is")?);
             }
-            "desktops.next" => {
-                desktops::step(1);
-                Ok(())
-            }
-            "desktops.previous" => {
-                desktops::step(-1);
-                Ok(())
-            }
-            "desktops.new" => {
-                desktops::add();
-                Ok(())
-            }
-            "desktops.close" => {
-                desktops::close();
-                Ok(())
-            }
-            name if name.starts_with("snap.") => {
-                match snap_command(name, arg) {
-                    Some(command) => self.to_service(|n| matches!(n, Need::Snap(_)), command),
-                    None => eprintln!("mochi: {name} needs a name"),
-                }
-                Ok(())
+            "desktops.next" => desktops::step(1),
+            "desktops.previous" => desktops::step(-1),
+            "desktops.new" => desktops::add(),
+            "desktops.close" => desktops::close(),
+            _ if name.starts_with("snap.") => {
+                let command = snap_command(name, arg).ok_or("needs a name")?;
+                return self.to_service(|n| matches!(n, Need::Snap(_)), command);
             }
             "flip.open" | "flip.close" => {
-                if !self.flip.command(&invocation) {
-                    eprintln!("mochi: Flip is off ([flip] enabled = false)");
+                if !self.flip.command(invocation) {
+                    return Err("Flip is off ([flip] enabled = false)".into());
                 }
-                Ok(())
             }
-            "shell.launch" | "shell.admin" | "shell.reveal" => match arg.map(str::trim).filter(|a| !a.is_empty()) {
-                Some(target) => match invocation.name.as_str() {
-                    "shell.launch" => tasks::launch(target),
+            "shell.launch" | "shell.admin" | "shell.reveal" => {
+                let target = text.ok_or("needs a path, shortcut or app")?;
+                match name {
+                    "shell.launch" => return plain(tasks::launch(target)),
                     "shell.admin" => {
                         // Waits until the user answers Windows' administrator prompt.
                         let target = target.to_string();
@@ -786,278 +798,199 @@ impl Controller {
                                 eprintln!("mochi: shell.admin {target}: {error}");
                             }
                         });
-                        Ok(())
                     }
-                    _ => shell::reveal(target),
-                },
-                None => {
-                    eprintln!("mochi: {} needs a path, shortcut or app", invocation.name);
-                    Ok(())
+                    _ => return plain(shell::reveal(target)),
                 }
-            },
-            "text.copy" | "text.paste" => match arg {
-                Some(text) => clipboard::put_text(&self.window, text).map(|()| {
-                    if invocation.name == "text.paste" {
-                        keyboard::paste_soon();
-                    }
-                }),
-                None => {
-                    eprintln!("mochi: {} needs text", invocation.name);
-                    Ok(())
+            }
+            "text.copy" | "text.paste" => {
+                plain(clipboard::put_text(&self.window, arg.ok_or("needs text")?))?;
+                if name == "text.paste" {
+                    keyboard::paste_soon();
                 }
-            },
-            "process.end" => match arg.and_then(|a| a.trim().parse::<u32>().ok()) {
-                Some(pid) => process::end(pid),
-                None => {
-                    eprintln!("mochi: process.end needs a process id");
-                    Ok(())
-                }
-            },
+            }
+            "process.end" => {
+                let pid = text.and_then(|a| a.parse::<u32>().ok()).ok_or("needs a process id")?;
+                return plain(process::end(pid));
+            }
             "window.focus" => {
-                match arg.and_then(|a| a.trim().parse::<isize>().ok()) {
-                    Some(raw) => {
-                        toplevel::force_to_front(WindowId::from_raw(raw));
-                    }
-                    None => eprintln!("mochi: window.focus needs a window id"),
-                }
-                Ok(())
+                toplevel::force_to_front(window_id(text).ok_or("needs a window id")?);
             }
-            "power.lock" => power::lock(),
-            "power.sleep" => power::sleep(),
-            "power.hibernate" => power::hibernate(),
-            "power.restart" => power::restart(),
-            "power.shutdown" => power::shutdown(),
-            "power.signout" => power::sign_out(),
-            "media.play_pause" => {
-                media(ServiceCommand::MediaPlayPause);
-                Ok(())
-            }
-            "media.next" => {
-                media(ServiceCommand::MediaNext);
-                Ok(())
-            }
-            "media.previous" => {
-                media(ServiceCommand::MediaPrevious);
-                Ok(())
-            }
+            "power.lock" => return plain(power::lock()),
+            "power.sleep" => return plain(power::sleep()),
+            "power.hibernate" => return plain(power::hibernate()),
+            "power.restart" => return plain(power::restart()),
+            "power.shutdown" => return plain(power::shutdown()),
+            "power.signout" => return plain(power::sign_out()),
+            "media.play_pause" => return media(ServiceCommand::MediaPlayPause),
+            "media.next" => return media(ServiceCommand::MediaNext),
+            "media.previous" => return media(ServiceCommand::MediaPrevious),
             "media.seek" => {
-                match arg.and_then(|a| a.parse::<f32>().ok()) {
-                    Some(fraction) if fraction.is_finite() => {
-                        media(ServiceCommand::MediaSeek(fraction.clamp(0.0, 1.0)));
-                        // Windows can keep reporting the pre-seek timeline for several seconds.
-                        let seek = Event::Command(invocation);
-                        self.host.event(&seek);
-                        self.blob.event(&seek);
-                        return;
-                    }
-                    _ => eprintln!("mochi: media.seek needs a position from 0 to 1"),
-                }
-                Ok(())
+                let fraction = text.and_then(|a| a.parse::<f32>().ok()).filter(|fraction| fraction.is_finite());
+                let fraction = fraction.ok_or("needs a position from 0 to 1")?;
+                media(ServiceCommand::MediaSeek(fraction.clamp(0.0, 1.0)))?;
+                // Windows can keep reporting the pre-seek timeline for several seconds.
+                let seek = Event::Command(invocation.clone());
+                self.host.event(&seek);
+                self.blob.event(&seek);
             }
             "media.output" => {
-                match arg {
-                    Some(id) => self.to_service(|n| *n == Need::Audio, ServiceCommand::SetOutput(id.to_string())),
-                    None => eprintln!("mochi: media.output needs a device id"),
-                }
-                Ok(())
+                let id = arg.ok_or("needs a device id")?;
+                return self.to_service(|n| *n == Need::Audio, ServiceCommand::SetOutput(id.to_string()));
             }
             "clipboard.copy" | "clipboard.pin" | "clipboard.unpin" | "clipboard.remove" | "clipboard.clear" => {
-                let id = arg.and_then(|a| a.parse::<u64>().ok());
-                let command = match (invocation.name.as_str(), id) {
-                    ("clipboard.clear", _) => Some(ServiceCommand::ClipClear),
-                    ("clipboard.copy", Some(id)) => Some(ServiceCommand::ClipCopy(id)),
-                    ("clipboard.pin", Some(id)) => Some(ServiceCommand::ClipPin(id, true)),
-                    ("clipboard.unpin", Some(id)) => Some(ServiceCommand::ClipPin(id, false)),
-                    ("clipboard.remove", Some(id)) => Some(ServiceCommand::ClipRemove(id)),
-                    _ => None,
+                let id = || text.and_then(|a| a.parse::<u64>().ok()).ok_or("needs an entry id");
+                let command = match name {
+                    "clipboard.clear" => ServiceCommand::ClipClear,
+                    "clipboard.copy" => ServiceCommand::ClipCopy(id()?),
+                    "clipboard.pin" => ServiceCommand::ClipPin(id()?, true),
+                    "clipboard.unpin" => ServiceCommand::ClipPin(id()?, false),
+                    _ => ServiceCommand::ClipRemove(id()?),
                 };
-                match command {
-                    Some(command) => self.to_service(|n| matches!(n, Need::Clipboard { .. }), command),
-                    None => eprintln!("mochi: {} needs an entry id", invocation.name),
-                }
-                Ok(())
+                return self.to_service(|n| matches!(n, Need::Clipboard { .. }), command);
             }
-            "reminders.add" | "reminders.remove" => {
-                let command = match (invocation.name.as_str(), arg) {
-                    ("reminders.add", Some(text)) if !text.trim().is_empty() => {
-                        Some(ServiceCommand::ReminderAdd(text.trim().to_string()))
-                    }
-                    ("reminders.remove", Some(id)) => id.parse().ok().map(ServiceCommand::ReminderRemove),
-                    _ => None,
-                };
-                match command {
-                    Some(command) => self.to_service(|n| *n == Need::Reminders, command),
-                    None => eprintln!("mochi: {} needs text, or a reminder's id", invocation.name),
-                }
-                Ok(())
+            "reminders.add" => {
+                let words = text.ok_or("needs the reminder in plain words")?;
+                return self.to_service(|n| *n == Need::Reminders, ServiceCommand::ReminderAdd(words.to_string()));
             }
-            name if let Some(parsed) = mochi_core::todo::service_command(name, arg) => {
-                match parsed {
-                    Ok(command) => self.to_service(|n| *n == Need::Todos, command),
-                    Err(problem) => eprintln!("mochi: {invocation}: {problem}"),
-                }
-                Ok(())
+            "reminders.remove" => {
+                let id = text.and_then(|id| id.parse().ok()).ok_or("needs a reminder's id")?;
+                return self.to_service(|n| *n == Need::Reminders, ServiceCommand::ReminderRemove(id));
             }
-            name if name.starts_with("pocket.") => {
-                match pocket_command(name, arg) {
-                    Ok(command) => self.to_service(|n| *n == Need::Pocket, command),
-                    Err(problem) => eprintln!("mochi: {invocation}: {problem}"),
-                }
-                Ok(())
+            _ if let Some(parsed) = mochi_core::todo::service_command(name, arg) => {
+                return self.to_service(|n| *n == Need::Todos, parsed?);
+            }
+            _ if name.starts_with("pocket.") => {
+                return self.to_service(|n| *n == Need::Pocket, pocket_command(name, arg)?);
             }
             "tasks.activate" => {
-                match arg.and_then(|a| a.trim().parse::<isize>().ok()) {
-                    Some(raw) => {
-                        let id = WindowId::from_raw(raw);
-                        if toplevel::foreground() == Some(id) {
-                            toplevel::minimise(id);
-                        } else {
-                            toplevel::bring_to_front(id);
-                        }
-                    }
-                    None => eprintln!("mochi: tasks.activate needs a window id"),
+                let id = window_id(text).ok_or("needs a window id")?;
+                if toplevel::foreground() == Some(id) {
+                    toplevel::minimise(id);
+                } else {
+                    toplevel::bring_to_front(id);
                 }
-                Ok(())
             }
-            name @ ("ai.claude.setup" | "ai.claude.remove") => {
-                self.services.command(&Need::Ai, ServiceCommand::ClaudeStatusLine(name == "ai.claude.setup"));
-                Ok(())
-            }
-            name @ ("ai.codex.login"
-            | "ai.codex.connect"
-            | "ai.codex.disconnect"
-            | "ai.claude.login"
-            | "ai.claude.connect"
-            | "ai.claude.disconnect") => {
+            _ if name.starts_with("ai.") => {
                 let command = match name {
+                    "ai.claude.setup" => ServiceCommand::ClaudeStatusLine(true),
+                    "ai.claude.remove" => ServiceCommand::ClaudeStatusLine(false),
                     "ai.codex.login" => ServiceCommand::CodexLogin,
                     "ai.codex.connect" => ServiceCommand::CodexConnect,
                     "ai.codex.disconnect" => ServiceCommand::CodexDisconnect,
                     "ai.claude.connect" => ServiceCommand::ClaudeConnect,
                     "ai.claude.disconnect" => ServiceCommand::ClaudeDisconnect,
-                    _ => ServiceCommand::ClaudeLogin,
+                    "ai.claude.login" => ServiceCommand::ClaudeLogin,
+                    _ => return Err("is not a command".into()),
                 };
-                self.services.command(&Need::Ai, command);
-                Ok(())
+                return self.to_service(|n| *n == Need::Ai, command);
             }
-            name if let Some(parsed) = mochi_core::panel::service_command(name, arg) => {
-                match parsed {
-                    Ok((need, command)) => {
-                        let quiet = match &command {
-                            ServiceCommand::SetVolume { input: false, .. }
-                            | ServiceCommand::SetMute { input: false, .. } => Some(PuffKind::Volume),
-                            ServiceCommand::SetVolume { input: true, .. }
-                            | ServiceCommand::SetMute { input: true, .. } => Some(PuffKind::Microphone),
-                            ServiceCommand::SetBrightness(..) => Some(PuffKind::Brightness),
-                            _ => None,
-                        };
-                        if let Some(kind) = quiet {
-                            let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
-                            self.puff_quiet.retain(|(k, _)| *k != kind);
-                            self.puff_quiet.push((kind, until));
-                        }
-                        self.to_service(|n| *n == need, command);
+            _ if let Some(parsed) = mochi_core::panel::service_command(name, arg) => {
+                let (need, command) = parsed?;
+                let quiet = match &command {
+                    ServiceCommand::SetVolume { input: false, .. } | ServiceCommand::SetMute { input: false, .. } => {
+                        Some(PuffKind::Volume)
                     }
-                    Err(problem) => eprintln!("mochi: {problem}"),
-                }
-                Ok(())
-            }
-            name if let Some(parsed) = mochi_core::pings::service_command(name, arg) => {
-                match parsed {
-                    Ok(command) => self.to_service(|n| matches!(n, Need::Pings { .. }), command),
-                    Err(problem) => eprintln!("mochi: {invocation}: {problem}"),
-                }
-                Ok(())
-            }
-            name if name.starts_with("tasks.") => {
-                match tasks_command(name, arg) {
-                    Ok(command) => self.to_service(|n| matches!(n, Need::Tasks { .. }), command),
-                    Err(problem) => eprintln!("mochi: {invocation}: {problem}"),
-                }
-                Ok(())
-            }
-            name if name.starts_with("tray.") => {
-                match tray_command(name, arg) {
-                    Ok(command) => {
-                        if command == ServiceCommand::TrayMochi(false) {
-                            // The way back: Windows' tray lives on its taskbar, so show that too.
-                            self.taskbar = None;
-                        }
-                        self.to_service(|n| *n == Need::Tray, command);
+                    ServiceCommand::SetVolume { input: true, .. } | ServiceCommand::SetMute { input: true, .. } => {
+                        Some(PuffKind::Microphone)
                     }
-                    Err(problem) => eprintln!("mochi: {invocation}: {problem}"),
+                    ServiceCommand::SetBrightness(..) => Some(PuffKind::Brightness),
+                    _ => None,
+                };
+                if let Some(kind) = quiet {
+                    let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+                    self.puff_quiet.retain(|(k, _)| *k != kind);
+                    self.puff_quiet.push((kind, until));
                 }
-                Ok(())
+                return self.to_service(|n| *n == need, command);
+            }
+            _ if let Some(parsed) = mochi_core::pings::service_command(name, arg) => {
+                return self.to_service(|n| matches!(n, Need::Pings { .. }), parsed?);
+            }
+            _ if name.starts_with("tasks.") => {
+                return self.to_service(|n| matches!(n, Need::Tasks { .. }), tasks_command(name, arg)?);
+            }
+            _ if name.starts_with("tray.") => {
+                let command = tray_command(name, arg)?;
+                if command == ServiceCommand::TrayMochi(false) {
+                    // The way back: Windows' tray lives on its taskbar, so show that too.
+                    self.taskbar = None;
+                }
+                return self.to_service(|n| *n == Need::Tray, command);
             }
             "window.minimise" | "window.maximise" | "window.pin" | "window.close" => {
-                let Some(id) = window_target() else { return };
-                match invocation.name.as_str() {
-                    "window.minimise" => {
-                        toplevel::minimise(id);
-                        Ok(())
-                    }
-                    "window.maximise" => {
-                        toplevel::toggle_maximise(id);
-                        Ok(())
-                    }
+                let id = window_id(text).or_else(toplevel::foreground).ok_or("there is no window in front")?;
+                match name {
+                    "window.minimise" => toplevel::minimise(id),
+                    "window.maximise" => toplevel::toggle_maximise(id),
                     "window.pin" => {
                         let pinned = toplevel::set_topmost(id, !toplevel::summary(id).topmost);
                         // Topmost changes raise no window event; ask for the Window Bit's state again.
                         self.services.command(&Need::Foreground, ServiceCommand::Refresh);
-                        pinned
+                        return plain(pinned);
                     }
-                    _ => {
-                        toplevel::close(id);
-                        Ok(())
-                    }
+                    _ => toplevel::close(id),
                 }
             }
-            name if name.starts_with("bit.") && name.ends_with(".refresh") => {
-                let id = &name["bit.".len()..name.len() - ".refresh".len()];
-                for need in self.host.needs_of(id).into_iter().chain(self.blob.needs_of(id)) {
-                    self.services.command(&need, ServiceCommand::Refresh);
-                }
-                Ok(())
+            "bar.focus" => {
+                self.host.command(invocation);
             }
-            name if name.starts_with("blob.") => {
-                self.blob.command(&invocation);
-                Ok(())
+            _ if name.starts_with("blob.") => {
+                self.blob.command(invocation)?;
             }
-            name => {
-                // `bit.<id>.open` opens a popover when a Bar shows the Bit, else the Blob's tab; other Bit commands
-                // go to every copy of the Bit.
-                let handled = if name.starts_with("bit.") && name.ends_with(".open") {
-                    self.host.command(&invocation) || self.blob.command(&invocation)
-                } else {
-                    self.host.command(&invocation) | self.blob.command(&invocation)
+            _ => {
+                let Some((id, command)) = name.strip_prefix("bit.").and_then(|rest| rest.rsplit_once('.')) else {
+                    return Err("is not a command".into());
                 };
-                if !handled {
-                    eprintln!("mochi: unknown command {invocation}");
+                if !self.host.has(id) && !self.blob.has(id) {
+                    return Err(format!("no Bit \"{id}\" is on a Bar or in the Blob"));
                 }
-                Ok(())
+                match command {
+                    "refresh" => {
+                        for need in self.host.needs_of(id).into_iter().chain(self.blob.needs_of(id)) {
+                            self.services.command(&need, ServiceCommand::Refresh);
+                        }
+                    }
+                    // A popover when a Bar shows the Bit, else the Blob's tab.
+                    "open" => {
+                        if !self.host.command(invocation) && !self.blob.command(invocation)? {
+                            return Err(format!("\"{id}\" has nothing to open"));
+                        }
+                    }
+                    // To every copy of the Bit. One that changes nothing is no failure.
+                    _ => {
+                        self.host.command(invocation);
+                        self.blob.command(invocation)?;
+                    }
+                }
             }
+        }
+        Ok(())
+    }
+
+    /// Writes the flavour `name` into mochi.toml, as Tune does, and shows it.
+    fn use_flavour(&mut self, name: &str) -> Result<(), String> {
+        let before = match std::fs::read_to_string(&self.config_path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => TEMPLATE.into(),
+            Err(error) => return Err(format!("mochi.toml could not be read: {error}")),
         };
-        if let Err(error) = result {
-            eprintln!("mochi: {invocation}: {error}");
+        let after = mochi_tune::choose_flavour(&before, name)?;
+        if after == before {
+            return Ok(());
         }
+        mochi_services::store::write_atomically(&self.config_path, after.as_bytes())
+            .map_err(|error| format!("cannot save mochi.toml: {error}"))?;
+        // The file's watch finds it applied already.
+        self.apply_config(ConfigFile::Text(after));
+        self.config_problem.clone().map_or(Ok(()), Err)
     }
 
-    /// Hands `command` to the running service whose need matches; says so when none runs (no Bit needs it).
-    fn to_service(&self, matches: impl Fn(&Need) -> bool, command: ServiceCommand) {
-        match self.needs.iter().find(|need| matches(need)) {
-            Some(need) => {
-                self.services.command(need, command);
-            }
-            None => eprintln!("mochi: no Bit on screen uses that service"),
-        }
-    }
-
-    /// Starts Tune in its own process (a second one only brings the first to the front).
-    fn open_tune(&self) {
-        let started = std::env::current_exe().and_then(|exe| Command::new(exe).arg("tune").spawn());
-        if let Err(error) = started {
-            eprintln!("mochi: cannot start Tune: {error}");
-        }
+    /// Hands `command` to the running service whose need matches; fails when none runs (nothing on screen needs it).
+    fn to_service(&self, matches: impl Fn(&Need) -> bool, command: ServiceCommand) -> Result<(), String> {
+        let need = self.needs.iter().find(|need| matches(need));
+        let need = need.ok_or("the part of Mochi that does this is switched off or not on screen")?;
+        self.services.command(need, command);
+        Ok(())
     }
 
     /// Looks for a newer Mochi off this thread: when `asked`, or when daily checks are on and one is due. Says what it
@@ -1094,22 +1027,33 @@ impl Controller {
         }
         mochi_fresh::crash::mark_seen();
         let text = "Mochi stopped unexpectedly last time: the report is in Tune, Crash reports";
-        self.blob.command(&Invocation::with_arg("blob.peek", text));
+        // Without a Blob, Tune still shows it.
+        let _ = self.blob.command(&Invocation::with_arg("blob.peek", text));
     }
 
-    fn open_config(&self) {
+    fn open_config(&self) -> Result<(), String> {
         let path = &self.config_path;
-        if let Err(error) = mochi_fresh::install::create_config(path) {
-            eprintln!("mochi: cannot create {}: {error}", path.display());
-            return;
-        }
+        mochi_fresh::install::create_config(path)
+            .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
         // .toml often has no program associated with it; Notepad always opens it.
-        if shell::open(&path.to_string_lossy()).is_err()
-            && let Err(error) = Command::new("notepad.exe").arg(path).spawn()
-        {
-            eprintln!("mochi: cannot open {}: {error}", path.display());
+        if shell::open(&path.to_string_lossy()).is_err() {
+            Command::new("notepad.exe")
+                .arg(path)
+                .spawn()
+                .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
         }
+        Ok(())
     }
+}
+
+/// Starts Tune in its own process (a second one only brings the first to the front).
+fn open_tune() -> Result<(), String> {
+    let started = std::env::current_exe().and_then(|exe| Command::new(exe).arg("tune").spawn());
+    started.map(drop).map_err(|error| format!("cannot start Tune: {error}"))
+}
+
+fn window_id(text: Option<&str>) -> Option<WindowId> {
+    text?.parse().ok().map(WindowId::from_raw)
 }
 
 /// What a `snap.*` command asks of the Snap service; None when it lacks the name it needs.

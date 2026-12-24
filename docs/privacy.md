@@ -36,7 +36,9 @@ cookies of its own. Like any web request, it shows the server your IP address.
 - **Your own commands.** A custom Bit with `source` runs the command line you wrote. What that command does online
   is up to it.
 - **Links you click.** Calendar Join and Open buttons, links in Pocket, What's new in Tune (this version's page on
-  GitHub) and anything passed to `mochi run` with an address open in your browser or the app Windows picks for them.
+  GitHub) and an address passed to `mochi run shell.launch` open in your browser or the app Windows picks for them.
+- **Commands from other programs.** `mochi run`, `open`, `flavour` and `profile` reach the running Mochi through a pipe
+  on this PC that only programs of your own Windows account can use, never over the network.
 - **Pop's web shortcuts.** Picking a web shortcut (`gh mochi`) or `Search the web for …` opens your browser at that
   address, with what you typed in it. Typing alone sends nothing: Pop's apps, files, bookmarks, history and answers
   come from this PC (the Start menu, Everything or Windows' search index, and the browsers' own files, read without

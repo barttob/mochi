@@ -1297,8 +1297,10 @@ pub enum Event {
     Puff(PuffNews),
     /// mochi.toml was created, changed or removed.
     Config(ConfigFile),
-    /// A command from a hotkey, `mochi run`, or another thread.
+    /// A command from another thread of the shell.
     Command(Invocation),
+    /// A request from another process, and where its answer goes.
+    Poke(crate::poke::Request, crate::poke::Answer),
     Tasks(TasksState),
     JumpList(JumpList),
     Tray(TrayState),
@@ -1357,7 +1359,8 @@ impl Event {
             | Event::Spread(_)
             | Event::Snap(_)
             | Event::Config(_)
-            | Event::Command(_) => {
+            | Event::Command(_)
+            | Event::Poke(..) => {
                 return None;
             }
         })

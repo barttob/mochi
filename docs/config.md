@@ -614,6 +614,48 @@ profiles that apply together do not work, Mochi keeps the settings it shows and 
 Mochi looks again when screens are connected or removed, when a profile's time starts or ends, and when another app
 comes to the front (only while some profile has `apps`). Tune's Profiles section adds, edits and removes profiles.
 
+`mochi profile <name>` (the command `profile.use`) holds one profile on, alone and whatever its conditions, until
+`mochi profile --auto` (`profile.auto`), or until Mochi quits. It changes nothing in mochi.toml.
+
+## Commands and scripts
+
+`mochi.exe` also talks to the running shell, from a terminal or a script:
+
+| Command line | What it does |
+| --- | --- |
+| `mochi run <command> [argument]` | runs any command, such as `mochi run power.lock` |
+| `mochi open <what> [text]` | opens `pop`, `blob`, `box`, `flip`, `spread`, `tune`, `config`, or a Bit by its id; what is open already closes, as with its shortcut. The text is what Pop starts with, or the Blob's tab |
+| `mochi flavour` | lists the flavours, with `*` before the one in use |
+| `mochi flavour <name>` | uses a flavour, writing it into mochi.toml as Tune does (`flavour.use`) |
+| `mochi profile` | lists the profiles, with `*` before those that apply |
+| `mochi profile <name>`, `mochi profile --auto` | holds a profile on, or lets the conditions choose again |
+| `mochi commands` | lists every command and every kind of Bit; works without the shell |
+
+`--json` right after the first word answers in JSON: `mochi run --json power.lock`. Every answer has `ok`, and `error`
+when it is `false`:
+
+```json
+{"ok":true}
+{"ok":false,"error":"mochi.toml has no profile \"travel\""}
+{"ok":true,"held":null,"profiles":[{"name":"laptop","when":"1 screen","active":true}]}
+{"ok":true,"flavours":[{"name":"kuro","description":"…","built_in":true,"active":false}]}
+{"ok":true,"commands":[{"name":"power.lock","about":"Lock the PC"}],"bits":[{"name":"clock","about":"…"}]}
+```
+
+The exit code is 0 when it worked, 1 when it did not and 2 when the command line itself is wrong, which is always
+explained as text. `ok` means Mochi took the command and passed it on: what a device, a website or another app does with
+it afterwards is not in the answer.
+
+`mochi.exe` is a windowed program, so PowerShell does not wait for it unless its output goes somewhere:
+
+```powershell
+$answer = mochi profile laptop --json | ConvertFrom-Json
+if (-not $answer.ok) { $answer.error }
+```
+
+Only programs of the account Mochi runs as can reach it, and only on this PC. When Mochi runs as administrator, only
+programs that do too.
+
 ## `[bit.<id>]`
 
 Options for one Bit. A Bit's id is its kind's name (`clock`), or any name with `type` set (`[bit.vpn]`,

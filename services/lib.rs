@@ -4,7 +4,7 @@
 //! that are no longer needed stop, new ones start and immediately send their current state.
 //!
 //! Two helpers run for the shell as a whole rather than for Bits: `watch_config` (mochi.toml) and `serve_commands`
-//! (the `mochi run` pipe, with `send_command` as its client).
+//! (Poke's pipe, with `ask` as its client).
 
 mod ai;
 mod apps;
@@ -46,7 +46,7 @@ use mochi_core::events::{Event, Need, ServiceCommand};
 use mochi_windows::window::Waker;
 
 pub use ai::{claude_status, remove_claude_status_line};
-pub use commands::{CommandServer, send_command, serve_commands};
+pub use commands::{CommandServer, ask, serve_commands};
 pub use config::{ConfigWatch, watch_config};
 
 /// Hands events to the interface thread and wakes it. Cheap to clone; one per service thread.

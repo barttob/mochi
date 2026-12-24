@@ -207,7 +207,13 @@ mochi commands                       # list every command and kind of Bit
 mochi run blob.open calendar         # open the Blob on a tab
 mochi run blob.peek "Build finished" # show a message for a moment
 mochi run snap.save Work             # remember the open windows and their places
+mochi open calendar                  # open a Bit, or pop, blob, box, flip, spread, tune, config
+mochi flavour kuro                   # change the look; without a name, list them
+mochi profile laptop                 # hold a profile on; --auto lets its conditions choose again
+mochi flavour --json | ConvertFrom-Json
 ```
+
+[More about scripts](docs/config.md#commands-and-scripts)
 
 ## Privacy
 

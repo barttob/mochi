@@ -136,12 +136,17 @@ impl Pop {
     /// `pop.open [text]` (open with that text, or close when open and no text) and `pop.close`; false for other
     /// names.
     pub fn command(&self, invocation: &Invocation) -> bool {
-        match invocation.name.as_str() {
-            "pop.open" => self.with(|inner| inner.open_command(invocation.arg.as_deref())),
-            "pop.close" => self.with(|inner| inner.hide(true)),
-            _ => return false,
-        }
-        true
+        self.with(|inner| {
+            if inner.settings.is_none() {
+                return false;
+            }
+            match invocation.name.as_str() {
+                "pop.open" => inner.open_command(invocation.arg.as_deref()),
+                "pop.close" => inner.hide(true),
+                _ => return false,
+            }
+            true
+        })
     }
 
     /// The window that had the keyboard before Pop, while Pop is open.
@@ -234,9 +239,6 @@ impl Inner {
     }
 
     fn open_command(&mut self, text: Option<&str>) {
-        if self.settings.is_none() {
-            return;
-        }
         match (self.open, text.filter(|t| !t.is_empty())) {
             (true, None) => self.hide(true),
             (true, Some(text)) => self.act(|state| state.set_text(text)),

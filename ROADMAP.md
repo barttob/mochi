@@ -2,8 +2,8 @@
 
 Mochi is a native Rust desktop shell for Windows 11. This file says what to build, in which order, and how to tell that each phase is finished.
 
-**Current status: alpha.** The Bar, Blob, Pop, Phase 4 taskbar features, Flip, Box, Spread and Snap are implemented,
-along with Tune profiles and Flavours. Earlier testing and release gates are still open. Poke is not built yet.
+**Current status: alpha.** The Bar, Blob, Pop, Poke, Phase 4 taskbar features, Flip, Box, Spread and Snap are
+implemented, along with Tune profiles and Flavours. Earlier testing and release gates are still open.
 
 ## Overview
 
@@ -188,14 +188,15 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [ ] Live currency rates
 
 ### Poke
-- [ ] `mochi open`, `mochi run`, `mochi flavour` and `mochi profile`
-- [ ] Local access only, limited to the signed-in user
-- [ ] Output as plain text or JSON
+- [x] `mochi open`, `mochi run`, `mochi flavour` and `mochi profile`
+- [x] Local access only, limited to the signed-in user (a second account and a shell run as administrator not yet
+  tried, see `docs/decisions/0036-poke.md`)
+- [x] Output as plain text or JSON
 
 ### Done when
 - [ ] Pop appears within 50 ms on an older laptop
 - [ ] Results update without visible delay with 500 apps and 100,000 files indexed
-- [ ] Every Mochi action can be run from Poke
+- [x] Every Mochi action can be run from Poke
 
 ---
 

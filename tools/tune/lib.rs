@@ -23,6 +23,11 @@ const SETUP: Spec =
 const UNINSTALL: Spec =
     Spec { title: "Uninstall Mochi Shell", width: 520.0, height: 260.0, min_width: 520.0, min_height: 220.0 };
 
+/// mochi.toml's `text` with the flavour `name` chosen, as Tune writes it, or why it cannot be.
+pub fn choose_flavour(text: &str, name: &str) -> Result<String, String> {
+    edits::apply(text, &edits::flavour(name))
+}
+
 /// Runs the settings window for `config` (mochi.toml) until it is closed. A second Tune brings the first to the
 /// front instead.
 pub fn run_tune(config: PathBuf, mut theme: Theme, palette: PaletteFor) -> Result<(), String> {

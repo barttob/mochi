@@ -39,8 +39,8 @@ fn main() -> ExitCode {
         Role::Uninstall => roles::fresh::uninstall(),
         Role::Release(command) => roles::fresh::release(command),
         Role::Identity(command) => roles::identity::run(command),
-        Role::Run(line) => roles::run::run(&line),
-        Role::Commands => roles::run::list(),
+        Role::Ask { request, json } => roles::run::ask(&request, json),
+        Role::Commands { json } => roles::run::list(json),
         Role::ClaudeStatus { passthrough } => {
             mochi_services::claude_status(std::io::stdin().lock(), std::io::stdout().lock(), passthrough)
                 .map(|()| ExitCode::SUCCESS)

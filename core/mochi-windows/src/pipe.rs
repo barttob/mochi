@@ -1,7 +1,9 @@
 //! The local command pipe: `mochi run` sends a command line to the running shell.
 //!
 //! One request line and one reply line per connection, on a pipe named after the Windows session so each signed-in
-//! user's shell has its own. Remote clients are refused.
+//! user's shell has its own. Remote clients are refused, and so is every account but the one Mochi runs as; a shell
+//! running as administrator also refuses programs that are not, or they could act through it. The client in turn
+//! talks only to a pipe of its own account's (or an administrator's), so nobody else can pose as the shell.
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
@@ -10,11 +12,19 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ,
-    GENERIC_WRITE, HANDLE, WAIT_EVENT, WAIT_OBJECT_0, WIN32_ERROR,
+    GENERIC_WRITE, HANDLE, HLOCAL, LocalFree, WAIT_EVENT, WAIT_OBJECT_0, WIN32_ERROR,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    SE_KERNEL_OBJECT,
+};
+use windows::Win32::Security::{
+    GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+    TOKEN_USER, TokenUser,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_SHARE_MODE, OPEN_EXISTING,
-    PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
+    PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{
@@ -23,9 +33,15 @@ use windows::Win32::System::Pipes::{
 };
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcessId, INFINITE, ResetEvent, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+    CreateEventW, GetCurrentProcess, GetCurrentProcessId, INFINITE, OpenProcessToken, ResetEvent, SetEvent,
+    WaitForMultipleObjects, WaitForSingleObject,
 };
-use windows::core::HSTRING;
+use windows::core::{HSTRING, PWSTR};
+
+use crate::elevation::{self, Integrity};
+
+/// The Administrators group.
+const ADMINISTRATORS: &str = "S-1-5-32-544";
 
 /// Longest request or reply line, in bytes.
 const MAX_LINE: usize = 64 * 1024;
@@ -88,8 +104,9 @@ pub fn send_to(name: &str, line: &str, timeout: Duration) -> Result<String, Stri
     let wide = HSTRING::from(name);
     let pipe = loop {
         let access = (GENERIC_READ | GENERIC_WRITE).0;
-        let opened =
-            unsafe { CreateFileW(&wide, access, FILE_SHARE_MODE(0), None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None) };
+        // The server may learn who asks, but never act as them.
+        let flags = FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION;
+        let opened = unsafe { CreateFileW(&wide, access, FILE_SHARE_MODE(0), None, OPEN_EXISTING, flags, None) };
         match opened {
             // SAFETY: CreateFileW succeeded, so the handle is open and owned by nobody else.
             Ok(handle) => break unsafe { OwnedHandle::from_raw_handle(handle.0) },
@@ -100,9 +117,19 @@ pub fn send_to(name: &str, line: &str, timeout: Duration) -> Result<String, Stri
                     return Err("Mochi did not answer in time".into());
                 }
             }
+            Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => {
+                return Err(
+                    "Mochi refuses this program: it runs as another user, or Mochi runs as administrator".into()
+                );
+            }
             Err(e) => return Err(format!("cannot reach Mochi: {}", e.message())),
         }
     };
+    let owner = owner(&pipe).map_err(|e| e.message())?;
+    // An older shell running as administrator left its pipe to the Administrators group.
+    if owner != ADMINISTRATORS && owner != user_sid().map_err(|e| e.message())? {
+        return Err("another user's program answers in Mochi's place".into());
+    }
     let io = event().map_err(|e| e.message())?;
     let mut request = clean(line).into_bytes();
     request.push(b'\n');
@@ -141,7 +168,72 @@ pub(crate) fn event() -> crate::Result<OwnedHandle> {
     Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) })
 }
 
+/// The account this process runs as, as `S-1-5-21-…`.
+fn user_sid() -> crate::Result<String> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)? };
+    // SAFETY: OpenProcessToken succeeded, so the handle is open and owned by nobody else.
+    let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    // A TOKEN_USER and the longest SID (68 bytes) fit.
+    let mut user = [0u64; 16];
+    let mut length = 0;
+    let size = size_of_val(&user) as u32;
+    unsafe { GetTokenInformation(raw(&token), TokenUser, Some(user.as_mut_ptr().cast()), size, &mut length)? };
+    // SAFETY: TokenUser fills the buffer with a TOKEN_USER and the SID it points to.
+    sid_text(unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid })
+}
+
+/// The account that owns the pipe behind `handle`.
+fn owner(handle: &OwnedHandle) -> crate::Result<String> {
+    let mut sid = PSID::default();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    let what = OWNER_SECURITY_INFORMATION;
+    unsafe {
+        GetSecurityInfo(raw(handle), SE_KERNEL_OBJECT, what, Some(&mut sid), None, None, None, Some(&mut descriptor))
+    }
+    .ok()?;
+    let _descriptor = Local(descriptor.0);
+    sid_text(sid)
+}
+
+fn sid_text(sid: PSID) -> crate::Result<String> {
+    let mut text = PWSTR::null();
+    unsafe { ConvertSidToStringSidW(sid, &mut text)? };
+    let _text = Local(text.0.cast());
+    // SAFETY: ConvertSidToStringSidW succeeded, so `text` is a string that ends with a null.
+    Ok(String::from_utf16_lossy(unsafe { text.as_wide() }))
+}
+
+/// Memory Windows allocated with LocalAlloc, freed on drop.
+struct Local(*mut std::ffi::c_void);
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        let _ = unsafe { LocalFree(Some(HLOCAL(self.0))) };
+    }
+}
+
+/// Who may use the pipe, in Windows' notation: only `user`, who also owns it. A pipe of a more trusted process than
+/// usual also carries its integrity label, which keeps out the same user's less trusted programs.
+fn access(user: &str, integrity: Integrity) -> String {
+    let label = match integrity {
+        i if i >= Integrity::SYSTEM => "S:(ML;;NRNWNX;;;SI)",
+        i if i >= Integrity::HIGH => "S:(ML;;NRNWNX;;;HI)",
+        _ => "",
+    };
+    format!("O:{user}D:P(A;;GA;;;{user}){label}")
+}
+
 fn create_first_instance(name: &str) -> crate::Result<OwnedHandle> {
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    let allowed = HSTRING::from(access(&user_sid()?, elevation::current()?.integrity));
+    unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(&allowed, SDDL_REVISION_1, &mut descriptor, None)? };
+    let _descriptor = Local(descriptor.0);
+    let security = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: false.into(),
+    };
     let handle = unsafe {
         CreateNamedPipeW(
             &HSTRING::from(name),
@@ -151,7 +243,7 @@ fn create_first_instance(name: &str) -> crate::Result<OwnedHandle> {
             4096,
             4096,
             0,
-            None,
+            Some(&security),
         )
     };
     if handle.is_invalid() {
@@ -292,6 +384,42 @@ mod tests {
     fn unique_name(tag: &str) -> String {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         format!(r"\\.\pipe\MochiTest-{tag}-{}-{nanos}", std::process::id())
+    }
+
+    /// The pipe's owner, access list and label as Windows holds them.
+    fn held(pipe: &OwnedHandle) -> String {
+        use windows::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
+        use windows::Win32::Security::{DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION};
+        let what = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            GetSecurityInfo(raw(pipe), SE_KERNEL_OBJECT, what, None, None, None, None, Some(&mut descriptor))
+                .ok()
+                .unwrap();
+        }
+        let _descriptor = Local(descriptor.0);
+        let mut text = PWSTR::null();
+        unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, SDDL_REVISION_1, what, &mut text, None)
+                .unwrap();
+        }
+        let _text = Local(text.0.cast());
+        // SAFETY: the conversion succeeded, so `text` is a string that ends with a null.
+        String::from_utf16_lossy(unsafe { text.as_wide() })
+    }
+
+    #[test]
+    fn only_this_user_may_use_the_pipe() {
+        let pipe = create_first_instance(&unique_name("access")).unwrap();
+        let user = user_sid().unwrap();
+        assert_eq!(owner(&pipe).unwrap(), user);
+        let held = held(&pipe);
+        // One entry in the list, and it is the user's. FA is what GA becomes on a pipe.
+        assert_eq!(held.matches("(A;").count(), 1, "{held}");
+        assert!(held.contains("D:P(A;;FA;;;"), "{held}");
+        let elevated = elevation::current().unwrap().integrity >= Integrity::HIGH;
+        assert_eq!(held.contains("(ML;"), elevated, "{held}");
+        assert!(access(&user, Integrity::HIGH).ends_with("S:(ML;;NRNWNX;;;HI)"));
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub mod keys;
 pub mod panel;
 pub mod pings;
 pub mod pins;
+pub mod poke;
 pub mod pop;
 pub mod profile;
 pub mod snap;

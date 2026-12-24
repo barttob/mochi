@@ -228,9 +228,15 @@ impl Blob {
         self.with(|inner| inner.event(event));
     }
 
-    /// Handles `blob.*`, and `bit.<id>.*` for the Blob's Bits; returns false when it has nothing to do with them.
-    pub fn command(&self, invocation: &Invocation) -> bool {
+    /// Handles `blob.*`, and `bit.<id>.*` for the Blob's Bits; returns false when it has nothing to do with them, or
+    /// why it could not.
+    pub fn command(&self, invocation: &Invocation) -> Result<bool, String> {
         self.with(|inner| inner.command(invocation))
+    }
+
+    /// Whether Bit `id` is in the Blob.
+    pub fn has(&self, id: &str) -> bool {
+        self.with(|inner| inner.entries.iter().any(|e| e.id == id))
     }
 
     /// Shows a Puff pop-up as a peek for `stay_ms`, replacing the one on show. False when the Blob cannot show it
@@ -561,22 +567,18 @@ impl Inner {
         }
     }
 
-    fn command(&mut self, invocation: &Invocation) -> bool {
+    fn command(&mut self, invocation: &Invocation) -> Result<bool, String> {
         let arg = invocation.arg.as_deref();
         let name = invocation.name.as_str();
         if name.starts_with("blob.") && self.island.is_none() {
-            eprintln!("mochi: {name}: the Blob is not on screen; put \"blob\" in a Bar zone");
-            return true;
+            return Err("the Blob is not on screen; put \"blob\" in a Bar zone".into());
         }
-        match name {
+        Ok(match name {
             "blob.open" => {
                 let tab = match arg.map(|id| self.tab_of(id)) {
                     None => None,
                     Some(Some(tab)) => Some(tab),
-                    Some(None) => {
-                        eprintln!("mochi: blob.open: no tab \"{}\"", arg.unwrap_or_default());
-                        return true;
-                    }
+                    Some(None) => return Err(format!("the Blob has no tab \"{}\"", arg.unwrap_or_default())),
                 };
                 if self.open && !self.by_hover && tab.is_none_or(|t| t == self.tab) {
                     self.close(true);
@@ -600,23 +602,23 @@ impl Inner {
                 match tab {
                     Some(tab) if self.open => self.switch_tab(tab),
                     Some(tab) => self.open_at(Some(tab), false),
-                    None => eprintln!("mochi: blob.tab needs a tab's Bit id, next or previous"),
+                    None => return Err("needs a tab's Bit id, next or previous".into()),
                 }
                 true
             }
             "blob.peek" => {
                 match arg.map(str::trim).filter(|text| !text.is_empty()) {
                     Some(text) => self.peek(Sourced { id: None, activity: view::text_peek(text) }),
-                    None => eprintln!("mochi: blob.peek needs text to show"),
+                    None => return Err("needs text to show".into()),
                 }
                 true
             }
             _ => {
                 let Some((id, name)) = name.strip_prefix("bit.").and_then(|rest| rest.rsplit_once('.')) else {
-                    return false;
+                    return Ok(false);
                 };
                 if !self.entries.iter().any(|e| e.id == id) {
-                    return false;
+                    return Ok(false);
                 }
                 match name {
                     "open" => match self.tab_of(id) {
@@ -643,7 +645,7 @@ impl Inner {
                     }
                 }
             }
-        }
+        })
     }
 
     /// The tab index of Bit `id`.
