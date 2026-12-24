@@ -588,10 +588,10 @@ fn app_key(app: &StartApp) -> String {
 
 fn app_item(app: &StartApp) -> PopItem {
     let target = app.target();
-    let mut actions = vec![
-        action("Open", command("shell.launch", &target)),
-        action("Run as administrator", command("shell.admin", &target)),
-    ];
+    let mut actions = vec![action("Open", command("shell.launch", &target))];
+    if app.admin {
+        actions.push(action("Run as administrator", command("shell.admin", &target)));
+    }
     if let Some(path) = &app.path {
         actions.push(action("Open file location", command("shell.reveal", path)));
         actions.push(action("Copy path", command("text.copy", path)));
@@ -708,7 +708,7 @@ mod tests {
     use mochi_core::events::PopFiles;
 
     fn index() -> Index {
-        let app = |name: &str, id: &str| StartApp { name: name.into(), id: id.into(), path: None };
+        let app = |name: &str, id: &str| StartApp { name: name.into(), id: id.into(), path: None, admin: true };
         let page = |url: &str, title: &str, visits: u32| Page {
             url: url.into(),
             title: title.into(),

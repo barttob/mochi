@@ -26,6 +26,9 @@ const PKEY_LINK_TARGET_PARSING_PATH: PROPERTYKEY =
 /// `PKEY_ItemPathDisplay`: an item's path as Explorer shows it.
 const PKEY_ITEM_PATH_DISPLAY: PROPERTYKEY =
     PROPERTYKEY { fmtid: GUID::from_u128(0xe3e0584c_b788_4a5a_bb20_7f5a44c9acdd), pid: 7 };
+/// `PKEY_AppUserModel_HostEnvironment`: 1 for a Store app in its container, 0 or 2 for a program.
+const PKEY_HOST_ENVIRONMENT: PROPERTYKEY =
+    PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 14 };
 /// Installs and removals often come as several changes in a row; they count as one once this quiet.
 const SETTLE: Duration = Duration::from_secs(1);
 
@@ -40,6 +43,8 @@ pub struct StartApp {
     pub id: String,
     /// The program or shortcut on disk, when there is one; None for Store apps.
     pub path: Option<String>,
+    /// Whether it can run as administrator: every program can, a Store app in its container cannot.
+    pub admin: bool,
 }
 
 impl StartApp {
@@ -84,13 +89,15 @@ pub fn start_apps() -> Vec<StartApp> {
 fn describe(item: &IShellItem) -> Option<StartApp> {
     let name = display_name(item, SIGDN_NORMALDISPLAY).filter(|name| !name.trim().is_empty())?;
     let id = display_name(item, SIGDN_PARENTRELATIVEPARSING).filter(|id| !id.is_empty())?;
-    let path = item.cast::<IShellItem2>().ok().and_then(|item| {
+    let details = item.cast::<IShellItem2>().ok();
+    let host = details.as_ref().and_then(|item| unsafe { item.GetUInt32(&PKEY_HOST_ENVIRONMENT) }.ok());
+    let path = details.and_then(|item| {
         [PKEY_LINK_TARGET_PARSING_PATH, PKEY_ITEM_PATH_DISPLAY]
             .iter()
             .find_map(|key| property(&item, key).filter(|path| Path::new(path).is_absolute()))
     });
     let path = path.or_else(|| id_path(&id));
-    Some(StartApp { name, id, path })
+    Some(StartApp { name, id, path, admin: host != Some(1) })
 }
 
 fn display_name(item: &IShellItem, form: SIGDN) -> Option<String> {
@@ -259,6 +266,7 @@ mod tests {
         assert!(apps.windows(2).all(|pair| pair[0].name.to_lowercase() <= pair[1].name.to_lowercase()));
         assert!(apps.iter().any(|app| app.path.is_some()), "some apps are programs on disk");
         assert!(apps.iter().filter_map(|app| app.path.as_deref()).all(|path| Path::new(path).is_absolute()));
+        assert!(apps.iter().filter(|app| app.path.is_some()).all(|app| app.admin), "every program can");
         let app = &apps[0];
         assert_eq!(app.target(), format!(r"shell:AppsFolder\{}", app.id));
     }

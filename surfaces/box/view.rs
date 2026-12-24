@@ -381,7 +381,7 @@ pub fn samples() -> Vec<(&'static str, State)> {
     }
     let path = |name: &str| Some(format!(r"C:\Program Files\{name}\{name}.exe"));
     let state = State {
-        apps: APPS.map(|name| BoxApp { id: name.into(), name: name.into(), path: path(name) }).into(),
+        apps: APPS.map(|name| BoxApp { id: name.into(), name: name.into(), path: path(name), admin: true }).into(),
         loaded: true,
         pins,
         recent: ["Budget 2026.xlsx", "Flat plan.pdf", "Letter to the landlord about the heating.docx", "notes.txt"]

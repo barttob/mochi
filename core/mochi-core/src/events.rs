@@ -933,6 +933,8 @@ pub struct BoxApp {
     pub name: String,
     /// The program or shortcut on disk; None for Store apps.
     pub path: Option<String>,
+    /// Whether it can run as administrator; Store apps in their container cannot.
+    pub admin: bool,
 }
 
 /// What the Box service tells Box; each part replaces what Box had of it.

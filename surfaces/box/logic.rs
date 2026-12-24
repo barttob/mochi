@@ -444,7 +444,7 @@ impl State {
 
     fn name(&mut self, what: Place) -> Effect {
         let (Place::Group(text) | Place::Folder(text)) = &what;
-        self.naming = Some(Naming { text: text.as_str().into(), what });
+        self.naming = Some(Naming { text: Editor::selected(text), what });
         Effect::Redraw
     }
 
@@ -524,7 +524,7 @@ impl State {
                 let Some(look) = self.look_of(key) else { return items };
                 add("Open", Do::Run(command("shell.launch", &look.target)));
                 let app = self.app(key);
-                if app.is_some() {
+                if app.is_some_and(|app| app.admin) {
                     add("Run as administrator", Do::Run(command("shell.admin", &look.target)));
                 }
                 if let Some(path) = app.map_or(Some(key), |app| app.path.as_ref()) {
@@ -784,7 +784,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn app(name: &str) -> BoxApp {
-        BoxApp { id: name.into(), name: name.into(), path: Some(format!(r"C:\Apps\{name}.exe")) }
+        BoxApp { id: name.into(), name: name.into(), path: Some(format!(r"C:\Apps\{name}.exe")), admin: true }
     }
 
     /// `count` apps named `app 00`, `app 01` …, two recent files, nothing pinned.
@@ -936,6 +936,8 @@ pub(crate) mod tests {
         assert_eq!(press(&mut s, Key::Delete), Effect::Edit(PinEdit::Unpin("app 01".into())));
         s.focus = Some(Id::Group("Pinned".into()));
         press(&mut s, Key::Rename);
+        let end = Edit::Move { to: mochi_ui::edit::To::End, select: false };
+        s.edit_name(end, &std::cell::RefCell::default());
         s.edit_name(Edit::Erase(mochi_ui::edit::To::Left), &std::cell::RefCell::default());
         assert_eq!(s.naming.as_ref().unwrap().text, "Pinne");
         s.page = Page::All;

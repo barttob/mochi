@@ -213,6 +213,11 @@ impl Editor {
         &self.text
     }
 
+    /// `text` all selected, so typing replaces it: for a name about to be changed.
+    pub fn selected(text: &str) -> Self {
+        Self { anchor: 0, ..Self::from(text) }
+    }
+
     pub fn selection(&self) -> Range<usize> {
         self.caret.min(self.anchor)..self.caret.max(self.anchor)
     }

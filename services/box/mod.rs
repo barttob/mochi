@@ -97,6 +97,7 @@ fn run(settings: BoxSettings, mut file: Option<PathBuf>, sink: &Sink, inbox: &In
                     id: app.id.clone(),
                     name: app.name.clone(),
                     path: app.path.clone(),
+                    admin: app.admin,
                 });
                 sink.send(Event::Box(BoxNews::Apps(apps.collect())));
             }
