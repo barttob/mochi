@@ -1,6 +1,7 @@
 # Example Mods
 
-Three small Mods for Mochi Shell. [docs/mods.md](../../docs/mods.md) describes everything they use.
+Three small Mods for Mochi Shell. [docs/mods.md](../../docs/mods.md) describes everything they use,
+and starts with a walkthrough for your first one.
 
 | Mod | Written in | Shows how to |
 | --- | --- | --- |

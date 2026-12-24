@@ -8,6 +8,134 @@ the clipboard).
 A Mod is a program that gives Mochi a Bit. Mochi starts it, sends it what the user does, and draws the looks it sends
 back. It can be written in any language that reads and writes lines of text.
 
+[Your first Mod](#your-first-mod) is a walkthrough; from [Files](#files) on, this page is the reference. For other ways to
+make a Bit, see [create.md](create.md).
+
+## Your first Mod
+
+A die: the pill shows the last throw, a click opens a popover with a button. It needs [Node](https://nodejs.org) installed in
+Program Files. Make the folder `%APPDATA%\MochiShell\mods\dice\` with two files.
+
+`mod.toml`
+
+```toml
+protocol = 1
+title = "Dice"
+description = "Throws a die. Option: sides = 20"
+version = "1.0.0"
+program = '%ProgramFiles%\nodejs\node.exe'
+args = ["--preserve-symlinks", "--preserve-symlinks-main", "main.js"]
+memory = 128
+```
+
+`main.js`
+
+```js
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+const readline = require("node:readline");
+
+// One message is one line of JSON.
+const say = (message) => process.stdout.write(JSON.stringify(message) + "\n");
+
+let sides = 6;
+let last = null;
+let file;
+
+function look() {
+  const shown = last === null ? "Dice" : String(last);
+  say({
+    type: "look",
+    closed: { type: "row", children: [{ type: "icon", icon: "E7FC", tone: "accent" }, shown] },
+    tooltip: `A die with ${sides} sides`,
+    open: {
+      type: "column",
+      children: [
+        { type: "text", text: "Dice", heading: true, size: "subtitle" },
+        { type: "text", text: last === null ? "Not thrown yet" : `You threw ${last}` },
+        { type: "button", id: "throw", content: "Throw", filled: true },
+      ],
+    },
+  });
+}
+
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  switch (message.type) {
+    case "hello":
+      say({ type: "ready", protocol: 1 });
+      if (Number.isInteger(message.options.sides) && message.options.sides > 1) sides = message.options.sides;
+      // The data folder is the only place a Mod can write to.
+      file = path.join(message.data, "last.txt");
+      if (fs.existsSync(file)) last = Number(fs.readFileSync(file, "utf8"));
+      look();
+      break;
+    case "press":
+      if (message.id === "throw") {
+        last = 1 + Math.floor(Math.random() * sides);
+        fs.writeFileSync(file, String(last));
+        look();
+      }
+      break;
+    case "ping":
+      say({ type: "pong", n: message.n });
+      break;
+    case "error":
+      // Goes to the Mod's log.
+      console.error("Mochi said:", message.message);
+      break;
+    case "stop":
+      process.exit(0);
+  }
+  // Leave out what you do not know: later versions of Mochi send more.
+});
+```
+
+Every Mod does these four things: answers `hello` with `ready`, sends a `look`, answers `ping` with `pong`, and ends at
+`stop`.
+
+**Try it without Mochi.** Save what Mochi would send as `try.jsonl`:
+
+```json
+{"type":"hello","protocol":1,"mochi":"0.2.0","bit":"dice","locale":"en-GB","data":".","options":{"sides":20}}
+{"type":"press","id":"throw"}
+{"type":"ping","n":1}
+{"type":"stop"}
+```
+
+```powershell
+cmd /c "node main.js < try.jsonl"
+```
+
+It prints `ready`, a `look`, another `look` with the throw, and `pong`. This finds mistakes in your program, but not looks that Mochi
+refuses or things the fence forbids.
+
+**Then in Mochi.** Open Tune, **Mods**. Dice is there with what it asks to do: press **Allow this and switch it on**, then
+**Add it to the Bar**. For a die with 20 sides, set `options = { sides = 20 }` in its table in `mochi.toml`.
+
+**Change it.** After changing `main.js`, run `mochi run bit.dice.mod_start`. When something is wrong, press **Log** in Tune,
+under Mods: it has what your program wrote to standard error and every message Mochi did not use, with the reason.
+
+| What you see | Usual reason |
+| --- | --- |
+| A lock on the pill | it is not switched on, or `mod.toml` has changed since |
+| `…` that stays | no `closed` look was sent, or the output is not flushed after each line |
+| "did not get ready" | the program did not start, or wrote something else first. Print notes to standard error |
+| "did not answer" | `ping` was not answered while the program was busy |
+| Nothing changes after a message | Mochi refused it: the log says why |
+
+**Before you share it:**
+
+- [ ] `mod.toml` asks for nothing it does not use, and `description` names its options
+- [ ] It works with no `options`, and says in its look what is missing if it cannot
+- [ ] `ping` is answered while it waits for something slow
+- [ ] It still knows what matters after `mod_start`
+- [ ] Every button without text has a `label`
+- [ ] Its log has no `not used:` lines after you have tried everything
+
+To share a Mod, share its folder. Leave out `try.jsonl` and whatever you made while testing.
+
 ## Files
 
 A Mod is a folder in `%APPDATA%\MochiShell\mods\`. The folder's name is the Mod's name: 1 to 32 of `a-z`, `0-9` and

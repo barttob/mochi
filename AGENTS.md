@@ -106,7 +106,7 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 
 - Every file opens with a one-sentence `//!` doc stating its purpose. rustfmt: `max_width = 120`, `use_small_heuristics = "Max"`.
 - `unsafe_code = "forbid"` everywhere except `mochi-windows`, which denies `unsafe_op_in_unsafe_fn`; give each unsafe call its own block and add `// SAFETY:` notes on pointer dereferences. WinRT calls count as system calls: they belong in `mochi-windows`.
-- **Adding a Bit:** create `bits/<name>/` (`mod.rs` with `pub const KIND: Kind`, `config.rs` using `options::only/string/duration`, `logic.rs` with tests, `view.rs`), then add one entry to `KINDS`. Keep it pure: no I/O, threads or Windows calls. Return `true` from `update` only when a visible value changed. Give it a `title()` for its Blob tab; add `live()` for something running and `take_peek()` (hand each peek out once) when it has news. Give `sample()` events for `mochi render`, and document its options in `docs/config.md`.
+- **Adding a Bit** (walkthrough and checklist in `docs/bits.md`; which way to choose in `docs/create.md`)**:** create `bits/<name>/` (`mod.rs` with `pub const KIND: Kind`, `config.rs` using `options::only/string/duration`, `logic.rs` with tests, `view.rs`), then add one entry to `KINDS`. Keep it pure: no I/O, threads or Windows calls. Return `true` from `update` only when a visible value changed. Give it a `title()` for its Blob tab; add `live()` for something running and `take_peek()` (hand each peek out once) when it has news. Give `sample()` events for `mochi render`, and document its options in `docs/config.md`.
 - **Adding a service:** add a `Need` variant if needed, a folder in `services/`, and a branch in `start()`. Run on a named thread, send the current state at once, and stop and join promptly on drop. Never block in WinRT event handlers; forward the event to the service thread.
 - **Adding a setting:** give it a default, a range or value check with a `Spanned` line, a test in `config.rs`, a line in `docs/config.md` and `TEMPLATE`, and a `Field` in `tools/tune/fields.rs` (its tests fail when Tune or the template lacks an option).
 - Headings (names of pages, panels and their parts) use `Text::heading()` or `Font::heading`; values, times and the user's own words use the text font, whose digits are all as wide.
@@ -123,6 +123,7 @@ Only one shell runs per session (the command pipe refuses a second one). CI (`.g
 ## Important Files
 
 - `ROADMAP.md`: phases, rules for every change, budgets; checkboxes show what is verified.
+- `docs/create.md`, `docs/bits.md`, `docs/mods.md`: how others make Bits and Mods. Keep them true when the `Bit` trait, what a new Bit must touch, or protocol 1 changes.
 - `docs/config.md`: every mochi.toml option; `core/mochi-core/src/config.rs` `TEMPLATE` mirrors it.
 - `README.md`, `docs/privacy.md`, `.github/ISSUE_TEMPLATE/`: the public face. Keep the README's numbers and shortcuts true, and blank issues enabled (Tune's crash report Send opens `/issues/new` with the report filled in).
 - `docs/decisions/0015-name-and-trademarks.md`: the name check; `github.com/barttob/mochi` must be public before a release.
