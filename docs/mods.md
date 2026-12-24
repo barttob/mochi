@@ -1,0 +1,172 @@
+# Mods
+
+**Draft of protocol 1. No version of Mochi runs Mods yet**, and details can change until one does. Why it is built this way
+is in [decision 0038](decisions/0038-mods.md).
+
+A Mod is a program that gives Mochi a Bit. Mochi starts it, sends it what the user does, and draws the looks it sends
+back. It can be written in any language that reads and writes lines of text.
+
+## Files
+
+A Mod is a folder in `%APPDATA%\MochiShell\mods\`. The folder's name is the Mod's name: 1 to 32 of `a-z`, `0-9` and
+`-`. In it is `mod.toml`:
+
+```toml
+protocol = 1
+title = "Builds"
+description = "Shows how your builds are doing"
+version = "1.0.0"
+program = "builds.exe"
+args = []
+memory = 64
+
+[permissions]
+internet = true
+links = true
+commands = ["text.copy"]
+```
+
+| Key | Default | Values |
+| --- | --- | --- |
+| `protocol` | required | `1` |
+| `title` | required | its name in Tune and on its Blob tab |
+| `description`, `version` | `""` | shown in Tune |
+| `program` | required | a path inside the folder, or one starting with `%ProgramFiles%\` |
+| `args` | `[]` | its arguments |
+| `memory` | `64` | the most it may use, in MB: 16 to 256. Taking more fails, which ends most programs |
+
+An unknown key is an error. In `mochi.toml` the Mod is a Bit like any other, with `options` handed to it unread:
+
+```toml
+[bit.builds]
+type = "mod"
+mod = "builds"
+options = { repository = "barttob/mochi" }
+```
+
+## Permissions
+
+A new Mod does not run until the user has seen this list in Tune and switched it on. Mochi asks again when `program`,
+`args`, `memory` or `[permissions]` change.
+
+| Permission | Default | Allows |
+| --- | --- | --- |
+| `internet` | `false` | connecting to any server on the internet |
+| `links` | `false` | buttons that open an `https://` or `http://` address in the browser |
+| `commands` | `[]` | `run` with these commands: `media.play_pause`, `media.next`, `media.previous`, `media.seek`, `text.copy`, `reminders.add`, `todo.add`, `notes.new` |
+
+A Mod can always read its own folder and write to its data folder. It cannot read the user's files, the clipboard or the
+screen, see or open windows, start other programs, or connect to this PC.
+
+## Running
+
+- Mochi starts the program in the Mod's folder, with only a few of the usual environment variables. It runs while its Bit
+  is on screen, and can be stopped and started often: keep what matters in the data folder.
+- Messages are JSON objects in UTF-8, one per line, each with a `type`. Mochi writes to the program's standard input
+  and reads its standard output. **Flush after every line.** Standard error goes to the Mod's log in Tune.
+- **Ignore messages and fields you do not know.** Later versions of Mochi add some without changing `protocol`.
+- Mochi is strict the other way: a message with an unknown type, field or value is left out whole, answered with `error`,
+  and the last good look stays.
+
+```text
+Mochi  {"type":"hello","protocol":1,"mochi":"0.2.0","bit":"builds","locale":"en-GB","data":"C:\\Users\\ana\\AppData\\Local\\Packages\\mochishell.mod.builds\\AC","options":{"repository":"barttob/mochi"}}
+Mod    {"type":"ready","protocol":1}
+Mod    {"type":"look","closed":{"type":"row","children":[{"type":"icon","icon":"E930"},"3 builds"]},"open":{"type":"button","id":"retry","content":"Retry"}}
+Mochi  {"type":"press","id":"retry"}
+Mod    {"type":"look","closed":"Retrying"}
+```
+
+## From Mochi
+
+| `type` | Fields | When |
+| --- | --- | --- |
+| `hello` | `protocol`, `mochi` (version), `bit` (the Bit's id), `locale`, `data` (the data folder), `options` | first, once |
+| `press` | `id` | a button or list item was pressed |
+| `set` | `id`, `value` | a switch (`true`, `false`), slider (0 to 1) or text field (the whole text) changed |
+| `submit` | `id`, `value` | Enter in a text field, which Mochi then empties without a `set` |
+| `click` | `button`: `left`, `right` or `middle` | a click on the pill. A left click opens the open look instead, when there is one |
+| `wheel` | `steps`, positive away from the user | the wheel turned over the pill |
+| `opened`, `closed` | | the open look was shown, or hidden |
+| `command` | `name`, `argument` (text or `null`) | `bit.<id>.<name>` was run, such as `refresh`. `open` stays Mochi's |
+| `result` | `request`, `error` (text or `null`) | the answer to a `run` that had a `request` |
+| `error` | `message` | your last message was not used, and why |
+| `ping` | `n` | answer with `pong` and the same `n` |
+| `stop` | | save and end; standard input closes after it |
+
+What the user wrote in `mochi.toml` (`on_click`, `on_wheel_up` …) wins over `click` and `wheel`.
+
+## From the Mod
+
+| `type` | Fields | |
+| --- | --- | --- |
+| `ready` | `protocol` | first, once |
+| `look` | `closed`, `open`, `tooltip`, `live`, `tile` | what to show, all optional. **A field left out stays as it was; `null` removes it** |
+| `peek` | `look`, `level` | shows a look in the Blob for a moment |
+| `run` | `command`, `argument`, `request` | runs a command the user allowed. `argument` (text) and `request` (a number for `result`) are optional |
+| `pong` | `n` | answers `ping` |
+
+| Part of `look` | Shows |
+| --- | --- |
+| `closed` | the pill on the Bar: one row. Until the first one, and after `null`, the pill shows `…` |
+| `open` | the popover, or the Blob's tab |
+| `tooltip` | text |
+| `live` | `{"look": …, "level": …}`: a row in the Blob while something runs, at most about 200 wide |
+| `tile` | `{"icon": …, "title": …, "note": …, "line": …, "idle": …}`: a card on the Blob's home tab. `note`, `line` (texts) and `idle` (`true` when nothing is going on) are optional |
+
+`level` says how much it matters: `ambient`, `running` (the default) or `alert`.
+
+## Elements
+
+An element is an object with a `type`, or just a text: `"3 builds"` is `{"type":"text","text":"3 builds"}`. Sizes are
+in units that grow with the screen's scale. Fields marked * are required.
+
+| `type` | Fields |
+| --- | --- |
+| `text` | `text`*, `size`, `tone`, `bold`, `heading`, `max_width`. One line, cut with … when too long |
+| `icon` | `icon`*, `size`, `tone`. A code point of Segoe Fluent Icons (`"E930"`), or one character |
+| `row`, `wrap` | `children`*, `gap`. `wrap` goes on in a new line when it is full |
+| `column` | `children`*, `gap`, `align`: `start`, `centre` or `end` |
+| `grid` | `columns`* (1 to 12), `children`* |
+| `card` | `content`* |
+| `progress` | `value`* (0 to 1), `width`*, `tone` |
+| `spacer` | `size`* |
+| `button` | `id`* or `link`*, `content`*, `label`, `filled` |
+| `switch` | `id`*, `on`*, `label`* |
+| `slider` | `id`*, `value`* (0 to 1), `width`*, `label`* |
+| `input` | `id`*, `width`*, `label`*, `value`, `placeholder` |
+| `list` | `items`*: objects with `content`*, `id`, `label`, `selected`. An item without `id` cannot be pressed |
+
+- `size` is `caption`, `body` (the default), `subtitle` or `title`; `tone` is `normal` (the default), `muted`, `accent` or
+  `warning`. The user's theme decides what they look like.
+- `id` is 1 to 64 of `A-Z`, `a-z`, `0-9`, `_`, `-` and `.`, used once in a look.
+- `label` is what a screen reader says. A button or list item without any text in it needs one.
+- A button with `link` opens that address and sends nothing. It needs the permission `links`.
+- `closed`, `live` and `peek` take only `text`, `icon`, `row`, `progress` and `spacer`.
+- **Typing and dragging show at once,** without waiting for the Mod. A `value` or `on` in a new look counts only if it differs
+  from the last one the Mod sent, so a look sent while the user types does not undo it.
+
+## Limits
+
+| What | Limit | Beyond it |
+| --- | --- | --- |
+| `ready` after `hello` | 10 s | the Mod is stopped |
+| `pong` after `ping` (every minute, and after something the user did) | 5 s | the Mod is stopped |
+| Ending after `stop` | 2 s | the Mod is stopped |
+| A line | 256 KB | the Mod is stopped |
+| Messages waiting for the Mod to read | 64 | the Mod is stopped |
+| A look | 500 elements, 16 deep, 1,000 characters in a text | `error` |
+| `look` | 10 a second | only the newest is shown |
+| `peek` | 6 a minute | `error` |
+| `run` | 10 a second | `error` |
+
+A Mod that ends or is stopped by a limit is started again after 1, 10 and 60 seconds. After a fourth time within ten
+minutes it stays off, and its pill says so until the user starts it again. `stop` is not counted.
+
+## Languages
+
+- **Compiled programs** work best: small, and quick to start. Link what they need into the program or put it beside it.
+- **Node** works when it is installed in Program Files, with
+  `program = '%ProgramFiles%\nodejs\node.exe'` and
+  `args = ["--preserve-symlinks", "--preserve-symlinks-main", "main.js"]`.
+- **Python** installed for one user cannot be reached from a Mod. Put a copy of it, such as the embeddable package, in the
+  Mod's folder.
