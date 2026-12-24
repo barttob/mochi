@@ -310,7 +310,7 @@ impl Inner {
         if let Some(previous) = self.previous.take()
             && give_back
         {
-            toplevel::activate(previous);
+            toplevel::give_back(previous);
         }
         if let Some(popup) = &self.popup {
             popup.window.release_capture();

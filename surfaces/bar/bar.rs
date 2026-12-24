@@ -998,7 +998,7 @@ impl Bar {
         self.focus = None;
         self.window.set_activatable(false);
         if give_back && let Some(previous) = self.previous.take() {
-            toplevel::activate(previous);
+            toplevel::give_back(previous);
         }
         if let Err(error) = self.paint(env, theme) {
             eprintln!("mochi: bar paint: {error}");

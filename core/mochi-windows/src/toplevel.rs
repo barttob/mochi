@@ -19,9 +19,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClassLongPtrW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICON_SMALL2,
     IsIconic, IsWindow, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW,
-    SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE,
-    WM_GETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_GETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{BOOL, HSTRING, Owned, PWSTR, w};
 
@@ -114,6 +114,14 @@ pub fn root_owner(id: WindowId) -> WindowId {
 /// Brings a window to the front. Windows may refuse; returns whether it agreed.
 pub fn activate(id: WindowId) -> bool {
     unsafe { SetForegroundWindow(id.hwnd()) }.as_bool()
+}
+
+/// Returns the keyboard to the window that had it before one of Mochi's took it. One minimised since stays so, and
+/// Windows picks the next window once Mochi's hides.
+pub fn give_back(id: WindowId) {
+    if !unsafe { IsIconic(id.hwnd()) }.as_bool() {
+        activate(id);
+    }
 }
 
 /// The first top-level window, of any process, whose title is exactly `title`.
@@ -210,8 +218,10 @@ pub fn summary(id: WindowId) -> WindowSummary {
 }
 
 pub fn minimise(id: WindowId) {
+    // SW_MINIMIZE brings the next window to the front, which would take the keyboard from Flip or Spread.
+    let how = if foreground() == Some(id) { SW_MINIMIZE } else { SW_SHOWMINNOACTIVE };
     // ShowWindowAsync does not wait for the window's thread, so a hung window cannot stall the caller.
-    let _ = unsafe { ShowWindowAsync(id.hwnd(), SW_MINIMIZE) };
+    let _ = unsafe { ShowWindowAsync(id.hwnd(), how) };
 }
 
 /// Maximises the window, or restores it when it is maximised.

@@ -353,7 +353,7 @@ impl Inner {
             && give_back
             && shown
         {
-            toplevel::activate(previous);
+            toplevel::give_back(previous);
         }
     }
 
