@@ -101,6 +101,13 @@ impl<T: Send + 'static> Worker<T> {
     }
 }
 
+impl<T> Worker<T> {
+    /// Asks the thread to stop without waiting for it, for one that has something slow to end first.
+    pub(crate) fn leave(mut self) {
+        self.thread = None;
+    }
+}
+
 impl<T> Drop for Worker<T> {
     fn drop(&mut self) {
         let _ = self.tx.send(Letter::Stop);

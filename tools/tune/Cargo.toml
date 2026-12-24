@@ -17,6 +17,7 @@ mochi-glaze.workspace = true
 mochi-ui.workspace = true
 mochi-windows.workspace = true
 mochi-fresh.workspace = true
+mochi-services.workspace = true
 toml.workspace = true
 
 [lints]

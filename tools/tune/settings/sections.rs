@@ -3,14 +3,16 @@
 
 use std::collections::BTreeSet;
 
-use mochi_bits::KINDS;
+use mochi_bits::{KINDS, needs_setup};
 use mochi_core::command::{Action, BUILT_IN};
 use mochi_core::config::{BLOB, BlobStyle};
 use mochi_core::edit;
 use mochi_core::flavour;
+use mochi_core::mods::Manifest;
 use mochi_core::profile::value_text;
 use mochi_core::snap::LAYOUTS;
 use mochi_glaze::TextSize;
+use mochi_services::mods::{Found, Report};
 use mochi_ui::{ItemState, Node, Tone, glyph};
 use toml::Value;
 
@@ -60,6 +62,7 @@ impl Settings {
             Section::Bar => self.bar_section(room),
             Section::Blob => self.blob_section(room),
             Section::Bits => self.bits_section(room),
+            Section::Mods => self.mods_section(),
             Section::Pop => self.pop(room),
             Section::Box => vec![Group::new("", self.rows(&["box"], fields::BOX, room))],
             Section::Windows => self.windows(room),
@@ -737,7 +740,7 @@ impl Settings {
     /// Every Bit there is: Mochi's own kinds, then those of the user's own.
     pub(super) fn bit_ids(&self) -> impl Iterator<Item = String> {
         let own = self.config.bit.keys().filter(|id| !KINDS.iter().any(|kind| kind.name == *id));
-        KINDS.iter().map(|kind| kind.name.to_string()).filter(|name| name != "custom").chain(own.cloned())
+        KINDS.iter().map(|kind| kind.name.to_string()).filter(|name| !needs_setup(name)).chain(own.cloned())
     }
 
     fn uses(&self, id: &str) -> (bool, bool) {
@@ -827,6 +830,59 @@ impl Settings {
             out.push(Group::new(format!("What clicks on {name} do"), clicks));
         }
         out
+    }
+
+    fn mods_section(&self) -> Vec<Group> {
+        let help = "Each Mod is a folder in it. Put in only what you got from someone you trust";
+        let open = button("Open the folder", Action::command("mod-folder"), false);
+        let mut first = vec![Row::new("Mods folder", help).words("mods plugins extensions add install").control(open)];
+        if self.mods.is_empty() {
+            first.push(Row::new("There are no Mods yet", ""));
+        }
+        std::iter::once(Group::new("", first)).chain(self.mods.iter().map(|found| self.mod_group(found))).collect()
+    }
+
+    /// A Mod: what it asks to do before it may, and how it is doing once it does.
+    fn mod_group(&self, found: &Found) -> Group {
+        let name = found.name.as_str();
+        let manifest = match &found.manifest {
+            Ok(manifest) => manifest,
+            Err(why) => return Group::new(name, vec![Row::new("It cannot run", why)]),
+        };
+        let allowed = found.allowed();
+        let version = if manifest.version.is_empty() { String::new() } else { format!(" {}", manifest.version) };
+        let mut rows = vec![Row::new(format!("{name}{version}"), &manifest.description).words("mod plugin")];
+        if !allowed && found.agreed.is_some() {
+            let help = "It asks for something else than what you allowed before, so it is off until you look at it";
+            rows.push(Row::new("It has changed", help));
+        }
+        let terms = &manifest.terms;
+        let mut may: Vec<Node> = terms.allows().iter().map(|allows| line(allows)).collect();
+        if may.is_empty() {
+            may.push(line("Nothing but show its Bit"));
+        }
+        let never = "It never gets at your files, the clipboard's text, the screen, other windows or other programs";
+        rows.push(Row::new(if allowed { "It may" } else { "It asks to" }, never).below(may));
+        rows.push(Row::new("It runs", format!("{}, with at most {} MB of memory", terms.line(), terms.memory)));
+        let switch = if allowed {
+            button("Switch off", command("mod-refuse", name), false)
+        } else {
+            button("Allow this and switch it on", command("mod-allow", name), true)
+        };
+        rows.push(Row::new(if allowed { "Switched on" } else { "Switched off" }, "").control(switch));
+        let mut bits = self.bits_of(name).peekable();
+        if allowed && bits.peek().is_none() {
+            let add = button("Add it to the Bar", command("mod-add", name), true);
+            rows.push(Row::new("It has no Bit yet", "Once it has one, Bits can put it in the Blob").control(add));
+        }
+        for id in bits {
+            let report = self.running.iter().find(|report| report.bit == *id && report.name == name);
+            let options = button("Options", command("bit", id), false);
+            let log = report.map(|_| button("Log", command("mod-log", id), false));
+            let buttons = Node::row(std::iter::once(options).chain(log));
+            rows.push(Row::new(bit_name(id), doing(report)).words(id).control(buttons));
+        }
+        Group::new(&manifest.title, rows)
     }
 
     fn pop(&self, room: f32) -> Vec<Group> {
@@ -936,6 +992,49 @@ impl Settings {
         out.push(Group::new("", vec![add]));
         out
     }
+}
+
+/// How a Mod's Bit is doing, in a sentence.
+fn doing(report: Option<&Report>) -> String {
+    let Some(report) = report else { return "Not on screen, so it is not running".into() };
+    let memory = report.memory.map(|bytes| format!(", with {} MB of memory", bytes.div_ceil(1024 * 1024)));
+    match report.status.as_str() {
+        "running" => format!("Running{}", memory.unwrap_or_default()),
+        "starting" => "Starting".into(),
+        "waiting" => "Waiting for you to switch the Mod on".into(),
+        "again" => format!("Stopped, and about to start again: {}", report.why),
+        "off" => format!("Off after breaking four times; Start again is in the Bit. The last time: {}", report.why),
+        _ => report.why.clone(),
+    }
+}
+
+/// Mods in every state, for `samples`.
+pub(super) fn sample_mods() -> (Vec<Found>, Vec<Report>) {
+    let manifest = |text: &str| Manifest::parse(text).expect("a sample Mod");
+    let builds = manifest(concat!(
+        "protocol = 1\ntitle = \"Builds\"\nversion = \"1.2.0\"\nprogram = '%ProgramFiles%\\nodejs\\node.exe'\n",
+        "description = \"Shows how your builds are doing\"\nargs = [\"main.js\"]\nmemory = 128\n",
+        "[permissions]\ninternet = true\nlinks = true\n"
+    ));
+    let words = manifest(concat!(
+        "protocol = 1\ntitle = \"Words\"\nprogram = 'python\\python.exe'\nargs = [\"main.py\"]\n",
+        "description = \"Changes a text into others\"\n[permissions]\ncommands = [\"text.copy\"]\n"
+    ));
+    let found = |name: &str, manifest: &Manifest, allowed: bool| Found {
+        name: name.into(),
+        manifest: Ok(manifest.clone()),
+        agreed: allowed.then(|| manifest.terms.clone()),
+    };
+    let broken =
+        Found { name: "tides".into(), manifest: Err("mod.toml, line 3: missing field `program`".into()), agreed: None };
+    let report = Report {
+        bit: "builds".into(),
+        name: "builds".into(),
+        status: "running".into(),
+        why: String::new(),
+        memory: Some(38 << 20),
+    };
+    (vec![found("builds", &builds, true), broken, found("words", &words, false)], vec![report])
 }
 
 /// The place after the last item of a zone or the tabs.

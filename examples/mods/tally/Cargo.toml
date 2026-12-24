@@ -1,0 +1,17 @@
+[package]
+name = "mochi-mod-tally"
+description = "An example Mod for Mochi Shell: a counter that keeps its count"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "tally"
+path = "src/main.rs"
+
+[dependencies]
+mochi-core = { path = "../../../core/mochi-core" }
+
+[lints.rust]
+unsafe_code = "forbid"

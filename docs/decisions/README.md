@@ -42,7 +42,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0035](0035-website.md) | The website is one static page in `site/`, published to GitHub Pages from `dev` | Accepted |
 | [0036](0036-poke.md) | Poke: every command from a terminal, answered with what came of it, for the signed-in user only | Accepted, amends 0009 |
 | [0037](0037-notes-capture-wallpapers-mirror.md) | Notes as text files, screenshots, wallpapers from a folder, and a camera that is on only while the mirror is open | Accepted, amends 0009 |
-| [0038](0038-mods.md) | Mods: Bits in their own process, fenced in by an AppContainer and a window station of their own, sending looks as JSON | Accepted, not built yet |
+| [0038](0038-mods.md) | Mods: Bits in their own process, fenced in by an AppContainer and a window station of their own, sending looks as JSON | Accepted |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.

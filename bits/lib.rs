@@ -18,6 +18,7 @@ pub mod home;
 pub mod launcher;
 pub mod media;
 pub mod mirror;
+pub mod mods;
 pub mod notes;
 pub mod pings;
 pub mod pocket;
@@ -78,6 +79,7 @@ pub const KINDS: &[Kind] = &[
     ai::KIND,
     power::KIND,
     custom::KIND,
+    mods::KIND,
     timers::KIND,
     clipboard::KIND,
     pocket::KIND,
@@ -98,6 +100,11 @@ pub const KINDS: &[Kind] = &[
     desktops::KIND,
     snap::KIND,
 ];
+
+/// Whether a Bit of this kind shows nothing until mochi.toml says what, so its name alone does not make one.
+pub fn needs_setup(kind: &str) -> bool {
+    kind == custom::KIND.name || kind == mods::KIND.name
+}
 
 #[cfg(test)]
 mod tests {

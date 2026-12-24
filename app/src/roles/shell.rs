@@ -226,6 +226,8 @@ pub fn run(options: ShellOptions) -> crate::Result {
     }
     drop(watch);
     drop(commands);
+    // Mods get a moment to save; everything of Mochi's own is gone from the screen already.
+    mochi_services::mods::settle();
     Ok(ExitCode::SUCCESS)
 }
 
@@ -981,6 +983,11 @@ impl Controller {
                     _ => {
                         self.host.command(invocation);
                         self.blob.command(invocation)?;
+                        let mut needs = self.host.needs_of(id).into_iter().chain(self.blob.needs_of(id));
+                        if let Some(need) = needs.find(|need| matches!(need, Need::Mod { .. })) {
+                            let input = mochi_core::mods::input(command, arg)?;
+                            return self.to_service(|n| *n == need, ServiceCommand::Mod(input));
+                        }
                     }
                 }
             }

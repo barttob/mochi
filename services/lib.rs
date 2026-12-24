@@ -23,6 +23,7 @@ mod flip;
 mod foreground;
 mod media;
 mod mirror;
+pub mod mods;
 mod network;
 mod notes;
 mod output;
@@ -45,10 +46,11 @@ mod windows;
 mod worker;
 mod zones;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
 
 use mochi_core::events::{Event, Need, ServiceCommand};
+use mochi_core::mods::Input;
 use mochi_windows::window::Waker;
 
 pub use ai::{claude_status, remove_claude_status_line};
@@ -94,16 +96,26 @@ pub trait Service {
 pub struct Services {
     sink: Sink,
     running: HashMap<Need, Box<dyn Service>>,
+    /// Bits with a Mod whose open look shows.
+    open: HashSet<String>,
 }
 
 impl Services {
     pub fn new(sink: Sink) -> Self {
-        Self { sink, running: HashMap::new() }
+        Self { sink, running: HashMap::new(), open: HashSet::new() }
     }
 
     /// Starts every needed service that is not running and stops every running one that is not needed.
     pub fn reconcile(&mut self, needs: impl IntoIterator<Item = Need>) {
-        let wanted: std::collections::HashSet<Need> = needs.into_iter().collect();
+        let mut wanted: HashSet<Need> = needs.into_iter().collect();
+        let mut open = HashSet::new();
+        wanted.retain(|need| match need {
+            Need::ModOpen { bit } => {
+                open.insert(bit.clone());
+                false
+            }
+            _ => true,
+        });
         self.running.retain(|need, _| wanted.contains(need));
         for need in wanted {
             if !self.running.contains_key(&need) {
@@ -111,6 +123,14 @@ impl Services {
                 self.running.insert(need, service);
             }
         }
+        for (need, service) in &self.running {
+            if let Need::Mod { bit, .. } = need
+                && open.contains(bit) != self.open.contains(bit)
+            {
+                service.command(ServiceCommand::Mod(Input::Opened(open.contains(bit))));
+            }
+        }
+        self.open = open;
     }
 
     /// Sends a request to the service for `need`; false when it is not running.
@@ -121,6 +141,13 @@ impl Services {
     pub fn running(&self) -> impl Iterator<Item = &Need> {
         self.running.keys()
     }
+}
+
+/// Stands in for a need without a service of its own.
+struct Nothing;
+
+impl Service for Nothing {
+    fn command(&self, _: ServiceCommand) {}
 }
 
 fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
@@ -157,6 +184,9 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Spread(settings) => Box::new(spread::start(*settings, sink)),
         Need::Snap(settings) => Box::new(snap::start(settings.clone(), sink)),
         Need::Pings { keep, save } => Box::new(pings::start(*keep, *save, sink)),
+        Need::Mod { bit, name, options } => Box::new(mods::start(bit.clone(), name.clone(), options.clone(), sink)),
+        // `reconcile` tells the Mod itself.
+        Need::ModOpen { .. } => Box::new(Nothing),
     }
 }
 
@@ -164,7 +194,6 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
 mod tests {
     use super::*;
     use mochi_core::events::Source;
-    use std::collections::HashSet;
     use std::sync::mpsc::{self, Receiver};
     use std::time::Duration;
 

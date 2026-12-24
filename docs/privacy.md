@@ -14,13 +14,14 @@ With the default settings, Mochi goes online only when you click **Check for upd
 | Calendar feeds | The calendar Bit has `links`, each fetched every `every` (15 minutes by default) | A request for each address you listed, to the server in that address | No links |
 | Weather | The weather Bit has a `place`, fetched every `every` (30 minutes by default) while it shows; the place itself once per start | The name of the place you wrote, then its coordinates rounded to about a kilometre, to [open-meteo.com](https://open-meteo.com) | No place |
 | Custom Bits | A custom Bit has `url`, fetched every `every` | A request for that address, to its server | None configured |
+| Mods | A Mod you switched on in Tune, with **Connect to any server on the internet** in its list, while its Bit shows | Whatever the Mod sends, to servers it chooses. It cannot read your files, the clipboard or the screen, so that is what you type into it, the options you gave it, and what it finds out about your PC, such as which apps are in Program Files | No Mods; each is off until you allow it |
 | AI usage: sign-in | You choose Sign in (`ai.codex.login` or `ai.claude.login`) | The installed CLI opens its provider's browser sign-in and handles authorization with OpenAI or Anthropic | Off |
 | AI usage: Codex checks | After Codex sign-in or Use CLI (`ai.codex.connect`), then every minute while connected and active | Codex checks the signed-in account's subscription limits with OpenAI. Disconnect stops these checks | Off |
 | AI usage: Claude checks | After Claude Code sign-in, Set up or Auto refresh (`ai.claude.connect`), then every minute while connected and active | Claude Code requests the account's usage report from Anthropic via `/usage`, without a chat message. Pause stops these checks | Off |
 
 A calendar, weather or custom request that fails is made again after 1, 2, 4 … minutes, until it works or the usual time comes.
 
-Except for the provider CLIs, every request is a plain HTTPS (or HTTP, if you wrote `http://`) GET made through Windows' own web stack, so it uses
+Except for the provider CLIs and Mods, every request is a plain HTTPS (or HTTP, if you wrote `http://`) GET made through Windows' own web stack, so it uses
 your system proxy settings. Mochi adds only the header `User-Agent: MochiShell`: no version, no identifier, no
 cookies of its own. Like any web request, it shows the server your IP address.
 
@@ -35,6 +36,8 @@ cookies of its own. Like any web request, it shows the server your IP address.
   network and credential handling. Mochi does not receive passwords or store access tokens.
 - **Your own commands.** A custom Bit with `source` runs the command line you wrote. What that command does online
   is up to it.
+- **Mods.** Without the internet permission a Mod reaches no server. With the permission for links, a button of its can
+  open a web page when you click it, and the address can carry something to that page.
 - **Links you click.** Calendar Join and Open buttons, links in Pocket, What's new in Tune (this version's page on
   GitHub) and an address passed to `mochi run shell.launch` open in your browser or the app Windows picks for them.
 - **Commands from other programs.** `mochi run`, `open`, `flavour` and `profile` reach the running Mochi through a pipe
@@ -78,6 +81,10 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%LOCALAPPDATA%\MochiShell\pop.txt` | What you picked in Pop, how often and after typing what, so it ranks higher next time (with `[pop] learn = true`, the default) |
 | `%LOCALAPPDATA%\MochiShell\box.txt` | What you pinned to Box: app ids and paths, and the names of your groups and folders |
 | `%LOCALAPPDATA%\MochiShell\snap.txt` | The sets of windows you saved with Snap: each window's app, title (which can name a file or a web page) and place |
+| `%LOCALAPPDATA%\MochiShell\mods.toml` | The Mods you switched on, with what you allowed each |
+| `%LOCALAPPDATA%\MochiShell\mods\` | For each Bit with a Mod: the Mod's log, and how it is doing |
+| `%LOCALAPPDATA%\Packages\mochishell.mod.<name>\` | What the Mod itself keeps |
+| `%APPDATA%\MochiShell\mods\` | The Mods you put there |
 | `%LOCALAPPDATA%\MochiShell\crashes\` | Crash reports: Mochi's version, which part was running, the time, the error and where in Mochi's code it happened. An error message can include a file name or text Mochi was handling, so read a report before you send it |
 | `%LOCALAPPDATA%\MochiShell\update\` | A downloaded update, until it is installed |
 | `%LOCALAPPDATA%\MochiShell\taskbar.state`, `bounce.log`, `fresh-check.txt` | How to put the taskbar back, a log of doing so, and when updates were last checked |

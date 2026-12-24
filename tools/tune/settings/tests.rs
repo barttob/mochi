@@ -135,7 +135,7 @@ fn every_option_can_be_changed_and_reset() {
     let bits = KINDS.iter().map(|kind| (vec!["bit", kind.name], fields::of_bit(kind.name)));
     let tables = tables.into_iter().map(|(table, fields)| (table.to_vec(), fields)).chain(bits);
     for (table, field) in tables.flat_map(|(table, fields)| fields.iter().map(move |field| (table.clone(), field))) {
-        if table[1..] == ["custom"] {
+        if table.get(1).is_some_and(|kind| needs_setup(kind)) {
             continue;
         }
         let at = format!("{table:?} {}", field.key);
@@ -335,7 +335,7 @@ fn dragging_and_selecting_move_bits() {
 #[test]
 fn previews_show_each_bit_without_controls() {
     let s = on_file("looks", "");
-    for kind in KINDS.iter().filter(|kind| kind.name != "custom" && kind.name != "home") {
+    for kind in KINDS.iter().filter(|kind| !needs_setup(kind.name) && kind.name != "home") {
         let look = s.looks.get(kind.name).unwrap_or_else(|| panic!("{} has no look", kind.name));
         let laid = mochi_ui::layout(look, 400.0, &Theme::default(), &FixedMeasure);
         assert!(laid.width > 0.0, "{} shows something", kind.name);
@@ -672,4 +672,37 @@ fn long_sections_scroll_under_the_message() {
 fn sections_cycle() {
     assert_eq!(Section::Profiles.step(1), Section::General);
     assert_eq!(Section::General.step(-1), Section::Profiles);
+}
+
+/// Everything a Mod asks for is on the page before the button that allows it, with the whole line it runs.
+#[test]
+fn a_mod_shows_what_it_asks_for_before_it_is_switched_on() {
+    let mut s = on_file("mods", "[bit.builds]\ntype = \"mod\"\nmod = \"builds\"\n");
+    (s.mods, s.running) = sections::sample_mods();
+    s.section = Section::Mods;
+    let groups = s.groups(Section::Mods, 600.0);
+    let group = |title: &str| groups.iter().find(|group| group.title == title).unwrap();
+    let has =
+        |title: &str, action: &str| {
+            group(title).rows.iter().filter_map(|row| row.control.as_ref()).any(|control| {
+                control.actions().iter().any(|a| matches!(a, Action::Command(run) if run.name == action))
+            })
+        };
+    let words = group("Words");
+    let asks = words.rows.iter().find(|row| row.title == "It asks to").unwrap();
+    assert!(asks.below[0].texts()[0].contains("text.copy"));
+    assert!(words.rows.iter().any(|row| row.help.contains("python.exe main.py") && row.help.contains("64 MB")));
+    assert!(has("Words", "mod-allow") && !has("Words", "mod-refuse"));
+    assert!(has("Builds", "mod-refuse") && has("Builds", "mod-log") && !has("Builds", "mod-add"));
+    assert!(!has("tides", "mod-allow"), "one that cannot run cannot be allowed");
+
+    // One that asks for more than it was allowed says so, and is off.
+    s.mods[0].agreed.as_mut().unwrap().permissions.internet = false;
+    let groups = s.groups(Section::Mods, 600.0);
+    let changed = groups.iter().find(|group| group.title == "Builds").unwrap();
+    assert!(changed.rows.iter().any(|row| row.title == "It has changed"));
+
+    s.act(Invocation::with_arg("mod-add", "words"));
+    assert_eq!((s.message.as_deref(), s.kind_of("words")), (None, "mod".into()));
+    assert_eq!(s.bits_of("words").collect::<Vec<_>>(), ["words"]);
 }

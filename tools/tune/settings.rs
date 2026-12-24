@@ -6,8 +6,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use mochi_bits::KINDS;
 use mochi_bits::resolve::resolve;
+use mochi_bits::{KINDS, needs_setup};
 use mochi_core::command::{Action, Invocation};
 use mochi_core::config::{Config, GlazeConfig, TEMPLATE};
 use mochi_core::edit;
@@ -17,7 +17,9 @@ use mochi_core::time::LocaleNames;
 use mochi_fresh::update::Manifest;
 use mochi_fresh::{crash, install, update};
 use mochi_glaze::{Palette, Rgba, TextSize, Theme, dominant, templates};
+use mochi_services::mods;
 use mochi_ui::{Align, HitTarget, Laid, ListItem, Mark, Measure, Node, Tone, glyph};
+use mochi_windows::filewatch::FileWatch;
 use mochi_windows::fonts::{self, Family};
 use mochi_windows::shell;
 use mochi_windows::window::{Modifiers, Waker};
@@ -55,6 +57,7 @@ pub(crate) enum Section {
     Bar,
     Blob,
     Bits,
+    Mods,
     Pop,
     Box,
     Windows,
@@ -64,7 +67,7 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::General,
         Self::Look,
         Self::Effects,
@@ -72,6 +75,7 @@ impl Section {
         Self::Bar,
         Self::Blob,
         Self::Bits,
+        Self::Mods,
         Self::Pop,
         Self::Box,
         Self::Windows,
@@ -89,6 +93,7 @@ impl Section {
             Self::Bar => "Bar",
             Self::Blob => "Blob",
             Self::Bits => "Bits",
+            Self::Mods => "Mods",
             Self::Pop => "Pop",
             Self::Box => "Box",
             Self::Windows => "Windows",
@@ -107,6 +112,7 @@ impl Section {
             Self::Bar => "What is on the Bar, and where the Bar is",
             Self::Blob => "The island: its tabs, its shape and what it shows",
             Self::Bits => "The pieces on the Bar and in the Blob, each with its options",
+            Self::Mods => "Bits from programs of other people's. None runs before you switch it on here",
             Self::Pop => "The launcher: apps, files, the web, snippets and scripts",
             Self::Box => "The start menu",
             Self::Windows => "Switching windows, seeing them all, and putting them in zones",
@@ -125,6 +131,7 @@ impl Section {
             Self::Bar => glyph::TRAY,
             Self::Blob => glyph::POCKET,
             Self::Bits => glyph::ALL_APPS,
+            Self::Mods => glyph::TERMINAL,
             Self::Pop => glyph::SEARCH,
             Self::Box => glyph::APP,
             Self::Windows => glyph::RESTORE,
@@ -146,7 +153,7 @@ impl Section {
 
     /// Whether its settings belong to the scope being edited (the everyday ones or a profile's).
     fn scoped(self) -> bool {
-        !matches!(self, Self::General | Self::Flavours | Self::Profiles)
+        !matches!(self, Self::General | Self::Flavours | Self::Mods | Self::Profiles)
     }
 }
 
@@ -245,6 +252,8 @@ enum Done {
     Downloaded(Result<PathBuf, String>),
     /// The installed fonts, for the option at this place.
     Fonts(String, Result<Vec<Family>, String>),
+    /// A Mod came, went or changed, or is doing better or worse.
+    Mods,
 }
 
 /// One saved change: mochi.toml before and after it, and what it was.
@@ -359,7 +368,7 @@ fn looks(config: &Config, text: &str, locale: &LocaleNames) -> BTreeMap<String, 
     let mut every = config.clone();
     if let Some(bar) = every.bar.values_mut().next() {
         let used: Vec<String> = config.bar.values().flat_map(|b| b.bit_ids()).map(|id| id.get_ref().clone()).collect();
-        let spare = KINDS.iter().map(|kind| kind.name.to_string()).filter(|name| name != "custom" && name != "home");
+        let spare = KINDS.iter().map(|kind| kind.name.to_string()).filter(|name| !needs_setup(name) && name != "home");
         let own = config.bit.keys().filter(|id| !KINDS.iter().any(|kind| kind.name == *id)).cloned();
         bar.right.extend(spare.chain(own).filter(|id| !used.contains(id)).map(|id| Spanned::new(0..0, id)));
     }
@@ -373,7 +382,7 @@ fn looks(config: &Config, text: &str, locale: &LocaleNames) -> BTreeMap<String, 
             bit.update(&event);
         }
         let mut look = bit.closed().inert();
-        if spec.kind.name == "custom" {
+        if needs_setup(spec.kind.name) {
             // Nothing has run, so there is nothing to show but its name.
             look = Node::text(bit_name(id)).into();
         }
@@ -435,6 +444,11 @@ pub(crate) struct Settings {
     notice: Option<String>,
     updating: Updating,
     reports: Vec<crash::Report>,
+    /// The Mods there are, and how those on screen are doing.
+    mods: Vec<mods::Found>,
+    running: Vec<mods::Report>,
+    /// Follow both once the Mods have been looked at.
+    watches: Vec<FileWatch>,
     waker: Option<Waker>,
     tx: Sender<Done>,
     rx: Receiver<Done>,
@@ -478,6 +492,9 @@ impl Settings {
             notice: None,
             updating: Updating::Idle,
             reports: Vec::new(),
+            mods: Vec::new(),
+            running: Vec::new(),
+            watches: Vec::new(),
             waker: None,
             tx,
             rx,
@@ -503,6 +520,41 @@ impl Settings {
         }
         self.sign_in = install::installed_exe().map(|_| install::start_at_sign_in());
         self.reports = crash::reports();
+        self.look_at_mods();
+    }
+
+    fn look_at_mods(&mut self) {
+        self.mods = mods::find();
+        self.running = mods::reports();
+    }
+
+    /// Follows the Mods folder and the Mods' reports from now on.
+    fn watch_mods(&mut self) {
+        let Some(waker) = self.waker.filter(|_| self.watches.is_empty()) else { return };
+        for folder in [mods::folder(), mods::reports_folder()].into_iter().flatten() {
+            let tx = self.tx.clone();
+            let changed = move || {
+                if tx.send(Done::Mods).is_ok() {
+                    waker.wake();
+                }
+            };
+            self.watches.extend(FileWatch::folder(&folder, changed));
+        }
+        self.look_at_mods();
+    }
+
+    /// The Mod called `name`, with the terms the window shows for it.
+    fn terms_shown(&self, name: &str) -> Option<&mochi_core::mods::Terms> {
+        let found = self.mods.iter().find(|found| found.name == name)?;
+        found.manifest.as_ref().ok().map(|manifest| &manifest.terms)
+    }
+
+    /// Bits of the user's own that show the Mod `name`.
+    fn bits_of(&self, name: &str) -> impl Iterator<Item = &String> {
+        self.base.bit.iter().filter_map(move |(id, table)| {
+            let is = |key: &str, text: &str| table.get_ref().get(key).and_then(Value::as_str) == Some(text);
+            (is("type", "mod") && is("mod", name)).then_some(id)
+        })
     }
 
     /// Positions, import warnings and undo steps only apply to the file they were shown for.
@@ -713,6 +765,9 @@ impl Settings {
         self.query.clear();
         if section == Section::Look {
             self.refresh_colours();
+        }
+        if section == Section::Mods {
+            self.watch_mods();
         }
         if section == Section::General {
             crash::mark_seen();
@@ -1139,6 +1194,7 @@ pub fn samples(palette: PaletteFor, theme: &Theme, measure: &dyn Measure) -> (f3
     settings.sign_in = Some(true);
     settings.take(SAMPLE.into());
     settings.selected = Some(Spot::Bar(2, 1));
+    (settings.mods, settings.running) = sections::sample_mods();
     let (width, height) = (crate::TUNE.width - 2.0 * PAD, crate::TUNE.height - 2.0 * PAD);
     let look = |settings: &Settings| {
         let (laid, _) = lay_out(settings, width, height, theme, measure);
@@ -1182,6 +1238,9 @@ type = "custom"
 source = "pwsh -File vpn-status.ps1"
 [bit.clock]
 format = "HH:mm:ss"
+[bit.builds]
+type = "mod"
+mod = "builds"
 [pop.snippets]
 regards = "Kind regards, Ana"
 [snap.layouts.coding]
@@ -1226,11 +1285,11 @@ impl App for Settings {
             Node::Spacer(8.0),
             group(&Section::ALL[..4]),
             Node::Spacer(8.0),
-            group(&Section::ALL[4..7]),
+            group(&Section::ALL[4..8]),
             Node::Spacer(8.0),
-            group(&Section::ALL[7..11]),
+            group(&Section::ALL[8..12]),
             Node::Spacer(8.0),
-            group(&Section::ALL[11..]),
+            group(&Section::ALL[12..]),
         ];
         Some(Node::Column { children, gap: Some(2.0), align: Align::Start })
     }
@@ -1304,6 +1363,7 @@ impl App for Settings {
                     }
                 }
                 Done::Fonts(id, Ok(families)) => self.menu = self.font_menu(&id, families),
+                Done::Mods => self.look_at_mods(),
                 Done::Fonts(_, Err(e)) => self.message = Some(format!("Cannot list the fonts: {e}")),
                 Done::Checked(Ok(Some(manifest))) => self.updating = Updating::Found(manifest),
                 Done::Checked(Ok(None)) => self.updating = Updating::UpToDate,
@@ -1543,6 +1603,28 @@ impl App for Settings {
                     .map_err(|e| e.to_string())
                     .and_then(|()| shell::open(&self.path.to_string_lossy()).map_err(|e| e.to_string()));
                 self.message = opened.err().map(|e| format!("Cannot open mochi.toml: {e}"));
+            }
+            "mod-allow" => {
+                // Exactly what was on screen: mod.toml may say something else by now, which is asked about again.
+                let Some(terms) = self.terms_shown(&arg).cloned() else { return Flow::Stay };
+                self.message = mods::allow(&arg, &terms).err().map(|e| format!("Cannot switch it on: {e}"));
+                self.look_at_mods();
+            }
+            "mod-refuse" => {
+                self.message = mods::refuse(&arg).err().map(|e| format!("Cannot switch it off: {e}"));
+                self.look_at_mods();
+            }
+            "mod-add" => {
+                let taken = |id: &str| self.base.bit.contains_key(id) || KINDS.iter().any(|kind| kind.name == id);
+                let id = if taken(&arg) { format!("{arg}-mod") } else { arg.clone() };
+                self.change(edits::add_bit(&self.config, &self.bar, &id, "mod", Some(("mod", &arg))));
+            }
+            "mod-log" | "mod-folder" => {
+                let path = if name == "mod-log" { mods::log_file(&arg) } else { mods::folder() };
+                let opened = path
+                    .map_err(|e| e.to_string())
+                    .and_then(|path| shell::open(&path.to_string_lossy()).map_err(|e| e.to_string()));
+                self.message = opened.err().map(|e| format!("Cannot open it: {e}"));
             }
             "update-check" => self.check_for_updates(),
             "update-install" => self.install_update(),

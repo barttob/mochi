@@ -12,6 +12,7 @@ pub mod geometry;
 pub mod hotkey;
 pub mod json;
 pub mod keys;
+pub mod mods;
 pub mod notes;
 pub mod panel;
 pub mod pictures;

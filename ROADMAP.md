@@ -25,7 +25,7 @@ The weeks are rough estimates for one experienced Rust developer working full ti
 - Pocket, Puff and the larger Bits need the Blob.
 - Box needs Pop's app index. Spread needs the window list built for Tasks.
 - Hiding the Windows taskbar for users (phase 4) needs Bounce, which is proven in phase 0.
-- Flavours use the existing settings format. Mods still need a stable interface.
+- Flavours use the existing settings format. Mods have a format of their own (`docs/mods.md`).
 
 ## Rules for every change
 
@@ -295,10 +295,10 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] Colour templates for Windows Terminal and VS Code
 
 ### Mods
-- [ ] Separate process per plugin, with a documented message format
-- [ ] Permissions shown before a Mod is switched on
-- [ ] Stop a Mod that hangs or uses too much memory
-- [ ] Three example Mods, in different languages
+- [x] Separate process per plugin, with a documented message format (`docs/mods.md`)
+- [x] Permissions shown before a Mod is switched on
+- [x] Stop a Mod that hangs or uses too much memory
+- [x] Three example Mods, in different languages (`examples/mods`: Rust, Node, Python)
 
 ### Remaining Bits
 - [x] To-do, Weather, World clock

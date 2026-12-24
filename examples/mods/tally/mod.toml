@@ -1,0 +1,6 @@
+protocol = 1
+title = "Tally"
+description = "Counts something, such as glasses of water, towards a goal for the day. Option: what = \"glasses\""
+version = "1.0.0"
+program = "tally.exe"
+memory = 16

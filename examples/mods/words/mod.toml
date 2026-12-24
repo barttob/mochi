@@ -1,0 +1,10 @@
+protocol = 1
+title = "Words"
+description = "Type a text to get it in capitals, as a file name, in Base64 and more; press one to copy it"
+version = "1.0.0"
+program = "python\\python.exe"
+args = ["-u", "main.py"]
+memory = 64
+
+[permissions]
+commands = ["text.copy"]

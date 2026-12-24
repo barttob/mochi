@@ -113,12 +113,15 @@ pub fn sample_theme(scheme: Scheme) -> Theme {
 /// A Bit of `kind` with `options` and its sample events applied.
 fn sample_bit(kind: &Kind, mut options: Options) -> Option<Box<dyn Bit>> {
     let locale = LocaleNames::english();
-    // Every kind works with no options except custom, which needs to know where its text comes from; the
+    // Every kind works with no options except custom and mod, which need to know where their looks come from; the
     // calendar's sample event comes from a link, the weather's from a place, and the status Bit's custom tile state from
     // its check, which they accept only when configured.
     match kind.name {
         "custom" => {
             options.insert("source".into(), "echo sample".into());
+        }
+        "mod" => {
+            options.insert("mod".into(), "builds".into());
         }
         "weather" => {
             options.insert("place".into(), "Krakow".into());

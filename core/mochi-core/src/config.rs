@@ -1433,6 +1433,12 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # title = "VPN"                 # its tab's name in the Blob
 # live = false                  # true shows it in the Blob while there is some text
 # peek = false                  # true pops up in the Blob when the text changes
+
+# A Mod: a Bit from a program in %APPDATA%\MochiShell\mods. It runs only once you have switched it on in Tune.
+# [bit.builds]
+# type = "mod"
+# mod = "builds"                # the name of its folder
+# options = { repository = "barttob/mochi" }   # the Mod's own options; its description says which
 "##;
 
 #[cfg(test)]

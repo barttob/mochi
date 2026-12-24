@@ -17,6 +17,7 @@ pub mod display;
 pub mod dragdrop;
 mod drives;
 pub mod elevation;
+pub mod fence;
 pub mod files;
 pub mod filewatch;
 pub mod fonts;

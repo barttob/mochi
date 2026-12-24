@@ -216,6 +216,14 @@ fn bit_runs(id: &str, options: &Table, out: &mut Vec<String>) {
             out.push(format!("{doing} {id} {verb} {command}"));
         }
     }
+    if text("type") == Some("mod") {
+        // It does nothing before the user has allowed that Mod, whatever the flavour says.
+        out.push(format!(
+            "The {id} Bit runs the Mod {}, if you have switched that on",
+            text("mod").unwrap_or_default()
+        ));
+        return;
+    }
     let every = text("every").map(|every| format!(" every {every}")).unwrap_or_default();
     if let Some(source) = text("source") {
         out.push(format!("The {id} Bit runs {}{every}", string(source)));

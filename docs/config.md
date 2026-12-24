@@ -396,6 +396,7 @@ settings window in its own process. Every option on this page can be changed the
   Remove.
 - **Blob:** on or off, its tabs in order (drag them, or click one to move it, remove it, let it go first or keep it
   quiet), its shape, what it shows at rest, and how it opens.
+- **Mods:** what each Mod in the Mods folder asks to do, before you switch it on; how it is doing, its memory and its log.
 - **Bits:** every Bit with its options, whether it is on the Bar chosen under Bar and in the Blob, and what clicks on it
   do. **A Bit of your own** makes one from a command, a file or a web address, or a second one of Mochi's.
 - **Pop**, **Box**, **Windows** (Flip, Spread and Snap, with your own zones) and **Puff**.
@@ -1236,4 +1237,28 @@ file = "C:\\builds\\status.txt"
 every = "2s"
 live = true
 peek = true
+```
+
+### mod
+
+A Mod: a Bit from a program of its own, in a folder in `%APPDATA%\MochiShell\mods\`. It is off until you switch it on in
+Tune, under **Mods**, which shows what it asks to do. It runs only while its Bit is on screen, and cannot get at your
+files, the clipboard's text, the screen or other programs. [mods.md](mods.md) says how to write one.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `mod` | (required) | the name of its folder |
+| `options` | none | a table handed to the Mod as it is; its description says which options it knows |
+
+A Mod that hangs, needs more memory than it asked for or ends by itself is started again after 1, 10 and 60 seconds. After
+the fourth time within ten minutes it stays off; its Bit then says why and has **Start again**
+(`bit.<id>.mod_start`).
+
+**Online:** only a Mod you allowed to use the internet, with the servers it chooses.
+
+```toml
+[bit.builds]
+type = "mod"
+mod = "builds"
+options = { repository = "barttob/mochi" }
 ```

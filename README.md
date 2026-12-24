@@ -88,7 +88,8 @@ offers halves, thirds, quarters, two wider layouts or zones of your own, set per
 
 More Bits to add: weather, to-do, notes, screenshots, wallpapers, a mirror, world clock, processor, memory and graphics
 readings, [Codex and Claude Code usage](docs/config.md#ai), and
-[your own](docs/config.md#custom), fed by a command, a file or a web address.
+[your own](docs/config.md#custom), fed by a command, a file or a web address. Or write a [Mod](docs/mods.md): a Bit from a
+program in any language, which runs fenced in and only once you have seen what it asks for.
 
 <sub>Pictures are drawn by Mochi itself with sample data.</sub>
 

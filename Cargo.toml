@@ -18,7 +18,10 @@ members = [
     "surfaces/snap",
     "tools/fresh",
     "tools/tune",
+    "examples/mods/tally",
 ]
+# What plain `cargo run` and `cargo build` mean; the rest is built with it or with --workspace.
+default-members = ["app"]
 
 [workspace.package]
 version = "0.1.0"

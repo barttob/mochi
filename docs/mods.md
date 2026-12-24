@@ -1,7 +1,9 @@
 # Mods
 
-**Draft of protocol 1. No version of Mochi runs Mods yet**, and details can change until one does. Why it is built this way
-is in [decision 0038](decisions/0038-mods.md).
+This is protocol 1. Why it is built this way is in [decision 0038](decisions/0038-mods.md). Three Mods to learn from are in
+[`examples/mods`](../examples/mods): [Tally](../examples/mods/tally) (Rust: a counter that keeps its count),
+[Builds](../examples/mods/builds) (Node: the internet, links, the Blob) and [Words](../examples/mods/words) (Python: typing and
+the clipboard).
 
 A Mod is a program that gives Mochi a Bit. Mochi starts it, sends it what the user does, and draws the looks it sends
 back. It can be written in any language that reads and writes lines of text.
@@ -46,8 +48,8 @@ options = { repository = "barttob/mochi" }
 
 ## Permissions
 
-A new Mod does not run until the user has seen this list in Tune and switched it on. Mochi asks again when `program`,
-`args`, `memory` or `[permissions]` change.
+A new Mod does not run until the user has seen this list in Tune, under **Mods**, and switched it on. Mochi stops it and
+asks again when `program`, `args`, `memory` or `[permissions]` change. Switching it off there stops it at once.
 
 | Permission | Default | Allows |
 | --- | --- | --- |
@@ -63,7 +65,9 @@ screen, see or open windows, start other programs, or connect to this PC.
 - Mochi starts the program in the Mod's folder, with only a few of the usual environment variables. It runs while its Bit
   is on screen, and can be stopped and started often: keep what matters in the data folder.
 - Messages are JSON objects in UTF-8, one per line, each with a `type`. Mochi writes to the program's standard input
-  and reads its standard output. **Flush after every line.** Standard error goes to the Mod's log in Tune.
+  and reads its standard output. **Flush after every line.** Standard error goes to the Mod's log, with what Mochi did
+  not understand and why it stopped the Mod: **Log** in Tune, under Mods. It starts over with the Bit and holds 256 KB.
+- `mochi run bit.<id>.mod_start` stops the Mod and starts it again, for trying out a change.
 - **Ignore messages and fields you do not know.** Later versions of Mochi add some without changing `protocol`.
 - Mochi is strict the other way: a message with an unknown type, field or value is left out whole, answered with `error`,
   and the last good look stays.
@@ -138,6 +142,10 @@ in units that grow with the screen's scale. Fields marked * are required.
 
 - `size` is `caption`, `body` (the default), `subtitle` or `title`; `tone` is `normal` (the default), `muted`, `accent` or
   `warning`. The user's theme decides what they look like.
+- Widths, `max_width` and a spacer's `size` go up to 1000, `gap` up to 100. A popover on the Bar shows about 380 of the
+  width and a tab of the Blob about 530; what is wider is cut.
+- A button or a list item with an `id` is pressed as a whole, so no other control can be in it.
+- A slider shows its value in percent beside it.
 - `id` is 1 to 64 of `A-Z`, `a-z`, `0-9`, `_`, `-` and `.`, used once in a look.
 - `label` is what a screen reader says. A button or list item without any text in it needs one.
 - A button with `link` opens that address and sends nothing. It needs the permission `links`.
@@ -153,14 +161,15 @@ in units that grow with the screen's scale. Fields marked * are required.
 | `pong` after `ping` (every minute, and after something the user did) | 5 s | the Mod is stopped |
 | Ending after `stop` | 2 s | the Mod is stopped |
 | A line | 256 KB | the Mod is stopped |
-| Messages waiting for the Mod to read | 64 | the Mod is stopped |
+| Messages waiting for the Mod to read (of a slider being dragged, only the newest waits) | 64 | the Mod is stopped |
 | A look | 500 elements, 16 deep, 1,000 characters in a text | `error` |
 | `look` | 10 a second | only the newest is shown |
 | `peek` | 6 a minute | `error` |
 | `run` | 10 a second | `error` |
 
 A Mod that ends or is stopped by a limit is started again after 1, 10 and 60 seconds. After a fourth time within ten
-minutes it stays off, and its pill says so until the user starts it again. `stop` is not counted.
+minutes it stays off, and its pill says so until the user starts it again. `stop` is not counted. A Mod runs at a priority below
+normal, so a busy one gives way to what the user does.
 
 ## Languages
 

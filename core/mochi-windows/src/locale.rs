@@ -6,7 +6,7 @@ use mochi_core::time::{LocalTime, LocaleNames};
 use windows::Win32::Foundation::{ERROR_SUCCESS, FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::{
     GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK, LOCALE_RETURN_NUMBER, LOCALE_SABBREVDAYNAME1, LOCALE_SABBREVMONTHNAME1,
-    LOCALE_SDAYNAME1, LOCALE_SMONTHNAME1, LOCALE_SSHORTDATE, LOCALE_SSHORTTIME,
+    LOCALE_SDAYNAME1, LOCALE_SMONTHNAME1, LOCALE_SNAME, LOCALE_SSHORTDATE, LOCALE_SSHORTTIME,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{
@@ -26,6 +26,11 @@ fn info(lctype: u32) -> Option<String> {
     let len = unsafe { GetLocaleInfoEx(PCWSTR::null(), lctype, Some(&mut buffer)) };
     // The length counts the terminating null.
     (len > 1).then(|| String::from_utf16_lossy(&buffer[..len as usize - 1]))
+}
+
+/// The user's language and region, such as `en-GB`.
+pub fn tag() -> String {
+    info(LOCALE_SNAME).unwrap_or_else(|| "en-GB".into())
 }
 
 /// The user's day and month names, time and date formats and first day of the week. Anything Windows cannot

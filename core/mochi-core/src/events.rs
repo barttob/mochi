@@ -1168,6 +1168,11 @@ pub enum Need {
     /// `keep` past notifications as history; `save` keeps it on disk, encrypted for the user, between runs (rules
     /// are always kept).
     Pings { keep: u16, save: bool },
+    /// The Mod `name` running for the Bit `bit`: `Event::Mod` at start and whenever what it shows or how it is doing
+    /// changes, `Event::ModPeek` for its news. `options` is the Bit's options as JSON.
+    Mod { bit: String, name: String, options: String },
+    /// The open look of the Mod's Bit `bit` is showing; no service of its own, its Mod hears of it.
+    ModOpen { bit: String },
 }
 
 /// A request to a running service.
@@ -1360,6 +1365,8 @@ pub enum ServiceCommand {
     PingForgetHistory,
     /// What Pings does with an app's notifications, by AppUserModelID.
     PingRule(String, PingRule),
+    /// Something the user did with a Mod's Bit.
+    Mod(crate::mods::Input),
     /// Fetch now instead of waiting for the next interval.
     Refresh,
 }
@@ -1441,6 +1448,13 @@ pub enum Event {
     Pings(PingsState),
     /// A focus session (the Timers Bit) is in its focus phase (true) or not; the controller sends it on change.
     Focus(bool),
+    /// What a Mod shows and how it is doing.
+    Mod(crate::mods::State),
+    /// A Mod's news for the Blob; news, not state.
+    ModPeek {
+        bit: String,
+        peek: crate::mods::Short,
+    },
 }
 
 impl Event {
@@ -1473,6 +1487,7 @@ impl Event {
             Event::Focus(_) => "focus".into(),
             Event::Desktops(_) => "desktops".into(),
             Event::Workspaces(_) => "workspaces".into(),
+            Event::Mod(state) => format!("mod:{}", state.bit),
             Event::JumpList(_)
             | Event::Captured(_)
             | Event::Mirror(_)
@@ -1482,6 +1497,7 @@ impl Event {
             | Event::Box(_)
             | Event::Spread(_)
             | Event::Snap(_)
+            | Event::ModPeek { .. }
             | Event::Config(_)
             | Event::Command(_)
             | Event::Poke(..) => {

@@ -54,6 +54,7 @@ fn main() -> ExitCode {
         Role::Elevated(options) => roles::elevated::run(options),
         Role::Bounce { watch } => roles::bounce::run(watch),
         Role::MoveWindow { window, desktop } => roles::move_window::run(window, &desktop),
+        Role::ModHost => mochi_windows::fence::host().map(|()| ExitCode::SUCCESS).map_err(Into::into),
         Role::Dummy { index } => roles::dummy::run(index),
         Role::Help => {
             println!("{}", args::USAGE);

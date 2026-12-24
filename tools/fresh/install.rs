@@ -125,6 +125,7 @@ pub fn uninstall(keep_data: bool) -> Result<(), String> {
     mochi_services::remove_claude_status_line(&exe);
     unregister(&places)?;
     if !keep_data {
+        mochi_services::mods::remove_containers();
         let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
         let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
         for dir in data_dirs(Path::new(&appdata), Path::new(&local)) {

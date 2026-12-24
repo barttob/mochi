@@ -123,6 +123,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mochi-mod-tally"
+version = "1.0.0"
+dependencies = [
+ "mochi-core",
+]
+
+[[package]]
 name = "mochi-pop"
 version = "0.1.0"
 dependencies = [
@@ -180,6 +187,7 @@ dependencies = [
  "mochi-core",
  "mochi-fresh",
  "mochi-glaze",
+ "mochi-services",
  "mochi-ui",
  "mochi-windows",
  "toml",

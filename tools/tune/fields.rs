@@ -389,10 +389,21 @@ pub fn of_bit(kind: &str) -> &'static [Field] {
         "tasks" => TASKS,
         "launcher" => LAUNCHER,
         "custom" => CUSTOM,
+        "mod" => MOD,
         _ => &[],
     }
 }
 
+const MOD: &[Field] = &[
+    field("mod", "Mod", "The name of its folder in the Mods folder", Kind::Text("builds"), ""),
+    field(
+        "options",
+        "Its options",
+        "Handed to the Mod as they are; its description says which it knows",
+        Kind::Map("Name", "Value"),
+        "",
+    ),
+];
 const CLOCK: &[Field] = &[field(
     "format",
     "Format",
@@ -586,6 +597,7 @@ mod tests {
     use super::*;
     use crate::edits;
 
+    const BUILDS: &str = "[bit.builds]\ntype = \"mod\"\nmod = \"x\"\n";
     const VPN: &str = "[bit.mine]\ntype = \"custom\"\nsource = \"x\"\n";
 
     /// The keys a table takes, from the parser's own message about one it does not know.
@@ -593,6 +605,7 @@ mod tests {
         let blob = |id: &str| format!("[blob]\nbits = [\"{id}\"]\n");
         let text = match table.strip_prefix("bit.") {
             Some("mine") => format!("{}{VPN}zzz = 1\n", blob("mine")),
+            Some("builds") => format!("{}{BUILDS}zzz = 1\n", blob("builds")),
             Some(id) => format!("{}[{table}]\nzzz = 1\n", blob(id)),
             None => format!("[{table}]\nzzz = 1\n"),
         };
@@ -629,7 +642,11 @@ mod tests {
             out.push((effects.into(), all(EFFECTS), &[]));
         }
         for kind in mochi_bits::KINDS {
-            let id = if kind.name == "custom" { "mine" } else { kind.name };
+            let id = match kind.name {
+                "custom" => "mine",
+                "mod" => "builds",
+                name => name,
+            };
             out.push((format!("bit.{id}"), all(of_bit(kind.name)), &[]));
         }
         out
@@ -699,6 +716,10 @@ mod tests {
                 format!("[blob]\nbits = [\"mine\"]\n[bit.mine]\ntype = \"custom\"\n{key} = {value}\n")
             }
             Some("mine") => format!("[blob]\nbits = [\"mine\"]\n{VPN}{key} = {value}\n"),
+            Some("builds") if key == "mod" => {
+                format!("[blob]\nbits = [\"builds\"]\n[bit.builds]\ntype = \"mod\"\n{key} = {value}\n")
+            }
+            Some("builds") => format!("[blob]\nbits = [\"builds\"]\n{BUILDS}{key} = {value}\n"),
             Some(id) => format!("[blob]\nbits = [\"{id}\"]\n[{table}]\n{key} = {value}\n"),
             None => format!("[{table}]\n{key} = {value}\n"),
         }

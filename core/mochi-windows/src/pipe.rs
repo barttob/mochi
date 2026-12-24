@@ -169,7 +169,7 @@ pub(crate) fn event() -> crate::Result<OwnedHandle> {
 }
 
 /// The account this process runs as, as `S-1-5-21-…`.
-fn user_sid() -> crate::Result<String> {
+pub(crate) fn user_sid() -> crate::Result<String> {
     let mut token = HANDLE::default();
     unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)? };
     // SAFETY: OpenProcessToken succeeded, so the handle is open and owned by nobody else.
@@ -196,7 +196,7 @@ fn owner(handle: &OwnedHandle) -> crate::Result<String> {
     sid_text(sid)
 }
 
-fn sid_text(sid: PSID) -> crate::Result<String> {
+pub(crate) fn sid_text(sid: PSID) -> crate::Result<String> {
     let mut text = PWSTR::null();
     unsafe { ConvertSidToStringSidW(sid, &mut text)? };
     let _text = Local(text.0.cast());
@@ -205,7 +205,7 @@ fn sid_text(sid: PSID) -> crate::Result<String> {
 }
 
 /// Memory Windows allocated with LocalAlloc, freed on drop.
-struct Local(*mut std::ffi::c_void);
+pub(crate) struct Local(pub(crate) *mut std::ffi::c_void);
 
 impl Drop for Local {
     fn drop(&mut self) {

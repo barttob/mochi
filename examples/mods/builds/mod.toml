@@ -1,0 +1,11 @@
+protocol = 1
+title = "Builds"
+description = "Shows the newest GitHub Actions runs of a public repository. Option: repository = \"owner/name\""
+version = "1.0.0"
+program = '%ProgramFiles%\nodejs\node.exe'
+args = ["--preserve-symlinks", "--preserve-symlinks-main", "main.js"]
+memory = 128
+
+[permissions]
+internet = true
+links = true

@@ -175,6 +175,8 @@ pub enum Role {
         window: isize,
         desktop: String,
     },
+    /// Started by the shell for each Mod: makes its window station and starts its program.
+    ModHost,
     Help,
 }
 
@@ -255,6 +257,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
                 "bounce" => "bounce",
                 "dummy" => "dummy",
                 "move-window" => "move-window",
+                "mod-host" => "mod-host",
                 "help" | "-h" | "--help" | "/?" => return Ok(Role::Help),
                 _ => return Err(ArgError::UnknownRole(first)),
             }
@@ -492,6 +495,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             let desktop = o.next().ok_or(ArgError::Missing("a desktop's id"))?;
             Ok(Role::MoveWindow { window, desktop })
         }
+        "mod-host" => match o.next() {
+            Some(option) => Err(o.unknown(option)),
+            None => Ok(Role::ModHost),
+        },
         _ => unreachable!("every role name above is handled"),
     }
 }
@@ -511,6 +518,7 @@ mod tests {
 
     #[test]
     fn move_window_names_a_window_and_a_desktop() {
+        assert_eq!(parse_str("mod-host"), Ok(Role::ModHost));
         assert_eq!(parse_str("move-window 42 AB"), Ok(Role::MoveWindow { window: 42, desktop: "AB".into() }));
         assert!(parse_str("move-window 42").is_err() && parse_str("move-window x AB").is_err());
     }
