@@ -8,7 +8,7 @@ use std::rc::Rc;
 use mochi_core::command::{Action, Invocation};
 use mochi_core::geometry::Rect;
 use mochi_glaze::{Palette, Rgba, Scheme, Theme};
-use mochi_ui::{DrawOp, Font, HitTarget, Laid, Measure, Node, RectF, controls, glyph, layout};
+use mochi_ui::{DrawOp, Font, Hit, HitTarget, Laid, Measure, Node, RectF, controls, glyph, layout};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors;
 use mochi_windows::paint::{Painter, Surface};
@@ -360,21 +360,21 @@ pub(crate) fn run<A: App + 'static>(spec: &Spec, theme: Theme, mut app: A) -> Re
     Ok(())
 }
 
-/// A move button changes its action when the Bit moves. Only a unique label can stand in for it; never
-/// leave focus on a different control that happens to take a removed one's place.
+/// A move button changes its action when the Bit moves. Only a label that was and is unique can stand in for it;
+/// never leave focus on a different control that happens to take a removed one's place, such as another Mod's Allow.
 pub(crate) fn follow(before: &Laid, after: &Laid, focus: Option<usize>) -> Option<usize> {
     controls::remap_focus(before, after, focus).or_else(|| {
         let was = before.hits.get(focus?)?;
         if !matches!(was.target, HitTarget::Action(_)) || was.label.is_empty() {
             return None;
         }
-        let mut matches = after
-            .hits
-            .iter()
-            .enumerate()
-            .filter(|(_, h)| matches!(h.target, HitTarget::Action(_)) && h.label == was.label);
-        let (index, _) = matches.next()?;
-        matches.next().is_none().then_some(index)
+        let only = |laid: &Laid| {
+            let same = |h: &Hit| matches!(h.target, HitTarget::Action(_)) && h.label == was.label;
+            let index = laid.hits.iter().position(same)?;
+            (!laid.hits[index + 1..].iter().any(same)).then_some(index)
+        };
+        only(before)?;
+        only(after)
     })
 }
 

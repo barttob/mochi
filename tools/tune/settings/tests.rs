@@ -482,6 +482,22 @@ fn focus_stays_where_it_was_after_a_change() {
     assert_eq!(crate::kit::follow(&before, &after, at), find(&after, "Move tray right"));
 }
 
+/// Pressing Enter twice allows one Mod, not the next one too.
+#[test]
+fn allowing_a_mod_does_not_focus_anothers_button() {
+    let mut s = on_file("mods-focus", "");
+    (s.mods, s.running) = sections::sample_mods();
+    s.section = Section::Mods;
+    let agreed = s.mods[0].agreed.take();
+    let before = s.lay();
+    let allow = "Allow this and switch it on";
+    let at = find(&before, allow);
+    s.mods[0].agreed = agreed;
+    let after = s.lay();
+    assert!(at.is_some() && find(&after, allow).is_some(), "Builds was allowed, Words is not");
+    assert_eq!(crate::kit::follow(&before, &after, at), None);
+}
+
 #[test]
 fn a_flavour_is_reviewed_before_it_is_imported() {
     let mut s = on_file("import", "[glaze]\nmotion = false\n");

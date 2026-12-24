@@ -217,10 +217,6 @@ impl Approvals {
         self.0.remove(name);
     }
 
-    pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.0.keys().map(String::as_str)
-    }
-
     /// The terms last agreed to, which may no longer be what the Mod asks for.
     pub fn of(&self, name: &str) -> Option<&Terms> {
         self.0.get(name)

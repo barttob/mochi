@@ -91,7 +91,9 @@ pub fn install(start_at_sign_in: bool) -> Result<Installed, String> {
     let places = Places::real()?;
     let current = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
     let copy = !same_file(&current, &places.exe());
-    quit_shell(&places.exe(), copy)?;
+    if quit_shell() && copy {
+        wait_until_closed(&places.exe())?;
+    }
     let exe = if copy { copy_exe(&current, &places.dir)? } else { places.exe() };
     register(&places, &exe, start_at_sign_in)?;
     let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
@@ -118,12 +120,11 @@ pub fn create_config(path: &Path) -> io::Result<()> {
 pub fn uninstall(keep_data: bool) -> Result<(), String> {
     let places = Places::real()?;
     let exe = places.exe();
-    // Run from the installed copy (the Apps entry does that), waiting for it would wait for this process; the
-    // folder is removed after a pause instead.
-    let wait = !std::env::current_exe().is_ok_and(|current| same_file(&current, &exe));
-    quit_shell(&exe, wait)?;
+    // Mods run until the shell has ended, and a running program cannot be deleted. This process does not count, though
+    // the Apps entry starts it from the installed copy.
+    quit_shell();
+    wait_until_closed(&exe)?;
     mochi_services::remove_claude_status_line(&exe);
-    unregister(&places)?;
     if !keep_data {
         mochi_services::mods::remove_containers();
         let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
@@ -132,6 +133,8 @@ pub fn uninstall(keep_data: bool) -> Result<(), String> {
             remove_dir(&dir).map_err(|e| format!("cannot remove {}: {e}", dir.display()))?;
         }
     }
+    // After everything that can fail because a file is in use, so that Windows' Apps list can try again.
+    unregister(&places)?;
     if places.dir.exists() {
         remove_later(&places.dir)?;
     }
@@ -173,13 +176,18 @@ pub fn launch_shell() -> Result<(), String> {
         .map_err(|e| format!("cannot start {}: {e}", exe.display()))
 }
 
-/// Asks a running shell to quit; when it answered and `wait`, waits for `exe` to end.
-fn quit_shell(exe: &Path, wait: bool) -> Result<(), String> {
-    let answered = mochi_services::ask(&Request::Run(Invocation::new("mochi.quit"))).is_ok();
-    if answered && wait && !process::wait_for_exit_of(exe, QUIT_TIMEOUT) {
-        return Err("Mochi Shell is still running; close it and try again".into());
+/// Asks a running shell to quit; false when none answered.
+fn quit_shell() -> bool {
+    mochi_services::ask(&Request::Run(Invocation::new("mochi.quit"))).is_ok()
+}
+
+/// Waits until no other process runs `exe`: the shell, or Tune, which only the user closes.
+fn wait_until_closed(exe: &Path) -> Result<(), String> {
+    if process::wait_for_exit_of(exe, QUIT_TIMEOUT) {
+        Ok(())
+    } else {
+        Err("Mochi is still running; close it and Tune, then try again".into())
     }
-    Ok(())
 }
 
 /// Removes a `mochi.exe.old` left in the install folder by an update made while Mochi ran; errors are ignored.

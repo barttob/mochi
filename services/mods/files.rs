@@ -14,6 +14,8 @@ use crate::store::{state_dir, write_atomically};
 
 /// The most a log takes; what comes after is dropped until the Bit's Mod starts anew.
 const MAX_LOG: usize = 256 * 1024;
+/// What the name of every Mod's container starts with.
+const CONTAINER: &str = "MochiShell.Mod.";
 
 /// `%APPDATA%\MochiShell\mods`, created if missing.
 pub(super) fn mods_dir() -> io::Result<PathBuf> {
@@ -35,7 +37,15 @@ pub(super) fn approvals(state: &Path) -> PathBuf {
 
 /// The container of the Mod `name`.
 pub(super) fn container(name: &str) -> String {
-    format!("MochiShell.Mod.{name}")
+    format!("{CONTAINER}{name}")
+}
+
+/// The Mods with a container, by the folders Windows keeps for them in `packages`: also Mods whose own folder is gone.
+fn contained(packages: &Path) -> Vec<String> {
+    let entries = fs::read_dir(packages).into_iter().flatten().flatten();
+    let folders = entries.filter_map(|entry| entry.file_name().to_str().map(str::to_lowercase));
+    let names = folders.filter_map(|folder| folder.strip_prefix(&CONTAINER.to_lowercase()).map(String::from));
+    names.filter(|name| mods::valid_name(name)).collect()
 }
 
 pub(super) fn manifest(mods: &Path, name: &str) -> Result<Manifest, String> {
@@ -216,12 +226,9 @@ fn read_report(text: &str) -> Option<Report> {
 
 /// Removes every Mod's container with its data folder, for uninstalling without a trace.
 pub fn remove_containers() {
-    let mut names: Vec<String> = find().into_iter().map(|found| found.name).collect();
-    if let Ok(state) = state_dir() {
-        names.extend(read_approvals(&state).names().map(String::from));
-    }
-    for name in names.iter().filter(|name| mods::valid_name(name)) {
-        if let Err(error) = fence::forget(&container(name)) {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else { return };
+    for name in contained(&PathBuf::from(local).join("Packages")) {
+        if let Err(error) = fence::forget(&container(&name)) {
             eprintln!("mochi: cannot remove the data of the Mod {name}: {error}");
         }
     }
@@ -300,6 +307,19 @@ mod tests {
             let manifest = example.manifest.unwrap_or_else(|error| panic!("{}: {error}", example.name));
             assert!(!manifest.description.is_empty(), "{}", example.name);
         }
+    }
+
+    #[test]
+    fn finds_the_data_of_mods_that_are_gone() {
+        let packages = std::env::temp_dir().join(format!("mochi-mods-packages-{}", std::process::id()));
+        for folder in ["mochishell.mod.tally", "MochiShell.Mod.my-2", "MochiShell.Identity_x", "mochishell.mod.", "a"] {
+            fs::create_dir_all(packages.join(folder)).unwrap();
+        }
+        let mut found = contained(&packages);
+        found.sort();
+        assert_eq!(found, ["my-2", "tally"]);
+        fs::remove_dir_all(&packages).unwrap();
+        assert!(contained(&packages).is_empty());
     }
 
     #[test]
