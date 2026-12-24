@@ -64,9 +64,15 @@ clicks, and the close button, Escape or a click elsewhere closes it. Middle clic
 while the Blob is open are dropped. Use the wheel to scroll a long tab, or Tab to bring the next control into view.
 
 Text fields (the calendar's reminders, the clipboard's search, the timer's length) take typing as soon as the Blob or
-a popover has keyboard focus: typing goes to the focused field, or else the first one. Backspace deletes, Enter
+a popover has keyboard focus: typing goes to the focused field, or else the first one. Enter
 submits, and Escape empties a field before it closes anything. `mochi run blob.open` cannot take keyboard focus from
 another program; the shortcut and a click can.
+
+Everywhere Mochi takes text, the usual keys edit it: Left and Right (with Ctrl by words), Home and End move the caret,
+with Shift they select; Ctrl+A selects all; Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste; Ctrl+Z and Ctrl+Y undo and
+redo; Backspace and Delete erase, with Ctrl a word. In an empty field the arrows move between controls. Where typing
+filters a list, some of these keys belong to the list, as said there. With the mouse, a click puts the caret, dragging
+or Shift+click selects, a double click selects a word (dragging on adds whole words) and a triple click everything.
 
 ```toml
 [bar.main]
@@ -155,7 +161,7 @@ focus session of the usual length or your own. This needs the timers Bit on a Ba
 Without a prefix, Pop also answers `5 km in mi`, `100 f to c`, `20% of 80`, `today + 45 days`, `days until
 2027-01-01`, `week`, `time in tokyo`, `3pm london in new york`, `#89b4fa` and `rgb(30, 30, 46)`.
 
-Up and Down (or Tab) move. Home and End jump to the first and last results. Enter runs the first action
+Up and Down (or Tab) move. Home and End jump to the first and last results (with Shift they select text). Enter runs the first action
 (open, switch to a window, copy an answer), Ctrl+Enter the second, and Alt+1 … Alt+9 the first action of that
 row. Ctrl+K lists everything a
 result can do: run as administrator, open file location, copy the path or link, open a page in the browser profile
@@ -211,9 +217,10 @@ While Flip shows:
 | Tab, Shift+Tab, Left, Right | the next or previous window, going round at the ends |
 | Up, Down, Home, End | a row up or down, the first or the last window |
 | Letters and digits | filter by title and app name (also with Alt held); Backspace deletes, Escape clears the filter |
+| Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, Ctrl+Y | edit the filter; Shift or Ctrl with the arrows selects or moves in it |
 | Alt released, Enter, a click | switch to the chosen window |
 | Escape | close without switching, giving the keyboard back to the window that had it |
-| Delete, middle click | close the chosen window |
+| Delete, middle click | close the chosen window (Delete erases the text selected in the filter first) |
 | Ctrl+M | minimise the chosen window |
 | Ctrl+P | keep the chosen window above others, or stop |
 
@@ -298,6 +305,7 @@ for it with Pop.
 | Enter, click | switch to it |
 | Delete, middle click | close it |
 | Ctrl+M, Ctrl+P | minimise it; keep it on top |
+| Letters, Ctrl+A, Ctrl+V … | filter the windows and edit the filter, as in Flip |
 | Ctrl+1 to Ctrl+9, click a desktop | show that desktop |
 | click **+** | add a desktop and show it |
 | Escape | clear the filter, then close Spread |
@@ -409,7 +417,8 @@ with it laid over, and to write to its tables. Press Enter or the tick to save w
 **Search** (Ctrl+F) shows the settings of every section whose name, description or name in mochi.toml match every word
 typed. **Reset** (the round arrow) beside a setting gives it its default back (in a profile, the everyday value); it shows
 only when the setting is written in mochi.toml. **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) take back and make again Tune's
-last 50 changes, as long as mochi.toml has not been changed elsewhere since.
+last 50 changes, as long as mochi.toml has not been changed elsewhere since. In a field you are typing in, they take back
+the typing first.
 
 Tune changes only the lines it needs in mochi.toml and keeps your comments (also those after a value and beside
 the items of a list written over several lines), the indentation and the line endings. It writes nothing the shell

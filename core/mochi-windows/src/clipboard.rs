@@ -212,6 +212,18 @@ pub fn put_text(owner: &crate::window::Window, text: &str) -> crate::Result<()> 
     put(CF_UNICODETEXT, bytes)
 }
 
+/// The clipboard for the text fields in a window of the calling thread.
+impl mochi_ui::edit::Clipboard for crate::window::Window {
+    fn get(&self) -> Option<String> {
+        let _open = Opened::new(self.hwnd()).ok()?;
+        text()
+    }
+
+    fn set(&self, text: &str) -> bool {
+        put_text(self, text).is_ok()
+    }
+}
+
 /// Puts a picture on the clipboard, as `CF_DIB` lays it out. The clipboard needs a window of the calling thread, so
 /// it gets one for the moment.
 pub(crate) fn put_picture(dib: &[u8]) -> crate::Result<()> {

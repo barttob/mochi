@@ -117,13 +117,11 @@ impl Draw<'_> {
             self.fill(field, 6.0, p.raised);
             self.ops.push(DrawOp::Stroke { rect: field.inset(1.0), radius: 6.0, colour: p.focus, width: 2.0 });
             let inner = RectF::new(field.x + 10.0, field.y, (field.w - 22.0).max(0.0), field.h);
-            let width = if text.is_empty() { 0.0 } else { self.measure.text(text, &font).0.min(inner.w) };
             if text.is_empty() {
                 let hint = if matches!(what, Place::Group(_)) { "Name of the group" } else { "Name of the folder" };
                 self.text(inner, hint, font.clone(), p.text_muted, false);
             }
-            self.text(inner, text, font.clone(), p.text, false);
-            self.fill(RectF::new(inner.x + width + 1.0, field.y + 6.0, 1.5, field.h - 12.0), 0.0, p.focus);
+            self.ops.extend(text.draw(inner, field.h - 12.0, &font, p.focus, self.theme, self.measure));
             return;
         }
         if let Page::Folder(name) = &self.state.page {

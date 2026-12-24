@@ -8,7 +8,7 @@ use std::rc::Rc;
 use mochi_core::command::{Action, Invocation};
 use mochi_core::geometry::Rect;
 use mochi_glaze::{Palette, Rgba, Scheme, Theme};
-use mochi_ui::{DrawOp, Font, Hit, HitTarget, Laid, Measure, Node, RectF, controls, glyph, layout};
+use mochi_ui::{DrawOp, Font, Hit, HitTarget, Laid, Measure, Node, RectF, controls, edit, glyph, layout};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors;
 use mochi_windows::paint::{Painter, Surface};
@@ -38,7 +38,6 @@ const DRAG_START: f32 = 4.0;
 
 pub(crate) const VK_TAB: u16 = 0x09;
 pub(crate) const VK_ESCAPE: u16 = 0x1B;
-pub(crate) const VK_BACK: u16 = 0x08;
 pub(crate) const VK_RETURN: u16 = 0x0D;
 const VK_SPACE: u16 = 0x20;
 pub(crate) const VK_PAGE_UP: u16 = 0x21;
@@ -286,6 +285,7 @@ struct Kit<A> {
     _compositor: Compositor,
     laid: Laid,
     scroll: Scroll,
+    field: controls::Field,
     focus: Option<usize>,
     hover: Option<usize>,
     /// The window button under the pointer.
@@ -345,6 +345,7 @@ pub(crate) fn run<A: App + 'static>(spec: &Spec, theme: Theme, mut app: A) -> Re
         _compositor: compositor,
         laid: Laid::default(),
         scroll: Scroll::default(),
+        field: controls::Field::default(),
         focus: None,
         hover: None,
         caption: None,
@@ -460,6 +461,7 @@ impl<A: App> Kit<A> {
         let radius = (self.theme.radius * 0.6).round();
         let palette = &self.theme.palette;
         let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, TOP), radius, &self.theme);
+        self.field.draw(&self.laid, self.focus, &mut ops, (PAD, TOP), &self.theme, self.painter.measurer());
         let width = w as f32 / s;
         if self.scroll.top > 0.0 {
             // Covers what scrolled under the window's buttons.
@@ -609,6 +611,13 @@ impl<A: App> Kit<A> {
         let s = self.scale();
         let at = |x: i32, y: i32| (x as f32 / s - PAD, y as f32 / s - TOP);
         let menu = self.menu.as_mut()?;
+        let typed = self.window.text_mouse(menu.text(), event, s, (PAD, TOP), self.painter.measurer());
+        if let Some(changed) = typed {
+            if changed {
+                let _ = self.paint();
+            }
+            return Some(Flow::Stay);
+        }
         let heard = match *event {
             WindowEvent::MouseDown { x, y, .. } => {
                 let (x, y) = at(x, y);
@@ -630,7 +639,10 @@ impl<A: App> Kit<A> {
                 menu.left();
                 Heard::Nothing
             }
-            WindowEvent::Key { vk, .. } => menu.key(vk),
+            WindowEvent::Key { vk, modifiers } => match edit::key_above_list(vk, modifiers) {
+                Some(edit) => menu.edit(edit, &self.window),
+                None => menu.key(vk),
+            },
             WindowEvent::Char(ch) => menu.typed(ch),
             WindowEvent::Activated(false) => Heard::Close,
             _ => return None,
@@ -658,8 +670,32 @@ impl<A: App> Kit<A> {
                 let _ = self.paint();
                 Flow::Stay
             }
-            WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
-                self.press = self.hit_at(x, y).map(|i| (i, x, y));
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y, press } => {
+                let (index, at) = (self.hit_at(x, y), x as f32 / self.scale() - PAD);
+                if self.field.press(&self.laid, &mut self.focus, index, at, press, self.painter.measurer()) {
+                    self.press = None;
+                    self.window.capture();
+                    let _ = self.paint();
+                } else {
+                    self.press = index.map(|i| (i, x, y));
+                }
+                Flow::Stay
+            }
+            WindowEvent::MouseMove { x, .. }
+                if let Some(changed) =
+                    self.field.drag(&self.laid, self.focus, x as f32 / self.scale() - PAD, self.painter.measurer()) =>
+            {
+                if changed {
+                    let _ = self.paint();
+                }
+                Flow::Stay
+            }
+            WindowEvent::Click { button: MouseButton::Left, .. }
+            | WindowEvent::MouseDown { .. }
+            | WindowEvent::CaptureLost
+                if self.field.release() =>
+            {
+                self.window.release_capture();
                 Flow::Stay
             }
             WindowEvent::MouseMove { x, y }
@@ -679,6 +715,7 @@ impl<A: App> Kit<A> {
             }
             WindowEvent::MouseMove { x, y } => {
                 let hover = self.hit_at(x, y);
+                self.window.set_text_cursor(hover.is_some_and(|i| controls::is_input(&self.laid.hits[i])));
                 if hover != self.hover {
                     self.hover = hover;
                     let _ = self.paint();
@@ -704,13 +741,10 @@ impl<A: App> Kit<A> {
                 }
                 Flow::Stay
             }
-            WindowEvent::Char(ch) => {
-                let focused = self.focus.and_then(|f| self.laid.hits.get(f)).filter(|h| controls::is_input(h));
-                match focused.and_then(|hit| controls::typed(hit, ch)) {
-                    Some(action) => self.act(Some(action)),
-                    None => Flow::Stay,
-                }
-            }
+            WindowEvent::Char(ch) => match self.focus.and_then(|f| self.field.type_char(&mut self.laid, f, ch)) {
+                Some(action) => self.act(Some(action)),
+                None => Flow::Stay,
+            },
             WindowEvent::Key { vk, modifiers } => self.key(vk, modifiers),
             WindowEvent::Activated(true) => {
                 self.app.activated();
@@ -751,31 +785,46 @@ impl<A: App> Kit<A> {
             }
             return Flow::Stay;
         }
+        let in_field = self.focus.and_then(|f| self.laid.hits.get(f)).is_some_and(controls::is_input);
+        // The field edits first: Ctrl+Z takes back typing before it takes back settings.
+        if in_field && !matches!(vk, VK_RETURN | VK_ESCAPE) {
+            let keys = self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &self.window);
+            if let Some(actions) = keys {
+                if let Some(action) = actions.into_iter().next() {
+                    return self.act(Some(action));
+                }
+                let _ = self.paint();
+                return Flow::Stay;
+            }
+        }
         let target = self.focus.and_then(|f| self.laid.hits.get(f)).map(|hit| &hit.target);
         if let Some(flow) = self.app.key(vk, modifiers, target) {
             self.refresh();
             return flow;
         }
-        let focused = self.focus.and_then(|f| self.laid.hits.get(f));
-        if let Some(hit) = focused.filter(|h| controls::is_input(h)) {
+        if in_field {
             let action = match vk {
-                VK_BACK => controls::erased(hit),
-                VK_ESCAPE => controls::cleared(hit),
+                VK_ESCAPE => {
+                    let keys = self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &self.window);
+                    keys.and_then(|actions| actions.into_iter().next())
+                }
                 // Enter runs `on_submit` only; the app decides what the field shows next.
-                VK_RETURN => match &hit.target {
-                    HitTarget::Input { value, on_submit: Some(submit), .. } => {
-                        Some(Action::Command(Invocation::with_arg(submit.clone(), value.trim())))
+                VK_RETURN => match self.focus.map(|f| &self.laid.hits[f].target) {
+                    Some(HitTarget::Input { value, on_submit: Some(submit), .. }) => {
+                        let action = Action::Command(Invocation::with_arg(submit.clone(), value.trim()));
+                        // What is saved is Tune's to undo.
+                        self.field = controls::Field::default();
+                        Some(action)
                     }
                     _ => None,
                 },
-                // Space arrives as a character; the caret does not move.
-                VK_SPACE | VK_LEFT | VK_RIGHT => return Flow::Stay,
+                VK_LEFT | VK_RIGHT => return Flow::Stay,
                 _ => None,
             };
             if action.is_some() {
                 return self.act(action);
             }
-            if matches!(vk, VK_BACK | VK_ESCAPE | VK_RETURN) {
+            if matches!(vk, VK_ESCAPE | VK_RETURN) {
                 return Flow::Stay;
             }
         }

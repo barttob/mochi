@@ -4,9 +4,9 @@
 use mochi_core::command::{Action, Invocation};
 use mochi_core::events::FlipWindow;
 use mochi_core::flip;
+use mochi_ui::edit::{self, Change, Clipboard, Edit, Editor, To};
 use mochi_windows::window::Modifiers;
 
-const VK_BACK: u16 = 0x08;
 const VK_TAB: u16 = 0x09;
 const VK_RETURN: u16 = 0x0D;
 const VK_ESCAPE: u16 = 0x1B;
@@ -37,7 +37,6 @@ pub enum Key {
     Enter,
     /// Clears the filter, or closes Flip when there is none.
     Escape,
-    Backspace,
     /// Delete: closes the chosen window.
     Close,
     /// Ctrl+M: minimises the chosen window.
@@ -60,7 +59,6 @@ pub fn key(vk: u16, modifiers: Modifiers) -> Option<Key> {
         VK_END => Key::Last,
         VK_RETURN => Key::Enter,
         VK_ESCAPE => Key::Escape,
-        VK_BACK => Key::Backspace,
         VK_DELETE => Key::Close,
         VK_M if ctrl => Key::Minimise,
         VK_P if ctrl => Key::Pin,
@@ -102,11 +100,11 @@ pub enum Effect {
 }
 
 /// What Flip shows: the windows, the filter typed and the chosen window.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     /// The most recently used first.
     pub windows: Vec<FlipWindow>,
-    pub filter: String,
+    pub filter: Editor,
     /// The chosen window's index in `windows`; None when nothing matches the filter.
     pub selected: Option<usize>,
     /// Windows per row on show, for Up and Down.
@@ -127,7 +125,8 @@ impl State {
         } else {
             (!windows.is_empty()).then_some(0)
         };
-        *self = Self { windows, filter: String::new(), selected: start, columns: self.columns.max(1), sticky, front };
+        let columns = self.columns.max(1);
+        *self = Self { windows, filter: Editor::default(), selected: start, columns, sticky, front };
     }
 
     /// The indices in `windows` of the windows matching the filter, in order.
@@ -191,15 +190,8 @@ impl State {
             Key::First => self.select_place(0),
             Key::Last => self.select_place(self.shown().len().saturating_sub(1)),
             Key::Enter => self.switch(),
-            Key::Escape if !self.filter.is_empty() => self.set_filter(String::new()),
+            Key::Escape if self.filter.set("") => self.filtered(),
             Key::Escape => Effect::Close,
-            Key::Backspace => {
-                let mut filter = self.filter.clone();
-                if filter.pop().is_none() {
-                    return Effect::None;
-                }
-                self.set_filter(filter)
-            }
             Key::Close => self.press(Button::Close, self.selected),
             Key::Minimise => self.press(Button::Minimise, self.selected),
             Key::Pin => self.press(Button::Pin, self.selected),
@@ -215,18 +207,38 @@ impl State {
     }
 
     pub fn type_char(&mut self, ch: char) -> Effect {
-        if ch.is_control() {
-            return Effect::None;
-        }
-        let mut filter = self.filter.clone();
-        filter.push(ch);
-        self.set_filter(filter)
+        if self.filter.type_char(ch) { self.filtered() } else { Effect::None }
     }
 
-    /// Changes the filter and chooses the first window it shows, passing over the window in front when another
+    /// The edit of the filter a key press is, if any; Alt may be held, as it opened Flip. The arrows, Home, End and
+    /// Delete are the windows', unless they select in the filter, move by words or delete what is selected.
+    pub fn edit_key(&self, vk: u16, modifiers: Modifiers) -> Option<Edit> {
+        if modifiers.ctrl && modifiers.alt {
+            return None;
+        }
+        let edit = edit::key(vk, Modifiers { alt: false, ..modifiers })?;
+        let ours = match edit {
+            Edit::Move { to: To::WordLeft | To::WordRight, .. } | Edit::Move { select: true, .. } => {
+                !self.filter.is_empty()
+            }
+            Edit::Move { .. } => false,
+            Edit::Erase(To::Right | To::WordRight) | Edit::Cut => !self.filter.selection().is_empty(),
+            _ => true,
+        };
+        ours.then_some(edit)
+    }
+
+    pub fn edit(&mut self, edit: Edit, clipboard: &dyn Clipboard) -> Effect {
+        match self.filter.apply(edit, clipboard) {
+            Change::None => Effect::None,
+            Change::Moved => Effect::Redraw,
+            Change::Text => self.filtered(),
+        }
+    }
+
+    /// After a change of the filter: chooses the first window it shows, passing over the window in front when another
     /// matches too.
-    fn set_filter(&mut self, filter: String) -> Effect {
-        self.filter = filter;
+    fn filtered(&mut self) -> Effect {
         let shown = self.shown();
         let skip_front = self.front && shown.first() == Some(&0) && shown.len() > 1;
         self.selected = shown.get(usize::from(skip_front)).copied();
@@ -339,7 +351,7 @@ mod tests {
         assert_eq!(s.selected, None);
         assert_eq!(s.key(Key::Enter), Effect::Close);
         assert_eq!(s.key(Key::Next), Effect::None);
-        s.key(Key::Backspace);
+        s.edit(Edit::Erase(To::Left), &std::cell::RefCell::default());
         assert_eq!(s.chosen(), Some(13));
         assert_eq!(s.key(Key::Escape), Effect::Redraw, "Escape clears the filter first");
         assert!(s.filter.is_empty() && s.shown().len() == 4);
@@ -365,6 +377,24 @@ mod tests {
         assert_eq!(s.press(Button::Close, Some(0)), run("window.close", 10));
         assert_eq!(s.chosen(), Some(12));
         assert_eq!(s.press(Button::Close, Some(7)), Effect::None);
+    }
+
+    #[test]
+    fn editing_keys_reach_the_filter_and_never_close_a_window_by_mistake() {
+        let mut s = opened(&["a", "b"], false, true);
+        let none = Modifiers::default();
+        let (ctrl, shift, alt) =
+            (Modifiers { ctrl: true, ..none }, Modifiers { shift: true, ..none }, Modifiers { alt: true, ..none });
+        assert_eq!(s.edit_key(VK_LEFT, shift), None, "no filter: the arrows choose windows");
+        s.type_char('a');
+        assert_eq!(s.edit_key(VK_LEFT, none), None);
+        assert_eq!(s.edit_key(VK_DELETE, none), None, "Delete closes the chosen window");
+        assert_eq!(s.edit_key(0x08, alt), Some(Edit::Erase(To::Left)), "Alt is still down from Alt+Tab");
+        let all = s.edit_key(VK_A, ctrl).unwrap();
+        assert_eq!(s.edit(all, &std::cell::RefCell::default()), Effect::Redraw);
+        let delete = s.edit_key(VK_DELETE, none).expect("deletes what is selected");
+        s.edit(delete, &std::cell::RefCell::default());
+        assert_eq!((s.filter.as_str(), s.windows.len()), ("", 2));
     }
 
     #[test]

@@ -195,12 +195,11 @@ pub enum HitTarget {
     Item {
         key: String,
     },
-    /// A text field: typed characters change `value`; the caret sits at `caret_x` (DIPs from the hit's left).
+    /// A text field: editing changes `value` (see `controls::Field`).
     Input {
         value: String,
         on_change: String,
         on_submit: Option<String>,
-        caret_x: f32,
     },
 }
 

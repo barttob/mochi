@@ -137,6 +137,7 @@ struct Inner {
     /// A draggable control pressed, and where (window pixels), until the pointer moves far enough to drag it.
     press: Option<(usize, i32, i32)>,
     slider: Option<controls::SliderDrag>,
+    field: controls::Field,
     /// A drag to start once the window event that began it has been handled.
     drag: Option<(Window, Drag)>,
     /// Opened because something is being dragged over it: closes if it leaves without a drop.
@@ -183,6 +184,7 @@ impl Blob {
                 start: Instant::now(),
                 press: None,
                 slider: None,
+                field: controls::Field::default(),
                 drag: None,
                 by_drop: false,
             }),
@@ -738,7 +740,7 @@ impl Inner {
         self.press = None;
         self.focus = None;
         if let Some(island) = &self.island {
-            if self.slider.take().is_some() {
+            if self.slider.take().is_some() | self.field.release() {
                 island.window.release_capture();
             }
             island.window.set_activatable(false);
@@ -895,6 +897,7 @@ impl Inner {
         let offset = (self.offset.0, self.offset.1 - self.viewport.top);
         let radius = (self.theme.radius * 0.6).round();
         let mut ops = controls::draw(&self.laid, self.hover, self.focus, offset, radius, &self.theme);
+        self.field.draw(&self.laid, self.focus, &mut ops, offset, &self.theme, self.painter.measurer());
         if let Some(drag) = &self.slider {
             drag.preview(&self.laid, &mut ops, offset, &self.theme);
         }
@@ -1042,7 +1045,35 @@ impl Inner {
         let window = island.window;
         let local_x = |x: i32| (x - island.boxed.x) as f32 / island.placement.scale - self.offset.0;
         match event {
-            WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y, press }
+                if self.open && self.hit_at(x, y).is_some_and(|i| controls::is_input(&self.laid.hits[i])) =>
+            {
+                let at = local_x(x);
+                if self.by_hover {
+                    // The field needs the keyboard.
+                    self.open_at(None, false);
+                }
+                let hit = self.hit_at(x, y);
+                if self.field.press(&self.laid, &mut self.focus, hit, at, press, self.painter.measurer()) {
+                    window.capture();
+                    self.repaint();
+                }
+            }
+            WindowEvent::MouseMove { x, .. }
+                if let Some(changed) = self.field.drag(&self.laid, self.focus, local_x(x), self.painter.measurer()) =>
+            {
+                if changed {
+                    self.repaint();
+                }
+            }
+            WindowEvent::Click { button: MouseButton::Left, .. }
+            | WindowEvent::MouseDown { .. }
+            | WindowEvent::CaptureLost
+                if self.field.release() =>
+            {
+                window.release_capture();
+            }
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y, .. } => {
                 let hit = self.hit_at(x, y);
                 self.press = hit.filter(|&i| self.laid.hits[i].drag.is_some()).map(|i| (i, x, y));
                 self.slider = hit.and_then(|i| controls::SliderDrag::begin(&self.laid, i, local_x(x)));
@@ -1087,6 +1118,7 @@ impl Inner {
             WindowEvent::MouseMove { x, y } => {
                 window.kill_timer(LEAVE_TIMER);
                 let hover = self.hit_at(x, y);
+                window.set_text_cursor(self.open && hover.is_some_and(|i| controls::is_input(&self.laid.hits[i])));
                 let over = self.is_over(x, y);
                 let crossed = std::mem::replace(&mut self.pointer_inside, over) != over;
                 let reveal = hidden_style && !self.revealed && !self.drawn.as_ref().is_some_and(|d| d.shown);
@@ -1183,14 +1215,17 @@ impl Inner {
             WindowEvent::Char(ch) if self.open => {
                 let Some(target) = controls::character_target(&self.laid, self.focus, ch) else { return };
                 self.focus = Some(target);
-                if let Some(action) = controls::typed(&self.laid.hits[target], ch) {
+                if let Some(action) = self.field.type_char(&mut self.laid, target, ch) {
                     self.emit(Outgoing::Action(action));
                 }
             }
-            WindowEvent::Key { vk, .. }
+            WindowEvent::Key { vk, modifiers }
                 if self.open
-                    && let Some(actions) = self.focus.and_then(|f| controls::field_key(&self.laid.hits[f], vk)) =>
+                    && let Some(actions) = self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &window) =>
             {
+                if actions.is_empty() {
+                    self.repaint();
+                }
                 for action in actions {
                     self.emit(Outgoing::Action(action));
                 }

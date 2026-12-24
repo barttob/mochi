@@ -128,6 +128,8 @@ pub fn look(
     let mut draw = Draw::new(theme, measure);
     if header > 0.0 {
         draw.header(state, RectF::new(PAD, PAD, width - 2.0 * PAD, HEADER - GAP));
+    } else {
+        state.filter.take_away();
     }
     let top = PAD + header;
     let mut tiles = Vec::new();
@@ -215,13 +217,11 @@ impl<'a> Draw<'a> {
         let font = self.font(TextSize::Body, false);
         let text_rect = RectF::new(rect.x + 30.0, rect.y, rect.w - 30.0, rect.h);
         if state.filter.is_empty() {
+            state.filter.put(text_rect, &font);
             self.text(text_rect, PLACEHOLDER, font, p.text_muted);
         } else {
-            let w = self.measure.text(&state.filter, &font).0.min(text_rect.w - 2.0);
-            self.text(text_rect, &state.filter, font.clone(), p.text);
-            let caret_height = font.size.max(16.0);
-            let caret = RectF::new(text_rect.x + w + 1.0, rect.y + (rect.h - caret_height) / 2.0, 1.5, caret_height);
-            self.ops.push(DrawOp::Fill { rect: caret, radius: 0.75, colour: p.focus });
+            let caret = font.size.max(16.0);
+            self.ops.extend(state.filter.draw(text_rect, caret, &font, p.focus, self.theme, self.measure));
         }
     }
 

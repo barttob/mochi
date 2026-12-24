@@ -1017,7 +1017,7 @@ impl Bar {
 
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
         match event {
-            WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y, .. } => {
                 self.ignore_release = false;
                 self.press = match self.spot_at(x, y) {
                     Some((pill, Some(hit))) => Some(Press { pill, hit, at: (x, y) }),

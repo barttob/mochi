@@ -21,7 +21,7 @@ use mochi_core::config::{BoxPosition, Config};
 use mochi_core::events::{BoxNews, BoxSettings, Need, ServiceCommand};
 use mochi_core::geometry::Rect;
 use mochi_glaze::Theme;
-use mochi_ui::{DrawOp, RectF};
+use mochi_ui::{DrawOp, RectF, edit};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors::{self, Monitor};
 use mochi_windows::paint::{Painter, Surface};
@@ -449,6 +449,15 @@ impl Inner {
             rows.into_iter().find(|(_, rect)| rect.contains(x, y)).map(|(index, _)| *index)
         };
         let state = &mut self.state;
+        if let Some(naming) = &mut state.naming
+            && let Some(changed) =
+                window.text_mouse(&mut naming.text, &event, scale, (0.0, 0.0), self.painter.measurer())
+        {
+            return if changed { Effect::Redraw } else { Effect::None };
+        }
+        if state.naming.is_none() && matches!(event, WindowEvent::MouseMove { .. }) {
+            window.set_text_cursor(false);
+        }
         match event {
             WindowEvent::Activated(false) => {
                 self.leave();
@@ -460,6 +469,11 @@ impl Inner {
                     && let Some(effect) = state.enter()
                 {
                     return effect;
+                }
+                if state.naming.is_some()
+                    && let Some(edit) = edit::key(vk, modifiers)
+                {
+                    return state.edit_name(edit, &window);
                 }
                 // In a name, and once a search has begun, Space is a character.
                 if vk == VK_SPACE && (state.naming.is_some() || state.is_typing()) {
@@ -473,7 +487,7 @@ impl Inner {
                     None => Effect::None,
                 }
             }
-            WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y, .. } => {
                 let (x, y) = dips(x, y);
                 state.press(layout.hit(x, y), x, y);
                 Effect::None

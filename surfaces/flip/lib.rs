@@ -346,6 +346,7 @@ impl Inner {
         if let Some(popup) = &mut self.popup {
             popup.window.kill_timer(SHOW_TIMER);
             popup.previews.clear();
+            popup.window.release_capture();
             popup.window.hide();
         }
         if let Some(previous) = self.previous.take()
@@ -476,6 +477,14 @@ impl Inner {
         if !self.shown {
             return;
         }
+        if let Some(popup) = &self.popup {
+            let (filter, scale) = (&mut self.state.filter, popup.scale.max(0.1));
+            match popup.window.text_mouse(filter, &event, scale, (0.0, 0.0), self.painter.measurer()) {
+                Some(true) => return self.refresh(),
+                Some(false) => return,
+                None => {}
+            }
+        }
         match event {
             WindowEvent::Activated(false) => self.hide(false),
             WindowEvent::Char(ch) => {
@@ -483,10 +492,16 @@ impl Inner {
                 self.effect(effect);
             }
             WindowEvent::Key { vk, modifiers } => {
-                let effect = match (logic::typed_with_alt(vk, modifiers), logic::key(vk, modifiers)) {
-                    (Some(ch), _) => self.state.type_char(ch),
-                    (None, Some(key)) => self.state.key(key),
-                    (None, None) => return,
+                let effect = if let Some(ch) = logic::typed_with_alt(vk, modifiers) {
+                    self.state.type_char(ch)
+                } else if let Some(edit) = self.state.edit_key(vk, modifiers)
+                    && let Some(popup) = &self.popup
+                {
+                    self.state.edit(edit, &popup.window)
+                } else if let Some(key) = logic::key(vk, modifiers) {
+                    self.state.key(key)
+                } else {
+                    return;
                 };
                 self.effect(effect);
             }

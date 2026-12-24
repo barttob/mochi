@@ -19,7 +19,7 @@ use mochi_core::config::Config;
 use mochi_core::events::{Need, PopResults, PopSettings, ServiceCommand};
 use mochi_core::geometry::Rect;
 use mochi_glaze::Theme;
-use mochi_ui::{DrawOp, RectF};
+use mochi_ui::{DrawOp, RectF, edit};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors::{self, Monitor};
 use mochi_windows::paint::{Painter, Surface};
@@ -313,6 +313,7 @@ impl Inner {
             toplevel::activate(previous);
         }
         if let Some(popup) = &self.popup {
+            popup.window.release_capture();
             popup.window.hide();
         }
     }
@@ -320,7 +321,7 @@ impl Inner {
     /// Sends the text as a new query.
     fn query(&mut self) {
         let seq = self.state.next_query();
-        self.emit(Outgoing::Request(ServiceCommand::PopQuery { seq, text: self.state.text.clone() }));
+        self.emit(Outgoing::Request(ServiceCommand::PopQuery { seq, text: self.state.text.to_string() }));
     }
 
     fn results(&mut self, results: PopResults) {
@@ -363,7 +364,7 @@ impl Inner {
     /// back first; anything else brings its own window to the front.
     fn run(&mut self, action: Action, key: String) {
         let paste = matches!(&action, Action::Command(invocation) if invocation.name == "text.paste");
-        let query = std::mem::take(&mut self.state.text);
+        let query = self.state.text.to_string();
         self.hide(paste);
         self.emit(Outgoing::Action(action));
         if !key.is_empty() {
@@ -459,11 +460,23 @@ impl Inner {
         if generation != self.generation || !self.open {
             return;
         }
+        if let Some(popup) = &self.popup {
+            let (text, scale) = (&mut self.state.text, popup.monitor.scale());
+            match popup.window.text_mouse(text, &event, scale, (0.0, 0.0), self.painter.measurer()) {
+                Some(true) => return self.act(State::text_pointed),
+                Some(false) => return,
+                None => {}
+            }
+        }
         match event {
             WindowEvent::Activated(false) => self.hide(false),
             WindowEvent::Char(ch) => self.act(|state| state.type_char(ch)),
             WindowEvent::Key { vk, modifiers } => {
-                if let Some(key) = logic::key(vk, modifiers) {
+                if let Some(edit) = edit::key_above_list(vk, modifiers)
+                    && let Some(window) = self.popup.as_ref().map(|popup| popup.window)
+                {
+                    self.act(|state| state.edit(edit, &window));
+                } else if let Some(key) = logic::key(vk, modifiers) {
                     self.hover = None;
                     self.act(|state| state.key(key));
                 }

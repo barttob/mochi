@@ -5,6 +5,9 @@ use std::rc::Rc;
 use std::sync::Once;
 
 use mochi_core::geometry::Rect;
+use mochi_ui::Measure;
+pub use mochi_ui::edit::Modifiers;
+use mochi_ui::edit::{Editor, Press};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -19,8 +22,8 @@ use windows::Win32::System::SystemServices::GUID_VIDEO_CURRENT_MONITOR_BRIGHTNES
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetCapture, GetKeyState, ReleaseCapture, SetCapture, TME_HOVER, TME_LEAVE, TME_NONCLIENT,
-    TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_MENU, VK_SHIFT,
+    GetAsyncKeyState, GetCapture, GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, TME_HOVER, TME_LEAVE,
+    TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -96,13 +99,6 @@ impl CaptionButton {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Modifiers {
-    pub shift: bool,
-    pub ctrl: bool,
-    pub alt: bool,
-}
-
 /// What happened to a window. Positions are client coordinates in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowEvent {
@@ -116,6 +112,7 @@ pub enum WindowEvent {
         button: MouseButton,
         x: i32,
         y: i32,
+        press: Press,
     },
     MouseMove {
         x: i32,
@@ -185,6 +182,30 @@ pub enum WindowEvent {
     CaptureLost,
 }
 
+#[derive(Clone, Copy)]
+struct LastPress {
+    button: MouseButton,
+    /// Windows' message time, milliseconds; it wraps around.
+    time: i32,
+    x: i32,
+    y: i32,
+    clicks: u8,
+}
+
+impl LastPress {
+    /// `self` counted on from the press before it, when that was the same button at most `within_ms` earlier and
+    /// `reach` (pixels each way) from it.
+    fn after(self, last: Option<Self>, within_ms: u32, reach: (i32, i32)) -> Self {
+        let follows = last.filter(|last| {
+            last.button == self.button
+                && self.time.wrapping_sub(last.time) as u32 <= within_ms
+                && (self.x - last.x).abs() <= reach.0
+                && (self.y - last.y).abs() <= reach.1
+        });
+        Self { clicks: follows.map_or(1, |last| (last.clicks + 1).min(3)), ..self }
+    }
+}
+
 type Handler = Box<dyn FnMut(Window, WindowEvent)>;
 
 struct Slot {
@@ -194,6 +215,10 @@ struct Slot {
     tracking: Cell<bool>,
     /// The button pressed over the window, so a release elsewhere is not a click.
     pressed: Cell<Option<MouseButton>>,
+    /// The last press, to tell double clicks.
+    last_press: Cell<Option<LastPress>>,
+    /// The pointer is over text that can be edited, and shows as an I-beam.
+    text_cursor: Cell<bool>,
     /// The first half of a character outside the Basic Multilingual Plane, waiting for its second half.
     surrogate: Cell<Option<u16>>,
     /// Whether this is an `App` window, which hears about size changes.
@@ -247,6 +272,8 @@ impl Window {
             adopted: Cell::new(false),
             tracking: Cell::new(false),
             pressed: Cell::new(None),
+            last_press: Cell::new(None),
+            text_cursor: Cell::new(false),
             surrogate: Cell::new(None),
             app: spec.kind == WindowKind::App,
             caption: Cell::new(None),
@@ -435,6 +462,53 @@ impl Window {
         }
     }
 
+    /// Shows the pointer over this window as an I-beam (over text that can be edited) or as the arrow. Call it as the
+    /// pointer moves.
+    pub fn set_text_cursor(&self, on: bool) {
+        // Windows asked for the pointer's shape before it told of the move, so a change shows right away.
+        if self.slot().is_some_and(|slot| slot.text_cursor.replace(on) != on) {
+            show_cursor(on);
+        }
+    }
+
+    /// What the mouse does to `text`, drawn in this window at `origin` (DIPs) and `scale`: a press on it puts the
+    /// caret there, and dragging selects; over it the pointer is an I-beam. Whether to draw again; None when `event`
+    /// is not for the text.
+    pub fn text_mouse(
+        &self,
+        text: &mut Editor,
+        event: &WindowEvent,
+        scale: f32,
+        origin: (f32, f32),
+        measure: &dyn Measure,
+    ) -> Option<bool> {
+        let dips = |x: i32, y: i32| (x as f32 / scale - origin.0, y as f32 / scale - origin.1);
+        match *event {
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y, press } => {
+                let (x, y) = dips(x, y);
+                text.press(x, y, press, measure).then(|| {
+                    self.capture();
+                    true
+                })
+            }
+            WindowEvent::MouseMove { x, y } => {
+                let (x, y) = dips(x, y);
+                let dragged = text.drag(x, measure);
+                self.set_text_cursor(dragged.is_some() || text.is_over(x, y));
+                dragged
+            }
+            WindowEvent::Click { button: MouseButton::Left, .. }
+            | WindowEvent::MouseDown { .. }
+            | WindowEvent::CaptureLost
+                if text.release() =>
+            {
+                self.release_capture();
+                Some(false)
+            }
+            _ => None,
+        }
+    }
+
     /// The live slot of this window, when called on its own thread before it is destroyed.
     fn slot(&self) -> Option<&Slot> {
         let raw = unsafe { GetWindowLongPtrW(self.0, GWLP_USERDATA) } as *const Slot;
@@ -578,6 +652,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
     // SAFETY: `raw` is the live slot of this window (checked above).
+    if msg == WM_SETCURSOR && lparam.0 as u32 & 0xFFFF == HTCLIENT && unsafe { (*raw).text_cursor.get() } {
+        show_cursor(true);
+        return LRESULT(1);
+    }
+    // SAFETY: `raw` is the live slot of this window (checked above).
     if unsafe { (*raw).app }
         && let Some(result) = caption_message(raw, hwnd, msg, wparam, lparam)
     {
@@ -622,6 +701,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         // Device notices expect TRUE.
         WM_DEVICECHANGE => LRESULT(1),
         _ => LRESULT(0),
+    }
+}
+
+/// Shows the pointer as an I-beam (`text`) or as the arrow.
+fn show_cursor(text: bool) {
+    unsafe {
+        if let Ok(cursor) = LoadCursorW(None, if text { IDC_IBEAM } else { IDC_ARROW }) {
+            SetCursor(Some(cursor));
+        }
     }
 }
 
@@ -741,7 +829,15 @@ fn input_event(raw: *const Slot, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             let (x, y) = point(lparam);
             let button = button?;
             slot.pressed.set(Some(button));
-            WindowEvent::MouseDown { button, x, y }
+            // SAFETY: plain queries; the message time is that of the press being handled.
+            let (time, within_ms, reach) = unsafe {
+                let dpi = GetDpiForWindow(hwnd);
+                let reach = |metric| GetSystemMetricsForDpi(metric, dpi) / 2;
+                (GetMessageTime(), GetDoubleClickTime(), (reach(SM_CXDOUBLECLK), reach(SM_CYDOUBLECLK)))
+            };
+            let last = LastPress { button, time, x, y, clicks: 1 }.after(slot.last_press.get(), within_ms, reach);
+            slot.last_press.set(Some(last));
+            WindowEvent::MouseDown { button, x, y, press: Press { clicks: last.clicks, shift: modifiers().shift } }
         }
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
             let (x, y) = point(lparam);
@@ -859,4 +955,25 @@ fn dispatch(raw: *const Slot, hwnd: HWND, event: WindowEvent) {
     let Some(mut handler) = slot.handler.borrow_mut().take() else { return };
     handler(Window(hwnd), event);
     slot.handler.borrow_mut().get_or_insert(handler);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presses_close_together_count_up() {
+        let press = |button, time, x| LastPress { button, time, x, y: 10, clicks: 1 };
+        let left = |time, x| press(MouseButton::Left, time, x);
+        let clicks = |presses: &[LastPress]| {
+            presses.iter().fold(None, |last, press| Some(press.after(last, 500, (2, 2)))).unwrap().clicks
+        };
+        assert_eq!(clicks(&[left(0, 10)]), 1);
+        assert_eq!(clicks(&[left(0, 10), left(500, 12)]), 2);
+        assert_eq!(clicks(&[left(0, 10), left(100, 10), left(200, 10), left(300, 10)]), 3);
+        assert_eq!(clicks(&[left(0, 10), left(501, 10)]), 1, "too late");
+        assert_eq!(clicks(&[left(0, 10), left(100, 13)]), 1, "too far");
+        assert_eq!(clicks(&[press(MouseButton::Right, 0, 10), left(100, 10)]), 1, "another button");
+        assert_eq!(clicks(&[left(i32::MAX, 10), left(i32::MIN + 5, 10)]), 2, "the clock wraps around");
+    }
 }

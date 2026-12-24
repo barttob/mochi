@@ -6,6 +6,7 @@ use std::sync::Arc;
 use mochi_core::command::{Action, Invocation};
 use mochi_core::events::{BoxApp, BoxNews, IconRef};
 use mochi_core::pins::{Changed, PinEdit, Pins, Place, Tile, TileId};
+use mochi_ui::edit::{Change, Clipboard, Edit, Editor};
 use mochi_ui::{RectF, glyph};
 use mochi_windows::window::Modifiers;
 
@@ -164,7 +165,7 @@ pub struct Menu {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Naming {
     pub what: Place,
-    pub text: String,
+    pub text: Editor,
 }
 
 /// A tile being dragged.
@@ -386,19 +387,22 @@ impl State {
                 self.naming = None;
                 Effect::Redraw
             }
-            Key::Backspace => {
-                if let Some(naming) = &mut self.naming {
-                    naming.text.pop();
-                }
-                Effect::Redraw
-            }
             _ => Effect::None,
+        }
+    }
+
+    /// An editing key in the name being typed.
+    pub fn edit_name(&mut self, edit: Edit, clipboard: &dyn Clipboard) -> Effect {
+        match self.naming.as_mut().map(|naming| naming.text.apply(edit, clipboard)) {
+            None | Some(Change::None) => Effect::None,
+            Some(_) => Effect::Redraw,
         }
     }
 
     /// Enter in a name being typed. The Space key types, so it is not `Key::Activate` here.
     pub fn enter(&mut self) -> Option<Effect> {
         let Naming { what, text } = self.naming.take()?;
+        let text = text.to_string();
         Some(self.edit(match what {
             Place::Group(from) => PinEdit::RenameGroup { from, to: text },
             Place::Folder(from) => PinEdit::RenameFolder { from, to: text },
@@ -440,7 +444,7 @@ impl State {
 
     fn name(&mut self, what: Place) -> Effect {
         let (Place::Group(text) | Place::Folder(text)) = &what;
-        self.naming = Some(Naming { text: text.clone(), what });
+        self.naming = Some(Naming { text: text.as_str().into(), what });
         Effect::Redraw
     }
 
@@ -594,7 +598,7 @@ impl State {
             return Effect::None;
         }
         if let Some(naming) = &mut self.naming {
-            naming.text.push(ch);
+            naming.text.type_char(ch);
             return Effect::Redraw;
         }
         // Space presses what has focus; only inside a search is it text.
@@ -902,7 +906,7 @@ pub(crate) mod tests {
         pick(&mut s, &pin("app 01"), "New folder");
         // A new folder asks for its name; characters go there, not to Pop.
         let layout = lay(&s);
-        s.naming.as_mut().unwrap().text.clear();
+        s.edit_name(Edit::SelectAll, &std::cell::RefCell::default());
         for ch in "My apps".chars() {
             assert_eq!(s.type_char(ch, &layout), Effect::Redraw);
         }
@@ -932,7 +936,7 @@ pub(crate) mod tests {
         assert_eq!(press(&mut s, Key::Delete), Effect::Edit(PinEdit::Unpin("app 01".into())));
         s.focus = Some(Id::Group("Pinned".into()));
         press(&mut s, Key::Rename);
-        press(&mut s, Key::Backspace);
+        s.edit_name(Edit::Erase(mochi_ui::edit::To::Left), &std::cell::RefCell::default());
         assert_eq!(s.naming.as_ref().unwrap().text, "Pinne");
         s.page = Page::All;
         s.naming = None;

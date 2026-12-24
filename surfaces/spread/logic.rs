@@ -6,6 +6,7 @@ use mochi_core::desktops::Desktops;
 use mochi_core::events::SpreadNews;
 use mochi_flip::logic::{self as flip, Button};
 use mochi_ui::RectF;
+use mochi_ui::edit::{Clipboard, Edit};
 use mochi_windows::window::Modifiers;
 
 /// The pointer moves this far before a press becomes a drag, DIPs.
@@ -124,6 +125,17 @@ impl State {
             }
             None => Effect::None,
         }
+    }
+
+    /// The edit of the filter a key press is, if any; during a drag every key gives the drag up instead.
+    pub fn edit_key(&self, vk: u16, modifiers: Modifiers) -> Option<Edit> {
+        if self.drag.is_some() { None } else { self.flip.edit_key(vk, modifiers) }
+    }
+
+    pub fn edit(&mut self, edit: Edit, clipboard: &dyn Clipboard) -> Effect {
+        self.pressed = None;
+        let effect = self.flip.edit(edit, clipboard);
+        self.effect(effect)
     }
 
     pub fn type_char(&mut self, ch: char) -> Effect {

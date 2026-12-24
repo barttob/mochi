@@ -5,6 +5,7 @@ use mochi_core::command::{Action, Invocation};
 use mochi_core::events::{PopAction, PopIcon, PopItem, PopKind, PopResults};
 use mochi_core::pop::{self, Scope};
 use mochi_glaze::{Rgba, TextSize, Theme};
+use mochi_ui::edit::{Edit, To};
 use mochi_ui::{DrawOp, Font, Measure, RectF, glyph};
 
 use crate::logic::{Menu, State};
@@ -42,7 +43,7 @@ pub struct Look {
 }
 
 /// Everything a look is built from, for `mochi render pop` and tests.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub state: State,
     /// The row under the pointer.
@@ -264,7 +265,7 @@ impl Draw<'_> {
             colour: p.focus,
             centre: true,
         });
-        let mut x = TEXT_X;
+        let x = TEXT_X;
         let mut right = width - PAD - ROW_INSET;
         if state.menu.is_some() {
             self.text_left_of(&mut right, centre, "Actions", self.font(TextSize::Caption, true), p.text_muted);
@@ -275,46 +276,17 @@ impl Draw<'_> {
             self.text_left_of(&mut right, centre, "Help", self.font(TextSize::Caption, false), p.text_muted);
         }
         let font = self.font(TextSize::Title, false);
-        let caret_height = font.size.max(20.0);
-        let caret_x = if state.text.is_empty() {
-            self.text(RectF::new(x, 0.0, right - x, INPUT_HEIGHT), PLACEHOLDER, font, p.text_muted);
-            x - 3.0
-        } else {
-            // DirectWrite trims on the right, but Pop edits at the end. Show the suffix next to the caret.
-            let mut shown = state.text.as_str();
-            let mut w = self.measure.text(shown, &font).0;
-            if w > right - x {
-                let dots = self.measure.text("…", &font).0;
-                self.text(RectF::new(x, 0.0, dots, INPUT_HEIGHT), "…", font.clone(), p.text_muted);
-                x += dots;
-                (shown, w) = self.tail(shown, &font, right - x);
-            }
-            self.text(RectF::new(x, 0.0, right - x, INPUT_HEIGHT), shown, font, p.text);
-            x + w + 1.0
-        };
-        if state.menu.is_none() {
-            let caret = RectF::new(caret_x, centre - caret_height / 2.0, 1.5, caret_height);
-            self.ops.push(DrawOp::Fill { rect: caret, radius: 0.75, colour: p.focus });
+        let caret = font.size.max(20.0);
+        let rect = RectF::new(x, 0.0, (right - x).max(0.0), INPUT_HEIGHT);
+        let mut edited = state.text.draw(rect, caret, &font, p.focus, self.theme, self.measure);
+        if state.menu.is_some() {
+            // The keyboard is in the action list.
+            edited.retain(|op| matches!(op, DrawOp::Text { .. }));
         }
-    }
-
-    /// The longest suffix fitting in `room`, measuring only at UTF-8 boundaries.
-    fn tail<'a>(&self, text: &'a str, font: &Font, room: f32) -> (&'a str, f32) {
-        let (mut lo, mut hi, mut width) = (0, text.len(), 0.0);
-        while lo < hi {
-            let mut mid = (lo + hi) / 2;
-            while !text.is_char_boundary(mid) {
-                mid -= 1;
-            }
-            let w = self.measure.text(&text[mid..], font).0;
-            if w <= room {
-                hi = mid;
-                width = w;
-            } else {
-                lo = mid + text[mid..].chars().next().unwrap().len_utf8();
-            }
+        if state.text.is_empty() {
+            self.text(RectF::new(x + 4.0, 0.0, right - x - 4.0, INPUT_HEIGHT), PLACEHOLDER, font, p.text_muted);
         }
-        (&text[hi..], width)
+        self.ops.append(&mut edited);
     }
 
     /// The row's background: filled when selected, lightly when under the pointer.
@@ -628,6 +600,10 @@ pub fn samples() -> Vec<(&'static str, Snapshot)> {
         false,
     );
     let empty = answered("qwzxv", Vec::new(), false);
+    let mut selected =
+        answered("visual studio code", vec![app("Microsoft.VisualStudioCode", "Visual Studio Code")], false);
+    let word = Edit::Move { to: To::WordLeft, select: true };
+    selected.edit(word, &std::cell::RefCell::default());
     vec![
         ("suggestions", Snapshot { state: suggestions, hover: Some(2), width: 640 }),
         ("answer", Snapshot { state: answer, hover: None, width: 640 }),
@@ -635,6 +611,7 @@ pub fn samples() -> Vec<(&'static str, Snapshot)> {
         ("actions", Snapshot { state: actions, hover: None, width: 640 }),
         ("help", Snapshot { state: help, hover: None, width: 480 }),
         ("empty", Snapshot { state: empty, hover: None, width: 480 }),
+        ("selected", Snapshot { state: selected, hover: None, width: 480 }),
     ]
 }
 

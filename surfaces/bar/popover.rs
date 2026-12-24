@@ -81,6 +81,7 @@ pub(crate) struct Popover {
     panel: Option<Panel>,
     laid: Laid,
     slider: Option<controls::SliderDrag>,
+    field: controls::Field,
     focus: Option<usize>,
     hover: Option<usize>,
     /// Pointer in screen pixels, so a moving or scrolling popover can hit-test again.
@@ -125,6 +126,7 @@ impl Popover {
             panel: None,
             laid: Laid::default(),
             slider: None,
+            field: controls::Field::default(),
             focus: None,
             hover: None,
             pointer: None,
@@ -217,6 +219,7 @@ impl Popover {
         }
         let offset = (PAD, PAD - scroll);
         let mut ops = controls::draw(&self.laid, self.hover, self.focus, offset, radius, theme);
+        self.field.draw(&self.laid, self.focus, &mut ops, offset, theme, env.painter.measurer());
         if let Some(drag) = &self.slider {
             drag.preview(&self.laid, &mut ops, offset, theme);
         }
@@ -304,16 +307,29 @@ impl Popover {
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
         match event {
             WindowEvent::Activated(false) => Request::Close { lost_focus: true },
-            WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
-                self.slider = self
-                    .hit_at(x, y)
-                    .and_then(|i| controls::SliderDrag::begin(&self.laid, i, x as f32 / self.scale() - PAD));
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y, press } => {
+                let (index, at) = (self.hit_at(x, y), x as f32 / self.scale() - PAD);
+                if self.field.press(&self.laid, &mut self.focus, index, at, press, env.painter.measurer()) {
+                    self.window.capture();
+                    let _ = self.paint(env, theme);
+                    return Request::Nothing;
+                }
+                self.slider = index.and_then(|i| controls::SliderDrag::begin(&self.laid, i, at));
                 if self.slider.is_some() {
                     self.window.capture();
                     let _ = self.paint(env, theme);
                 }
                 Request::Nothing
             }
+            WindowEvent::Click { button: MouseButton::Left, .. }
+            | WindowEvent::MouseDown { .. }
+            | WindowEvent::CaptureLost
+                if self.field.release() =>
+            {
+                self.window.release_capture();
+                Request::Nothing
+            }
+            WindowEvent::Hover { .. } if self.field.is_held() => Request::Nothing,
             WindowEvent::Click { button: MouseButton::Left, x, y } if let Some(drag) = self.slider.take() => {
                 self.window.release_capture();
                 self.hover = self.hit_at(x, y);
@@ -341,6 +357,12 @@ impl Popover {
                 let origin = self.rect();
                 self.pointer = Some((origin.x + x, origin.y + y));
                 let at = x as f32 / self.scale() - PAD;
+                if let Some(changed) = self.field.drag(&self.laid, self.focus, at, env.painter.measurer()) {
+                    if changed {
+                        let _ = self.paint(env, theme);
+                    }
+                    return Request::Nothing;
+                }
                 if let Some(drag) = &mut self.slider {
                     if drag.move_to(at) {
                         let _ = self.paint(env, theme);
@@ -348,6 +370,7 @@ impl Popover {
                     return Request::Nothing;
                 }
                 let hover = self.hit_at(x, y);
+                self.window.set_text_cursor(hover.is_some_and(|i| controls::is_input(&self.laid.hits[i])));
                 if hover != self.hover {
                     let before = self.item(self.hover).map(|(key, _)| key);
                     self.hover = hover;
@@ -396,7 +419,7 @@ impl Popover {
                     return Request::Nothing;
                 };
                 self.focus = Some(target);
-                match controls::typed(&self.laid.hits[target], ch) {
+                match self.field.type_char(&mut self.laid, target, ch) {
                     Some(action) => env.emit(Outgoing::Action(action)),
                     None => {
                         let _ = self.paint(env, theme);
@@ -404,9 +427,12 @@ impl Popover {
                 }
                 Request::Nothing
             }
-            WindowEvent::Key { vk, .. }
-                if let Some(actions) = self.focus.and_then(|f| controls::field_key(&self.laid.hits[f], vk)) =>
+            WindowEvent::Key { vk, modifiers }
+                if let Some(actions) = self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &self.window) =>
             {
+                if actions.is_empty() {
+                    let _ = self.paint(env, theme);
+                }
                 for action in actions {
                     env.emit(Outgoing::Action(action));
                 }

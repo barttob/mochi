@@ -430,6 +430,14 @@ impl Inner {
             }
             return;
         }
+        if let Some(popup) = &self.popup {
+            let (filter, scale) = (&mut self.state.flip.filter, popup.monitor.scale());
+            match popup.window.text_mouse(filter, &event, scale, (0.0, 0.0), self.painter.measurer()) {
+                Some(true) => return self.refresh(),
+                Some(false) => return,
+                None => {}
+            }
+        }
         match event {
             WindowEvent::Activated(false) => self.leave(),
             WindowEvent::Char(ch) => {
@@ -437,10 +445,13 @@ impl Inner {
                 self.effect(effect);
             }
             WindowEvent::Key { vk, modifiers } => {
-                let effect = self.state.key(vk, modifiers);
+                let effect = match (self.state.edit_key(vk, modifiers), &self.popup) {
+                    (Some(edit), Some(popup)) => self.state.edit(edit, &popup.window),
+                    _ => self.state.key(vk, modifiers),
+                };
                 self.effect(effect);
             }
-            WindowEvent::MouseDown { button: MouseButton::Left, x, y } => {
+            WindowEvent::MouseDown { button: MouseButton::Left, x, y, .. } => {
                 let (x, y, pointed) = self.under(x, y);
                 self.state.press(pointed.window.window.filter(|_| pointed.window.button.is_none()), x, y);
             }

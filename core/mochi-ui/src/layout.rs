@@ -188,10 +188,9 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             } else {
                 (tail_that_fits(value, inner, &font, ctx.measure), p.text)
             };
-            let (text_width, line) = ctx.measure.text(&shown, &font);
+            let (_, line) = ctx.measure.text(&shown, &font);
             let height = (line + BUTTON_PAD).ceil();
             let rect = RectF::new(0.0, 0.0, width, height);
-            let caret_x = pad + if value.is_empty() { 0.0 } else { text_width.min(inner) };
             let radius = button_radius(ctx.theme);
             let mut ops = Vec::with_capacity(3);
             ops.push(DrawOp::Fill { rect, radius, colour: p.raised });
@@ -203,12 +202,8 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
                 colour,
                 centre: false,
             });
-            let target = HitTarget::Input {
-                value: value.clone(),
-                on_change: on_change.clone(),
-                on_submit: on_submit.clone(),
-                caret_x,
-            };
+            let target =
+                HitTarget::Input { value: value.clone(), on_change: on_change.clone(), on_submit: on_submit.clone() };
             Laid { width, height, ops, hits: vec![Hit { rect, target, label: label.clone(), drag: None }] }
         }
         Node::List(items) => lay_list(items, max_width, ctx),

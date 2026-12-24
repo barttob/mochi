@@ -5,6 +5,7 @@
 
 pub mod controls;
 pub mod draw;
+pub mod edit;
 pub mod glyph;
 pub mod grid;
 pub mod layout;

@@ -3,9 +3,10 @@
 
 use mochi_core::command::Action;
 use mochi_glaze::{TextSize, Theme};
+use mochi_ui::edit::{Change, Clipboard, Edit, Editor};
 use mochi_ui::{DrawOp, Font, Measure, RectF, glyph};
 
-use crate::kit::{VK_BACK, VK_DOWN, VK_ESCAPE, VK_PAGE_DOWN, VK_PAGE_UP, VK_RETURN, VK_TAB, VK_UP};
+use crate::kit::{VK_DOWN, VK_ESCAPE, VK_PAGE_DOWN, VK_PAGE_UP, VK_RETURN, VK_TAB, VK_UP};
 
 const VK_END: u16 = 0x23;
 const VK_HOME: u16 = 0x24;
@@ -55,7 +56,7 @@ pub(crate) enum Heard {
 /// An open list. Positions are in DIPs of the window's content.
 pub(crate) struct Dropdown {
     menu: Menu,
-    typed: String,
+    typed: Editor,
     /// The choices that match what is typed.
     found: Vec<usize>,
     /// Among `found`: the highlighted one, and the first one in sight.
@@ -73,7 +74,7 @@ impl Dropdown {
     pub fn new(menu: Menu) -> Self {
         let mut list = Self {
             menu,
-            typed: String::new(),
+            typed: Editor::default(),
             found: Vec::new(),
             current: 0,
             first: 0,
@@ -219,13 +220,6 @@ impl Dropdown {
         self.current = match vk {
             VK_ESCAPE | VK_TAB => return Heard::Close,
             VK_RETURN => return self.choose(self.current),
-            VK_BACK => {
-                if self.typed.pop().is_none() {
-                    return Heard::Nothing;
-                }
-                self.find();
-                return Heard::Changed;
-            }
             VK_UP => self.current.saturating_sub(1),
             VK_DOWN => (self.current + 1).min(last),
             VK_PAGE_UP => self.current.saturating_sub(self.rows),
@@ -240,11 +234,25 @@ impl Dropdown {
 
     pub fn typed(&mut self, ch: char) -> Heard {
         // The Space that pressed the button may arrive as a character once the list is open.
-        if ch.is_control() || (ch == ' ' && self.typed.is_empty()) {
+        if (ch == ' ' && self.typed.is_empty()) || !self.typed.type_char(ch) {
             return Heard::Nothing;
         }
-        self.typed.push(ch);
         self.find();
+        Heard::Changed
+    }
+
+    /// What is typed, for the mouse.
+    pub fn text(&mut self) -> &mut Editor {
+        &mut self.typed
+    }
+
+    /// An editing key for what is typed.
+    pub fn edit(&mut self, edit: Edit, clipboard: &dyn Clipboard) -> Heard {
+        match self.typed.apply(edit, clipboard) {
+            Change::None => return Heard::Nothing,
+            Change::Moved => {}
+            Change::Text => self.find(),
+        }
         Heard::Changed
     }
 
@@ -273,12 +281,10 @@ impl Dropdown {
         ];
         let field = RectF::new(self.area.x + 34.0, self.area.y, self.area.w - 46.0, FIELD - INSET);
         ops.push(icon(RectF::new(self.area.x + INSET, field.y, 28.0, field.h), glyph::SEARCH, p.text_muted));
-        let (words, colour) =
-            if self.typed.is_empty() { (self.menu.hint, p.text_muted) } else { (self.typed.as_str(), p.text) };
-        ops.push(text(field, words, &font, colour));
-        let caret = measure.text(&self.typed, &font).0.min(field.w);
-        let caret = RectF::new(field.x + caret, field.y + 8.0, 1.5, field.h - 16.0);
-        ops.push(DrawOp::Fill { rect: caret, radius: 0.0, colour: p.text });
+        if self.typed.is_empty() {
+            ops.push(text(field, self.menu.hint, &font, p.text_muted));
+        }
+        ops.extend(self.typed.draw(field, field.h - 16.0, &font, p.text, theme, measure));
         let rule = RectF::new(self.area.x, field.bottom(), self.area.w, 1.0);
         ops.push(DrawOp::Fill { rect: rule, radius: 0.0, colour: edge });
         if self.found.is_empty() {
@@ -350,7 +356,9 @@ mod tests {
         assert_eq!((list.key(VK_DOWN), list.key(VK_RETURN)), (Heard::Changed, Heard::Nothing), "nothing matches");
         assert_eq!(list.pressed(450.0, 180.0), Heard::Nothing);
         assert_eq!(list.released(450.0, 180.0), Heard::Nothing);
-        (0..8).for_each(|_| drop(list.key(VK_BACK)));
+        let clip = std::cell::RefCell::default();
+        assert_eq!(list.edit(Edit::SelectAll, &clip), Heard::Changed);
+        assert_eq!(list.edit(Edit::Cut, &clip), Heard::Changed);
         assert_eq!((list.found.len(), list.key(VK_RETURN)), (4, picks("Segoe-UI")));
         assert_eq!(list.key(VK_ESCAPE), Heard::Close);
     }

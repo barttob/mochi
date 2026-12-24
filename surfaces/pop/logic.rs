@@ -3,9 +3,9 @@
 
 use mochi_core::command::Action;
 use mochi_core::events::{PopItem, PopResults};
+use mochi_ui::edit::{Change, Clipboard, Edit, Editor};
 use mochi_windows::window::Modifiers;
 
-const VK_BACK: u16 = 0x08;
 const VK_TAB: u16 = 0x09;
 const VK_RETURN: u16 = 0x0D;
 const VK_ESCAPE: u16 = 0x1B;
@@ -39,14 +39,11 @@ pub enum Key {
     /// Ctrl+K: opens the selected result's action list, or goes back to the results.
     Actions,
     Escape,
-    Backspace,
-    /// Ctrl+Backspace: deletes the last word.
-    DeleteWord,
     /// Alt+1 to Alt+9: runs the row on show at this place, counted from 0.
     Row(usize),
 }
 
-/// The Pop key a key press is, if any.
+/// The Pop key a key press is, if any. Keys that edit the text come first (`mochi_ui::edit::key_above_list`).
 pub fn key(vk: u16, modifiers: Modifiers) -> Option<Key> {
     let Modifiers { shift, ctrl, alt } = modifiers;
     let key = match vk {
@@ -61,8 +58,6 @@ pub fn key(vk: u16, modifiers: Modifiers) -> Option<Key> {
         VK_RETURN if ctrl => Key::Second,
         VK_RETURN => Key::Enter,
         VK_ESCAPE => Key::Escape,
-        VK_BACK if ctrl => Key::DeleteWord,
-        VK_BACK => Key::Backspace,
         VK_APPS => Key::Actions,
         VK_F10 if shift => Key::Actions,
         // Ctrl with Alt is AltGr, which types characters on many layouts.
@@ -106,10 +101,10 @@ pub struct Menu {
 }
 
 /// What Pop shows: its text, the results for it and where the selection is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct State {
     /// The query as typed, prefix included.
-    pub text: String,
+    pub text: Editor,
     /// Best first; kept on show until the answer to a newer query arrives.
     pub items: Vec<PopItem>,
     /// Files are still being looked for.
@@ -132,7 +127,7 @@ pub struct State {
 impl State {
     pub fn new(rows: usize) -> Self {
         Self {
-            text: String::new(),
+            text: Editor::default(),
             items: Vec::new(),
             searching: false,
             selected: 0,
@@ -148,8 +143,7 @@ impl State {
     /// Starts again with `text` and no results, as Pop opens. Query numbers carry on.
     pub fn reset(&mut self, text: &str) {
         self.pending = None;
-        self.text.clear();
-        self.text.push_str(text);
+        self.text = text.into();
         self.items.clear();
         self.searching = false;
         self.selected = 0;
@@ -254,21 +248,35 @@ impl State {
     /// Replaces the text (closing the action list); `Query` when it changed.
     pub fn set_text(&mut self, text: &str) -> Effect {
         self.menu = None;
-        if self.text == text {
-            return Effect::Redraw;
-        }
-        self.text = text.to_string();
-        Effect::Query
+        if self.text.set(text) { Effect::Query } else { Effect::Redraw }
     }
 
     /// A character typed; control characters are keys, not text.
     pub fn type_char(&mut self, ch: char) -> Effect {
-        if ch.is_control() {
+        if !self.text.type_char(ch) {
             return Effect::None;
         }
         self.menu = None;
-        self.text.push(ch);
         Effect::Query
+    }
+
+    /// The mouse put the caret in the text or selected some, which goes back to it from the action list.
+    pub fn text_pointed(&mut self) -> Effect {
+        self.pending = None;
+        self.menu = None;
+        Effect::Redraw
+    }
+
+    /// An editing key; one that does something goes back from the action list to the text.
+    pub fn edit(&mut self, edit: Edit, clipboard: &dyn Clipboard) -> Effect {
+        self.pending = None;
+        let effect = match self.text.apply(edit, clipboard) {
+            Change::None => return Effect::None,
+            Change::Moved => Effect::Redraw,
+            Change::Text => Effect::Query,
+        };
+        self.menu = None;
+        effect
     }
 
     pub fn key(&mut self, key: Key) -> Effect {
@@ -280,7 +288,7 @@ impl State {
                     self.pending = Some(key);
                     return Effect::None;
                 }
-                Key::Escape | Key::Backspace | Key::DeleteWord => {}
+                Key::Escape => {}
                 _ => return Effect::None,
             }
         }
@@ -306,28 +314,11 @@ impl State {
             Key::Escape => {
                 if self.menu.take().is_some() {
                     Effect::Redraw
-                } else if !self.text.is_empty() {
-                    self.text.clear();
+                } else if self.text.set("") {
                     Effect::Query
                 } else {
                     Effect::Close { give_back: true }
                 }
-            }
-            Key::Backspace => match self.text.pop() {
-                Some(_) => {
-                    self.menu = None;
-                    Effect::Query
-                }
-                None => Effect::None,
-            },
-            Key::DeleteWord => {
-                let kept = delete_word(&self.text).len();
-                if kept == self.text.len() {
-                    return Effect::None;
-                }
-                self.text.truncate(kept);
-                self.menu = None;
-                Effect::Query
             }
             Key::Row(n) if n >= self.visible() => Effect::None,
             Key::Row(n) => match &self.menu {
@@ -434,25 +425,12 @@ pub fn keep_visible(selected: usize, scroll: usize, len: usize, visible: usize) 
     scroll.min(len.saturating_sub(visible))
 }
 
-/// `text` without its last word (and the spaces after it), as Ctrl+Backspace leaves it: a run of letters and
-/// digits, or a run of other marks.
-pub fn delete_word(text: &str) -> &str {
-    let trimmed = text.trim_end();
-    let Some(last) = trimmed.chars().next_back() else { return trimmed };
-    let word = last.is_alphanumeric();
-    let cut = trimmed
-        .char_indices()
-        .rev()
-        .take_while(|(_, c)| !c.is_whitespace() && c.is_alphanumeric() == word)
-        .last()
-        .map_or(trimmed.len(), |(i, _)| i);
-    &trimmed[..cut]
-}
-
 #[cfg(test)]
 mod tests {
     use mochi_core::command::Invocation;
     use mochi_core::events::{PopAction, PopIcon, PopKind};
+    use mochi_ui::edit::To;
+    use std::cell::RefCell;
 
     use super::*;
 
@@ -505,7 +483,6 @@ mod tests {
         assert_eq!(key(VK_P, ctrl), Some(Key::Up));
         assert_eq!(key(VK_K, ctrl), Some(Key::Actions));
         assert_eq!(key(VK_RETURN, ctrl), Some(Key::Second));
-        assert_eq!(key(VK_BACK, ctrl), Some(Key::DeleteWord));
         assert_eq!(key(0x33, alt), Some(Key::Row(2)));
         // AltGr (Ctrl+Alt) types characters; plain letters and digits are typing too.
         assert_eq!(key(VK_K, Modifiers { ctrl: true, alt: true, shift: false }), None);
@@ -668,19 +645,31 @@ mod tests {
     fn edits_text() {
         let mut state = State::new(8);
         assert_eq!(state.type_char('\u{8}'), Effect::None, "control characters are keys");
-        assert_eq!(state.key(Key::Backspace), Effect::None);
+        let clip = RefCell::new("notes".to_string());
+        assert_eq!(state.edit(Edit::Erase(To::Left), &clip), Effect::None);
         for ch in "gh mochi".chars() {
             state.type_char(ch);
         }
-        assert_eq!(state.key(Key::Backspace), Effect::Query);
+        assert_eq!(state.edit(Edit::Erase(To::Left), &clip), Effect::Query);
         assert_eq!(state.text, "gh moch");
-        assert_eq!(state.key(Key::DeleteWord), Effect::Query);
+        assert_eq!(state.edit(Edit::Erase(To::WordLeft), &clip), Effect::Query);
         assert_eq!(state.text, "gh ");
-        assert_eq!(delete_word("12*7 + 3"), "12*7 + ");
-        assert_eq!(delete_word("12*7 +  "), "12*7 ");
-        assert_eq!(delete_word("C:\\Users\\b"), "C:\\Users\\");
-        assert_eq!(delete_word("héllo wörld"), "héllo ");
-        assert_eq!(delete_word("   "), "");
+        assert_eq!(state.edit(Edit::SelectAll, &clip), Effect::Redraw, "the same text asks nothing");
+        assert_eq!(state.edit(Edit::Paste, &clip), Effect::Query);
+        assert_eq!(state.text, "notes");
+    }
+
+    #[test]
+    fn editing_leaves_the_action_list() {
+        let mut state = with_items(2, 8);
+        state.set_text("app");
+        let seq = state.next_query();
+        state.results(PopResults { seq, items: items(2), searching: false });
+        state.open_menu(0);
+        assert_eq!(state.edit(Edit::Copy, &RefCell::default()), Effect::None);
+        assert!(state.menu.is_some(), "nothing was selected, so nothing happened");
+        assert_eq!(state.edit(Edit::SelectAll, &RefCell::default()), Effect::Redraw);
+        assert!(state.menu.is_none());
     }
 
     #[test]
