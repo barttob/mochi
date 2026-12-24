@@ -100,7 +100,7 @@ scripts/measure.ps1 -MemoryBudgetMB 45 [-Record]
 
 Only one shell runs per session (the command pipe refuses a second one). CI (`.github/workflows/ci.yml`) runs fmt, clippy, tests, a release build and a 10 MB size check.
 
-**Branches and releases (decision 0034).** Work on `dev`, never on `main`. Every push to `main` that passes CI is published as the next version (0.1.0, 0.1.1 …, chosen by `scripts/version.ps1` from Cargo.toml and the tags), so merge `dev` into `main` only when the user asks for a release. Commit subjects become the release notes: write them for users. A new series starts by setting Cargo.toml's version, e.g. `0.2.0`. A push to `dev` publishes a preview installer.
+**Branches and releases (decision 0034).** Work on `dev`, never on `main`. Every push to `main` that passes CI is published as the next version (0.1.0, 0.1.1 …, chosen by `scripts/version.ps1` from Cargo.toml and the tags), so merge `dev` into `main` only when the user asks for a release. Commit subjects become the release notes: write them for users, and start one with `Internal: ` when users would not notice the change (tests, CI, the website, a new series), which leaves it out. A new series starts by setting Cargo.toml's version, e.g. `0.2.0`. A push to `dev` publishes a preview installer.
 
 ## Code Conventions & Common Patterns
 

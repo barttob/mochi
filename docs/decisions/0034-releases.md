@@ -9,6 +9,8 @@
   own copy before building and commits nothing back, so a release never causes another push.
 - **Previews are `0.1.2-preview.<run>`**, which sorts after 0.1.1 and before 0.1.2, so someone on a preview is offered
   the release that follows it. Updates never offer a preview: the feed is the latest full release.
+- **Commit subjects are the release notes**, on the release page and, the newest three, in Tune. A subject that starts with
+  `Internal: ` is left out: it is for changes nobody using Mochi would notice, such as tests, CI or the website.
 - **GitHub signs the update manifest.** The key is the secret `MOCHI_UPDATE_KEY` of the `release` environment, which must
   allow only the branch `main`. Only the signing step sees it. `mochi release copy-key` puts it on the clipboard, marked
   so that clipboard histories skip it. The original stays in `%USERPROFILE%\.mochi-release` (0014).

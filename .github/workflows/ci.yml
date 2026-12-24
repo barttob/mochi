@@ -87,7 +87,9 @@ jobs:
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $last = git tag -l 'v*' --merged HEAD --sort=-v:refname | Select-Object -First 1
           if ($last) {
-            $changes = @(git log --no-merges --format=%s "$last..HEAD")
+            # A subject that starts with "Internal: " is for those who work on Mochi, not for those who use it.
+            $changes = @(git log --no-merges --format=%s "$last..HEAD" | Where-Object { $_ -notlike 'Internal: *' })
+            if (-not $changes) { $changes = @('Small changes behind the scenes') }
             $line = ($changes | Select-Object -First 3) -join '; '
             if ($changes.Count -gt 3) { $line += "; and $($changes.Count - 3) more" }
             $text = ($changes | ForEach-Object { "- $_" }) -join "`n"

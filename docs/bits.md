@@ -350,4 +350,4 @@ The tests also draw every Bit in `KINDS`: the pill must fit the Bar of each flav
 - [ ] `update` returns `false` for the same event twice
 - [ ] Tried on the real Bar: mouse, keyboard only, and as a tab in the Blob
 - [ ] In `docs/config.md`, and in `docs/privacy.md` if it stores something or goes online
-- [ ] A commit subject a user understands: it becomes the release notes
+- [ ] A commit subject a user understands: it becomes the release notes, unless it starts with `Internal: `
