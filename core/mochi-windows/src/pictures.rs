@@ -2,11 +2,14 @@
 
 use mochi_core::events::Picture;
 use mochi_glaze::{Rgba, dominant};
+use windows::Win32::Foundation::{E_OUTOFMEMORY, E_POINTER};
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
-    WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand, WICRect,
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppPBGRA,
+    IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache, WICBitmapInterpolationModeFant,
+    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand, WICRect,
 };
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, STREAM_SEEK_END, STREAM_SEEK_SET};
+use windows::Win32::UI::Shell::SHCreateMemStream;
 
 use crate::com::Com;
 
@@ -50,6 +53,34 @@ pub fn square(file: &[u8], side: u32) -> crate::Result<Picture> {
     let some: Vec<Rgba> = bytes.as_chunks::<4>().0.iter().step_by(7).map(|p| Rgba::rgb(p[2], p[1], p[0])).collect();
     let colour = lively(&some).map(|c| [c.r, c.g, c.b]);
     Ok(Picture::new(side, bytes, colour))
+}
+
+/// A PNG file of `width` × `height` pixels of three bytes (blue, green, red), the top row first.
+pub(crate) fn png(width: u32, height: u32, bytes: &[u8]) -> crate::Result<Vec<u8>> {
+    let _com = Com::init();
+    let wic: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+    let stream = unsafe { SHCreateMemStream(None) }.ok_or_else(|| crate::Error::from(E_OUTOFMEMORY))?;
+    let encoder = unsafe { wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())? };
+    unsafe { encoder.Initialize(&stream, WICBitmapEncoderNoCache)? };
+    let (mut frame, mut options) = (None, None);
+    unsafe { encoder.CreateNewFrame(&mut frame, &mut options)? };
+    let frame = frame.ok_or_else(|| crate::Error::from(E_POINTER))?;
+    unsafe { frame.Initialize(options.as_ref())? };
+    unsafe { frame.SetSize(width, height)? };
+    let mut format = GUID_WICPixelFormat24bppBGR;
+    unsafe { frame.SetPixelFormat(&mut format)? };
+    unsafe { frame.WritePixels(height, width * 3, bytes)? };
+    unsafe { frame.Commit()? };
+    unsafe { encoder.Commit()? };
+    let mut size = 0;
+    unsafe { stream.Seek(0, STREAM_SEEK_END, Some(&mut size))? };
+    unsafe { stream.Seek(0, STREAM_SEEK_SET, None)? };
+    let mut file = vec![0; size as usize];
+    let mut read = 0;
+    // SAFETY: `file` has room for the `size` bytes asked for.
+    unsafe { stream.Read(file.as_mut_ptr().cast(), size as u32, Some(&mut read)) }.ok()?;
+    file.truncate(read as usize);
+    Ok(file)
 }
 
 /// The colour that stands for a cover: that of its vivid parts where they are more than a detail, since most covers

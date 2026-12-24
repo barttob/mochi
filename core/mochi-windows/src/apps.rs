@@ -127,7 +127,7 @@ fn split_known_folder(id: &str) -> Option<(GUID, &str)> {
     Some((guid, rest.trim_start_matches('\\')))
 }
 
-fn known_folder(id: &GUID) -> Option<PathBuf> {
+pub(crate) fn known_folder(id: &GUID) -> Option<PathBuf> {
     take(unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?).map(PathBuf::from)
 }
 

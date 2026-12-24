@@ -11,16 +11,20 @@ mod apps;
 mod audio;
 mod bluetooth;
 mod r#box;
+mod captures;
 mod clipboard;
 mod clock;
 mod commands;
 mod config;
+mod copies;
 mod desktops;
 mod display;
 mod flip;
 mod foreground;
 mod media;
+mod mirror;
 mod network;
+mod notes;
 mod output;
 mod pings;
 mod pocket;
@@ -33,8 +37,10 @@ mod spread;
 pub mod store;
 mod system;
 mod tasks;
+mod thumbs;
 mod todos;
 mod tray;
+mod wallpapers;
 mod windows;
 mod worker;
 mod zones;
@@ -129,6 +135,12 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Power => Box::new(power::start(sink)),
         Need::Reminders => Box::new(reminders::start(sink)),
         Need::Todos => Box::new(todos::start(sink)),
+        Need::Notes { folder } => Box::new(notes::start(folder.clone(), sink)),
+        Need::Captures { folder, copy } => Box::new(captures::start(folder.clone(), *copy, sink)),
+        Need::Wallpapers { folder, every_s, shuffle } => {
+            Box::new(wallpapers::start(folder.clone(), *every_s, *shuffle, sink))
+        }
+        Need::Mirror { camera, flip } => Box::new(mirror::start(camera.clone(), *flip, sink)),
         Need::Zones(zones) => Box::new(zones::start(zones.clone(), sink)),
         Need::Pocket => Box::new(pocket::start(sink)),
         Need::Puff { kinds, volume_keys } => Box::new(puff::start(kinds, *volume_keys, sink)),

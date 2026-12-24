@@ -52,6 +52,15 @@ pub fn boolean(options: &Options, key: &str) -> Result<Option<bool>, OptionError
     }
 }
 
+/// A folder's full path; "" when the option is left out or empty, for a usual folder.
+pub fn folder(options: &Options, key: &str) -> Result<String, OptionError> {
+    let folder = string(options, key)?.unwrap_or_default().trim().to_string();
+    if !folder.is_empty() && !std::path::Path::new(&folder).is_absolute() {
+        return Err(OptionError::new(key, "must be a folder's full path, such as 'D:\\Pictures'"));
+    }
+    Ok(folder)
+}
+
 /// A duration written `"500ms"`, `"30s"`, `"5m"` or `"1h"`, at least `min`.
 pub fn duration(options: &Options, key: &str, min: Duration) -> Result<Option<Duration>, OptionError> {
     let Some(text) = string(options, key)? else { return Ok(None) };

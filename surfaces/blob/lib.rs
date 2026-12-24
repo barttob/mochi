@@ -260,7 +260,9 @@ impl Blob {
             if inner.island.is_none() {
                 return Vec::new();
             }
-            inner.entries.iter().flat_map(|e| e.bit.needs()).collect()
+            let shown = inner.tabs().get(inner.tab).copied().filter(|_| inner.open);
+            let open = shown.into_iter().flat_map(|i| inner.entries[i].bit.open_needs());
+            inner.entries.iter().flat_map(|e| e.bit.needs()).chain(open).collect()
         })
     }
 
@@ -346,6 +348,13 @@ impl Inner {
     fn emit(&self, item: Outgoing) {
         if let Some(shared) = self.shared.upgrade() {
             shared.out.borrow_mut().push(item);
+            shared.waker.wake();
+        }
+    }
+
+    /// Another tab shows, or none: the app asks for needs again.
+    fn needs_changed(&self) {
+        if let Some(shared) = self.shared.upgrade() {
             shared.waker.wake();
         }
     }
@@ -696,6 +705,7 @@ impl Inner {
         }
         self.open = true;
         self.by_hover = by_hover;
+        self.needs_changed();
         self.peeks.clear();
         self.schedule_peek();
         self.refresh();
@@ -704,6 +714,7 @@ impl Inner {
     fn switch_tab(&mut self, tab: usize) {
         if tab != self.tab || self.item.is_some() {
             self.tab = tab;
+            self.needs_changed();
             self.opening();
             self.focus = None;
             self.item = None;
@@ -719,6 +730,7 @@ impl Inner {
             return;
         }
         self.open = false;
+        self.needs_changed();
         // It is about to shrink away from the pointer; the next move says whether it is still on it.
         self.pointer_inside = false;
         self.by_hover = false;

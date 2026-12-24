@@ -13,8 +13,22 @@ use mochi_core::time::LocaleNames;
 use toml::Spanned;
 
 /// The Blob's tabs in their usual order.
-pub const TABS: [&str; 10] =
-    ["home", "media", "calendar", "weather", "todo", "timers", "world", "clipboard", "pocket", "pings"];
+pub const TABS: [&str; 14] = [
+    "home",
+    "media",
+    "calendar",
+    "weather",
+    "todo",
+    "notes",
+    "timers",
+    "world",
+    "clipboard",
+    "pocket",
+    "capture",
+    "wallpapers",
+    "mirror",
+    "pings",
+];
 
 /// The Bar's Bits in their usual order: those that go at the left, then those at the right.
 const LEFT_BITS: [&str; 4] = ["launcher", "tasks", "desktops", "window"];

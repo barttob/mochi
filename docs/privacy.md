@@ -48,6 +48,9 @@ cookies of its own. Like any web request, it shows the server your IP address.
 - **Notifications.** The pings Bit reads the notifications apps show through Windows (only after Windows asked you
   and you allowed it), to list them on this PC. Its identity package, which lets Windows ask, is registered from the
   installer's own copy; registering it goes nowhere.
+- **Camera and screen.** The mirror Bit has the camera on only while it is open; its picture stays in memory and goes
+  nowhere. The capture Bit copies the screen only when you ask, into a file on this PC and, unless `copy = false`, onto
+  the clipboard, which Windows may sync to your other devices if you switched that on.
 - **Box's recent files and your name.** Box reads the files you opened last from Windows' own Recent folder, and your
   account's name from Windows, to show them on this PC. `[box] recent = false` switches the files off. On a PC in a
   work domain, Windows may ask your domain's server for the name.
@@ -67,6 +70,9 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%LOCALAPPDATA%\MochiShell\pocket.txt` and `pocket\` | What you put in Pocket: paths to your files, text, links, and copies of pictures dropped from apps |
 | `%LOCALAPPDATA%\MochiShell\reminders.txt` | Your reminders |
 | `%LOCALAPPDATA%\MochiShell\todo.txt` | Your to-do list |
+| `%LOCALAPPDATA%\MochiShell\notes\` | Your notes, one text file each, unless the notes Bit has a `folder` of its own |
+| `%LOCALAPPDATA%\MochiShell\wallpaper.txt` | With the wallpapers Bit and `every`: when the wallpaper last changed |
+| Your Screenshots folder, or the capture Bit's `folder` | The pictures you take with the capture Bit |
 | `%LOCALAPPDATA%\MochiShell\pings.txt` | With the pings Bit: the apps you gave a rule (no peeks, or hidden), by their app id and name |
 | `%LOCALAPPDATA%\MochiShell\pings.bin` | With the pings Bit and `save = true`: the notifications in its history (app, title, text, time), encrypted for your Windows user |
 | `%LOCALAPPDATA%\MochiShell\pop.txt` | What you picked in Pop, how often and after typing what, so it ranks higher next time (with `[pop] learn = true`, the default) |

@@ -214,7 +214,7 @@ impl App for Uninstall {
             Step::Ask => vec![
                 heading("Uninstall Mochi Shell"),
                 line("This removes Mochi from this PC and gives the taskbar back."),
-                switch("Keep my settings, pockets and clipboard pins", self.keep_data),
+                switch("Keep my settings, notes, pockets and pins", self.keep_data),
                 button("Uninstall", "uninstall", true),
             ],
             Step::Working => vec![heading("Removing Mochi Shell…")],

@@ -57,8 +57,8 @@ use windows_numerics::{Matrix3x2, Vector2, Vector3};
 const FORMAT_CACHE: usize = 32;
 /// Icon bitmaps kept by a painter; the cache starts over beyond this.
 const ICON_CACHE: usize = 64;
-/// Scaled pictures kept by a painter: the sizes of the current song's cover and of the one before.
-const PICTURE_CACHE: usize = 6;
+/// Scaled pictures kept by a painter: a page of small ones, and the current song's cover.
+const PICTURE_CACHE: usize = 16;
 /// Layout width used to measure a line's natural width; far wider than any screen, so nothing is trimmed.
 const UNBOUNDED: f32 = 1.0e6;
 

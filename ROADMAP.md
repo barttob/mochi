@@ -302,8 +302,8 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 
 ### Remaining Bits
 - [x] To-do, Weather, World clock
-- [ ] Notes, Capture
-- [ ] If time allows: Wallpapers, Mirror, AI
+- [x] Notes, Capture
+- [x] If time allows: Wallpapers, Mirror (not yet seen with a real camera), AI (usage readings)
 
 ### Release
 - [ ] Screen reader support, high contrast and full keyboard use

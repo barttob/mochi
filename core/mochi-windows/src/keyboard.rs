@@ -230,27 +230,37 @@ pub fn open_task_view() {
 /// Presses Win+Ctrl+`key` `times` times. Keys the user is still holding from the shortcut that asked for it stay
 /// as they are, except Alt and Shift, which would make it another shortcut: those are let go.
 pub fn win_ctrl(key: u16, times: usize) {
+    win_and([vk::LCONTROL, vk::RCONTROL], [vk::LMENU, vk::RMENU, vk::LSHIFT, vk::RSHIFT], key, times);
+}
+
+/// Presses Win+Shift+`key`, letting go of Alt and Ctrl if they are held.
+pub fn win_shift(key: u16) {
+    win_and([vk::LSHIFT, vk::RSHIFT], [vk::LMENU, vk::RMENU, vk::LCONTROL, vk::RCONTROL], key, 1);
+}
+
+/// Presses `key` with Win and one of `with` (its left and right key), and none of `without`.
+fn win_and(with: [u16; 2], without: [u16; 4], key: u16, times: usize) {
     let held = crate::window::key_down;
     let mut keys = Vec::new();
-    for other in [vk::LMENU, vk::RMENU, vk::LSHIFT, vk::RSHIFT] {
+    for other in without {
         if held(other) {
-            keys.push(key_input(other, true, other == vk::RMENU, MARK));
+            keys.push(key_input(other, true, other == vk::RMENU || other == vk::RCONTROL, MARK));
         }
     }
     let win = !held(vk::LWIN) && !held(vk::RWIN);
-    let ctrl = !held(vk::CONTROL);
+    let second = !with.into_iter().any(held);
     if win {
         keys.push(key_input(vk::LWIN, false, true, MARK));
     }
-    if ctrl {
-        keys.push(key_input(vk::LCONTROL, false, false, MARK));
+    if second {
+        keys.push(key_input(with[0], false, false, MARK));
     }
     let arrow = (0x25..=0x28).contains(&key);
     for _ in 0..times {
         keys.extend([key_input(key, false, arrow, MARK), key_input(key, true, arrow, MARK)]);
     }
-    if ctrl {
-        keys.push(key_input(vk::LCONTROL, true, false, MARK));
+    if second {
+        keys.push(key_input(with[0], true, false, MARK));
     }
     if win {
         keys.push(key_input(vk::LWIN, true, true, MARK));

@@ -4,7 +4,6 @@
 //! deletes. The thread sleeps until a command arrives; every change is written at once and reported with
 //! `Event::Pocket`.
 
-mod copies;
 mod pockets;
 
 use mochi_core::events::{Event, ServiceCommand};

@@ -762,6 +762,77 @@ Commands, which work while the Bit is in use: `todo.add <text>`, `todo.done <id>
 `todo.remove <id>` and `todo.clear` (what is done). The list is kept in `%LOCALAPPDATA%\MochiShell\todo.txt`, one
 `[ ] text` or `[x] text` per line; edit it only while Mochi is closed. For something with a time, use a reminder.
 
+### notes
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `folder` | none | a folder's full path; left out, Mochi keeps the notes in `%LOCALAPPDATA%\MochiShell\notes` |
+
+```toml
+[bit.notes]
+folder = 'D:\Obsidian\Inbox'
+```
+
+Notes, each a text file. Type one and press Enter: it becomes a `.md` file named after its first words. Click a note to
+read it and add lines, open it in your editor, or move it to the Recycle Bin. The list has the 200 `.md` and `.txt` files
+changed last in the folder, not those in folders inside it. Files changed elsewhere show when you open the Bit again.
+Not on by default: add `"notes"` to a Bar zone or to `[blob] bits`, or switch it on in Tune.
+
+Commands, which work while the Bit is in use: `notes.new <text>`, `notes.show <id>` (without an id, the list),
+`notes.append <text>` (to the note shown), `notes.edit <id>` and `notes.remove <id>`.
+
+### capture
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `folder` | Windows' Screenshots | a folder's full path |
+| `copy` | `true` | also put each picture on the clipboard |
+
+Pictures of the window in front or the screen under the pointer, at once or after 3, 5 or 10 seconds, saved as PNG files.
+Region and Record open Windows' own snipping tool, which saves where its settings say. Under them are the last six
+pictures in the folder: click one to open it, or drag it out into another program (from the Blob). Not on by default: add
+`"capture"` to a Bar zone or to `[blob] bits`, or switch it on in Tune.
+
+Commands: `capture.region`, `capture.window`, `capture.screen` and `capture.record`, each with the seconds to wait first
+(0 to 60) if you like. They work while the Bit is on screen, so not while a fullscreen app covers the Bar.
+
+```toml
+[keys]
+"capture.screen" = "Ctrl+Alt+S"
+```
+
+### wallpapers
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `folder` | the pictures that come with Windows | a folder's full path; folders inside it count too |
+| `every` | none | show a new one this often; at least `1m`. Left out, only when you ask |
+| `shuffle` | `false` | `true` takes any other picture, `false` the next by name |
+
+```toml
+[bit.wallpapers]
+folder = 'D:\Wallpapers'
+every = "24h"
+shuffle = true
+```
+
+The pictures in a folder, nine to a page; click one to make it the wallpaper of every screen. A slideshow set in Windows
+ends then. With `colour = "wallpaper"`, Mochi's own colours follow. Changing by itself works while the Bit is in use. Not
+on by default: add `"wallpapers"` to a Bar zone or to `[blob] bits`, or switch it on in Tune.
+
+Commands: `wallpapers.next`, `wallpapers.previous`, `wallpapers.set <path>` and `wallpapers.page <number>`.
+
+### mirror
+
+| Option | Default | Values |
+| --- | --- | --- |
+| `camera` | the first one | part of the camera's name, such as `"Logitech"` |
+| `flip` | `true` | `false` shows you as others see you |
+
+What your camera sees, for a look before a call. The camera is on while the mirror is open and off as soon as you close
+it or go to another tab; the picture is never saved or sent. Not on by default: add `"mirror"` to a Bar zone or to
+`[blob] bits`, or switch it on in Tune. If Windows keeps apps from the camera, the mirror has a button to that setting.
+
 ### world
 
 | Option | Default | Values |

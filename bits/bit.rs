@@ -89,6 +89,11 @@ pub trait Bit: Send {
     /// Services this Bit needs while it is on screen. Asked again after every `update`.
     fn needs(&self) -> Vec<Need>;
 
+    /// Services it needs only while its open look is showing, such as the camera; `needs` has all others.
+    fn open_needs(&self) -> Vec<Need> {
+        Vec::new()
+    }
+
     /// The name of its tab in the Blob, e.g. `Media`.
     fn title(&self) -> String;
 

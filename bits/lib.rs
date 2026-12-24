@@ -9,6 +9,7 @@ pub mod resolve;
 
 pub mod ai;
 pub mod calendar;
+pub mod capture;
 pub mod clipboard;
 pub mod clock;
 pub mod custom;
@@ -16,6 +17,8 @@ pub mod desktops;
 pub mod home;
 pub mod launcher;
 pub mod media;
+pub mod mirror;
+pub mod notes;
 pub mod pings;
 pub mod pocket;
 pub mod power;
@@ -26,6 +29,7 @@ pub mod tasks;
 pub mod timers;
 pub mod todo;
 pub mod tray;
+pub mod wallpapers;
 pub mod weather;
 pub mod window;
 pub mod world;
@@ -37,6 +41,32 @@ fn lane(width: f32, content: mochi_ui::Node, align: mochi_ui::Align) -> mochi_ui
     use mochi_ui::Node;
     let strut = Node::Row { children: vec![Node::Spacer(0.0), Node::Spacer(0.0)], gap: Some(width) };
     Node::Column { children: vec![strut, content], gap: Some(0.0), align }
+}
+
+/// A picture file as a square `size` DIPs wide; its name while there is no picture of it.
+fn thumbnail(file: &mochi_core::events::PictureFile, size: f32) -> mochi_ui::Node {
+    use mochi_ui::{Align, Node, Tone, glyph};
+    if let Some(picture) = &file.picture {
+        return Node::Picture { picture: picture.clone(), size, radius: 8.0 };
+    }
+    let words = Node::Column {
+        children: vec![
+            Node::icon_sized(glyph::PICTURE, mochi_glaze::TextSize::Title, Tone::Muted),
+            Node::text(&file.name).size(mochi_glaze::TextSize::Caption).tone(Tone::Muted).max_width(size).into(),
+        ],
+        gap: Some(4.0),
+        align: Align::Centre,
+    };
+    square(size, words)
+}
+
+/// `content` in the middle of a square `size` DIPs wide.
+fn square(size: f32, content: mochi_ui::Node) -> mochi_ui::Node {
+    use mochi_ui::{Align, Node};
+    // Tall without being wide: a spacer takes as much room both ways.
+    let ends = vec![Node::Spacer(0.0), Node::Spacer(0.0)];
+    let strut = Node::Column { children: ends, gap: Some(size), align: Align::Start };
+    lane(size, Node::Row { children: vec![strut, content], gap: Some(0.0) }, Align::Centre)
 }
 
 /// Every kind of Bit. The name is what mochi.toml uses, as a Bit id or as `type = "<name>"`.
@@ -55,6 +85,10 @@ pub const KINDS: &[Kind] = &[
     calendar::KIND,
     weather::KIND,
     todo::KIND,
+    notes::KIND,
+    capture::KIND,
+    wallpapers::KIND,
+    mirror::KIND,
     world::KIND,
     tasks::KIND,
     tray::KIND,
@@ -64,3 +98,23 @@ pub const KINDS: &[Kind] = &[
     desktops::KIND,
     snap::KIND,
 ];
+
+#[cfg(test)]
+mod tests {
+    use mochi_ui::{DrawOp, Font, Measure, Node, layout};
+
+    struct TenEach;
+    impl Measure for TenEach {
+        fn text(&self, text: &str, _: &Font) -> (f32, f32) {
+            (text.chars().count() as f32 * 10.0, 16.0)
+        }
+    }
+
+    #[test]
+    fn a_square_keeps_its_size_with_its_content_in_the_middle() {
+        let laid = layout(&super::square(100.0, Node::text("four").into()), 500.0, &Default::default(), &TenEach);
+        assert_eq!((laid.width, laid.height), (100.0, 100.0));
+        let Some(DrawOp::Text { rect, .. }) = laid.ops.first() else { panic!("{:?}", laid.ops) };
+        assert_eq!((rect.x, rect.y), (30.0, 42.0));
+    }
+}

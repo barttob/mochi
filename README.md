@@ -86,8 +86,8 @@ offers halves, thirds, quarters, two wider layouts or zones of your own, set per
 
 <img src="docs/screenshots/puff.png" alt="Puff's pop-ups for volume, brightness, charging, headphones, Caps Lock and the microphone" width="100%">
 
-More Bits to add: weather, to-do, world clock, processor, memory and graphics readings,
-[Codex and Claude Code usage](docs/config.md#ai), and
+More Bits to add: weather, to-do, notes, screenshots, wallpapers, a mirror, world clock, processor, memory and graphics
+readings, [Codex and Claude Code usage](docs/config.md#ai), and
 [your own](docs/config.md#custom), fed by a command, a file or a web address.
 
 <sub>Pictures are drawn by Mochi itself with sample data.</sub>

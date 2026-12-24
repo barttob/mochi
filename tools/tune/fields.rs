@@ -376,6 +376,10 @@ pub fn of_bit(kind: &str) -> &'static [Field] {
         "calendar" => CALENDAR,
         "weather" => WEATHER,
         "world" => WORLD,
+        "notes" => NOTES,
+        "capture" => CAPTURE,
+        "wallpapers" => WALLPAPERS,
+        "mirror" => MIRROR,
         "timers" => TIMERS,
         "clipboard" => CLIPBOARD,
         "pings" => PINGS,
@@ -428,6 +432,26 @@ const WORLD: &[Field] = &[field(
     Kind::Words("Tokyo"),
     "[\"London\", \"New York\", \"Tokyo\"]",
 )];
+const NOTES: &[Field] = &[field(
+    "folder",
+    "Folder",
+    "Where the notes are, as .md and .txt files. Left out, Mochi keeps them itself.",
+    Kind::Text("C:\\Users\\Ana\\Notes"),
+    "",
+)];
+const CAPTURE: &[Field] = &[
+    field("folder", "Folder", "Left out, Windows' Screenshots", Kind::Text("D:\\Screenshots"), ""),
+    field("copy", "Copy too", "Puts each picture on the clipboard as well", Kind::Switch, "true"),
+];
+const WALLPAPERS: &[Field] = &[
+    field("folder", "Folder", "Left out, the pictures that come with Windows", Kind::Text("D:\\Wallpapers"), ""),
+    field("every", "A new one every", "At least 1m; left out, only when you ask", Kind::Text("24h"), ""),
+    field("shuffle", "In any order", "Else by name", Kind::Switch, "false"),
+];
+const MIRROR: &[Field] = &[
+    field("camera", "Camera", "Part of its name; left out, the first one", Kind::Text("Logitech"), ""),
+    field("flip", "Like a mirror", "Off shows you as others see you", Kind::Switch, "true"),
+];
 const TIMERS: &[Field] = &[
     field("focus", "Focus", "1m to 4h", Kind::Text("25m"), "\"25m\""),
     field("short_break", "Short break", "", Kind::Text("5m"), "\"5m\""),

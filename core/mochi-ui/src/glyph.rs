@@ -84,6 +84,15 @@ pub const CLOUD: char = '\u{E753}';
 pub const CHECKLIST: char = '\u{E9D5}';
 pub const CHECKED: char = '\u{E73A}';
 pub const UNCHECKED: char = '\u{E739}';
+pub const NOTE: char = '\u{E70B}';
+pub const EDIT: char = '\u{E70F}';
+pub const DELETE: char = '\u{E74D}';
+pub const CAMERA: char = '\u{E722}';
+pub const REGION: char = '\u{F407}';
+pub const SCREEN: char = '\u{E7F4}';
+pub const VIDEO: char = '\u{E714}';
+pub const WALLPAPER: char = '\u{E91B}';
+pub const WEBCAM: char = '\u{E8B8}';
 
 /// Reads an icon written in mochi.toml: a hex code point (`E705`) or a single character.
 pub fn parse(text: &str) -> Option<char> {

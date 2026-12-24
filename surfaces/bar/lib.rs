@@ -76,6 +76,13 @@ pub(crate) struct Env {
 }
 
 impl Env {
+    /// A popover opened or closed: the app asks for needs again.
+    fn needs_changed(&self) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared.waker.wake();
+        }
+    }
+
     fn emit(&self, item: Outgoing) {
         if let Some(shared) = self.shared.upgrade() {
             shared.out.borrow_mut().push(item);
@@ -238,6 +245,11 @@ impl Host {
     pub fn needs(&self) -> Vec<Need> {
         self.with(|inner| {
             let mut needs: Vec<Need> = inner.bars.iter().filter(|b| b.visible()).flat_map(Bar::needs).collect();
+            if let Some(popover) = &inner.popover
+                && let Some(bit) = inner.bars.iter().find(|b| b.id == popover.bar).and_then(|b| b.bit(popover.pill))
+            {
+                needs.extend(bit.open_needs());
+            }
             needs.dedup();
             needs
         })
@@ -442,15 +454,16 @@ impl Inner {
                 popover.anchor_item = anchor_item.map(str::to_owned);
                 popover.return_to_bar = from_keyboard;
                 self.popover = Some(popover);
+                self.env.needs_changed();
             }
             Err(error) => eprintln!("mochi: popover: {error}"),
         }
     }
 
     fn close_popover(&mut self) {
-        if let Some(popover) = self.popover.take()
-            && self.rest.as_ref().is_some_and(|r| r.owner == Target::Popover(popover.id))
-        {
+        let Some(popover) = self.popover.take() else { return };
+        self.env.needs_changed();
+        if self.rest.as_ref().is_some_and(|r| r.owner == Target::Popover(popover.id)) {
             self.end_rest();
         }
     }
@@ -491,6 +504,7 @@ impl Inner {
         let Some(popover) = &mut self.popover else { return };
         let Some(bar) = self.bars.iter().find(|b| b.id == popover.bar) else {
             self.popover = None;
+            self.env.needs_changed();
             return;
         };
         if let Some(key) = &popover.anchor_item {

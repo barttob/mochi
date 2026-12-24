@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use mochi_core::drag::{Carried, Effect};
 use mochi_core::events::{PocketItem, PocketKind, PocketState};
 
-use super::copies;
+use crate::copies;
 
 /// The pocket there always is.
 const DEFAULT_NAME: &str = "Pocket";

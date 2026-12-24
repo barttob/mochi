@@ -1175,7 +1175,8 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 
 # Bits for left, centre and right:
 #   window  clock  system  power  status  tasks  tray  pings  launcher  desktops  snap  ai
-#   media  calendar  weather  todo  timers  world  clipboard  pocket   (also the Blob's tabs; so is home, only there)
+#   media  calendar  weather  todo  notes  timers  world  clipboard  pocket  capture  wallpapers  mirror
+#   (these are also the Blob's tabs; so is home, only there)
 #   and "blob", the Blob's place, in one zone. Add your own with type = "custom" (end of this file).
 # [bar.main]
 # edge = "top"                  # top | bottom | left | right
@@ -1359,6 +1360,22 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 
 # [bit.world]                   # add "world" to a Bar zone or to the Blob's bits
 # places = ["London", "New York", "Tokyo"]   # or { name = "Ana", zone = "Lisbon" }
+
+# [bit.notes]                   # add "notes" to a Bar zone or to the Blob's bits
+# folder = 'C:\Users\Ana\Notes' # .md and .txt files, such as an Obsidian vault; left out, Mochi keeps them itself
+
+# [bit.capture]                 # screenshots; add "capture" to a Bar zone or to the Blob's bits
+# folder = 'D:\Screenshots'     # left out, Windows' own Screenshots folder
+# copy = true                   # put each picture on the clipboard too
+
+# [bit.wallpapers]              # add "wallpapers" to a Bar zone or to the Blob's bits
+# folder = 'D:\Wallpapers'      # and the folders in it; left out, the pictures that come with Windows
+# every = "24h"                 # a new one this often, at least 1m; left out, only when you ask
+# shuffle = false               # true picks any, false goes by name
+
+# [bit.mirror]                  # add "mirror" to a Bar zone or to the Blob's bits; the camera is on while it is open
+# camera = "Logitech"           # part of the camera's name; left out, the first one
+# flip = true                   # false shows you as others see you
 
 # [bit.timers]
 # focus = "25m"                 # each 1m to 4h

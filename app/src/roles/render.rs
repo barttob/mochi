@@ -150,6 +150,7 @@ fn pages(kind: &Kind) -> &'static [&'static str] {
     match kind.name {
         "status" => &mochi_bits::status::PAGES,
         "pings" => &mochi_bits::pings::PAGES,
+        "notes" => &["note"],
         _ => &[],
     }
 }
@@ -158,8 +159,19 @@ fn pages(kind: &Kind) -> &'static [&'static str] {
 /// look.
 pub fn sample_look(kind: &Kind, open: bool, page: Option<&str>, theme: &Theme, measure: &dyn Measure) -> Option<Laid> {
     let mut bit = sample_bit(kind, Options::new())?;
-    if let Some(page) = page {
-        bit.command("page", Some(page)).then_some(())?;
+    match page {
+        // A note opens through its service.
+        Some("note") => {
+            use mochi_core::events::Event;
+            for event in (kind.sample)() {
+                if let Event::Notes(mut state) = event {
+                    state.shown = state.notes.first().map(|note| note.id);
+                    bit.update(&Event::Notes(state));
+                }
+            }
+        }
+        Some(page) => bit.command("page", Some(page)).then_some(())?,
+        None => {}
     }
     let node = if open { bit.open()? } else { bit.closed() };
     Some(layout(&node, MAX_WIDTH, theme, measure))
@@ -171,7 +183,8 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
     let mut media_options = Options::new();
     media_options.insert("lyrics".into(), true.into());
     let media = sample_bit(&mochi_bits::media::KIND, media_options).expect("media");
-    let others = ["calendar", "weather", "todo", "timers", "world", "clipboard", "pocket", "pings"].map(|name| {
+    let names = ["calendar", "weather", "todo", "timers", "world", "clipboard", "pocket", "pings"];
+    let others = names.map(|name| {
         let kind = mochi_bits::resolve::kind(name).expect("a kind");
         (name.to_string(), sample_bit(kind, Options::new()).expect("a Bit"))
     });
@@ -179,7 +192,8 @@ pub fn blob_looks(theme: &Theme, measure: &dyn Measure) -> Vec<(&'static str, Mo
     let cards = media.glance().into_iter().map(|card| ("media".to_string(), card));
     let cards = cards.chain(others.iter().flat_map(|(id, bit)| bit.glance().into_iter().map(|c| (id.clone(), c))));
     let every: Vec<_> = cards.collect();
-    let usual = every.iter().filter(|(id, _)| !matches!(id.as_str(), "weather" | "todo" | "world")).cloned();
+    let usual = ["media", "calendar", "timers", "clipboard", "pocket", "pings"];
+    let usual = every.iter().filter(|(id, _)| usual.contains(&id.as_str())).cloned();
     let header = || home.open().expect("an open look");
     let overview = mochi_bits::home::with_cards(header(), usual);
     let everything = mochi_bits::home::with_cards(header(), every.iter().cloned());

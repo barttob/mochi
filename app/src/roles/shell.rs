@@ -859,6 +859,15 @@ impl Controller {
             _ if let Some(parsed) = mochi_core::todo::service_command(name, arg) => {
                 return self.to_service(|n| *n == Need::Todos, parsed?);
             }
+            _ if let Some(parsed) = mochi_core::notes::service_command(name, arg) => {
+                return self.to_service(|n| matches!(n, Need::Notes { .. }), parsed?);
+            }
+            _ if let Some(parsed) = mochi_core::pictures::capture_command(name, arg) => {
+                return self.to_service(|n| matches!(n, Need::Captures { .. }), parsed?);
+            }
+            _ if let Some(parsed) = mochi_core::pictures::wallpaper_command(name, arg) => {
+                return self.to_service(|n| matches!(n, Need::Wallpapers { .. }), parsed?);
+            }
             _ if name.starts_with("pocket.") => {
                 return self.to_service(|n| *n == Need::Pocket, pocket_command(name, arg)?);
             }

@@ -24,6 +24,8 @@ use windows::core::{PCWSTR, w};
 
 /// Windows' number for UTF-16 text on the clipboard.
 const CF_UNICODETEXT: u32 = 13;
+/// Windows' number for a picture: a `BITMAPINFOHEADER` and its pixels.
+const CF_DIB: u32 = 8;
 const CLASS: PCWSTR = w!("MochiClipboardWatcher");
 /// Other apps hold the clipboard open for a moment; opening it is tried this often, this far apart.
 const OPEN_TRIES: u32 = 4;
@@ -208,6 +210,22 @@ pub fn put_text(owner: &crate::window::Window, text: &str) -> crate::Result<()> 
     // SAFETY: the clipboard is open for `owner`.
     unsafe { EmptyClipboard() }?;
     put(CF_UNICODETEXT, bytes)
+}
+
+/// Puts a picture on the clipboard, as `CF_DIB` lays it out. The clipboard needs a window of the calling thread, so
+/// it gets one for the moment.
+pub(crate) fn put_picture(dib: &[u8]) -> crate::Result<()> {
+    use crate::window::{Window, WindowKind, WindowSpec};
+    let spec = WindowSpec { title: "Mochi clipboard", kind: WindowKind::Hidden, rect: Default::default() };
+    let owner = Window::create(&spec, |_, _| {})?;
+    let written = (|| {
+        let _open = Opened::new(owner.hwnd())?;
+        // SAFETY: the clipboard is open for `owner`.
+        unsafe { EmptyClipboard() }?;
+        put(CF_DIB, dib)
+    })();
+    owner.destroy();
+    written
 }
 
 /// Encrypts `data` for the current user (DPAPI); only this user on this machine can decrypt it.

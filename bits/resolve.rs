@@ -71,10 +71,14 @@ pub fn resolve(config: &Config, text: &str, locale: &LocaleNames) -> Result<BTre
             "clipboard" => "keep, secrets and save",
             "pings" => "keep and save",
             "tasks" => "numbers and progress",
+            "notes" => "folder",
+            "capture" => "folder and copy",
+            "wallpapers" => "folder, every and shuffle",
+            "mirror" => "camera and flip",
             _ => return Ok(()),
         };
         if placed().any(|id| id.get_ref() == &spec.id) {
-            let needs = bit.needs();
+            let needs = [bit.needs(), bit.open_needs()].concat();
             if let Some((other, first)) = shared.get(spec.kind.name) {
                 if first != &needs {
                     return Err(at(format!(

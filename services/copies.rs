@@ -1,4 +1,4 @@
-//! Files Pocket saves itself in its own folder, under safe names that never replace anything already there.
+//! Files Mochi makes (Pocket's copies, notes, screenshots), under safe names that never replace anything there.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -13,7 +13,7 @@ const RESERVED: &str = r#"<>:"/\|?*"#;
 
 /// Saves `bytes` in `folder` (created if missing) under `name` made safe, adding ` (2)`, ` (3)`, ... before the
 /// extension while a file of that name exists. Returns the new file's path.
-pub(super) fn save(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+pub(crate) fn save(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     fs::create_dir_all(folder)?;
     let name = safe_name(name, bytes);
     let (stem, extension) = split(&name);
@@ -27,7 +27,7 @@ pub(super) fn save(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBu
         };
         if let Err(error) = file.write_all(bytes) {
             drop(file);
-            // Created a moment ago by this call, so it is Pocket's own to delete.
+            // Created a moment ago by this call, so it is Mochi's own to delete.
             let _ = fs::remove_file(&path);
             return Err(error);
         }
@@ -37,13 +37,13 @@ pub(super) fn save(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBu
 }
 
 /// Whether `path` is a file directly inside Pocket's `folder`: the only place it may delete anything.
-pub(super) fn is_own(folder: &Path, path: &Path) -> bool {
+pub(crate) fn is_own(folder: &Path, path: &Path) -> bool {
     path.file_name().is_some() && path.parent() == Some(folder)
 }
 
 /// `name` as a file name Windows takes: no separators, reserved or control characters, no trailing dots or spaces,
 /// no device names, not empty; with an extension from the bytes' signature when it has none.
-pub(super) fn safe_name(name: &str, bytes: &[u8]) -> String {
+fn safe_name(name: &str, bytes: &[u8]) -> String {
     let cleaned: String = name.chars().map(|c| if c.is_control() || RESERVED.contains(c) { '_' } else { c }).collect();
     let cleaned = cleaned.trim().trim_end_matches(['.', ' ']);
     let mut name = if cleaned.is_empty() { FALLBACK.to_string() } else { cleaned.to_string() };

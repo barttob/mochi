@@ -495,6 +495,86 @@ pub struct Todo {
     pub done: bool,
 }
 
+/// A note: a text file of the user's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    /// Stable while Mochi runs; the argument of `notes.*` commands.
+    pub id: u64,
+    /// Its file's name without the extension.
+    pub title: String,
+    pub path: String,
+    /// What is in it, or how it starts when it is long.
+    pub text: String,
+    /// The file has more than `text`.
+    pub cut: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NotesState {
+    /// The one changed last first.
+    pub notes: Vec<Note>,
+    /// The id of the note open in the Notes Bit, which `notes.append` adds to.
+    pub shown: Option<u64>,
+    /// Why the last change, or reading the folder, did not work.
+    pub problem: Option<String>,
+}
+
+/// A picture file, with a small square of it once read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PictureFile {
+    pub path: String,
+    /// Its name without the extension.
+    pub name: String,
+    pub picture: Option<Picture>,
+}
+
+/// What to take a picture of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureKind {
+    /// A part of the screen chosen in Windows' snipping tool.
+    Region,
+    /// The window in front.
+    Window,
+    /// The screen under the pointer.
+    Screen,
+    /// A video, made with Windows' snipping tool.
+    Record,
+}
+
+/// The screenshots taken last.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CapturesState {
+    pub folder: String,
+    /// The newest first.
+    pub shots: Vec<PictureFile>,
+}
+
+/// The pictures to choose a wallpaper from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WallpapersState {
+    pub folder: String,
+    /// How many there are.
+    pub count: usize,
+    /// The page of them shown, from 0, and how many pages there are.
+    pub page: usize,
+    pub pages: usize,
+    pub shown: Vec<PictureFile>,
+    /// The full path of the wallpaper now.
+    pub current: Option<String>,
+    pub problem: Option<String>,
+}
+
+/// What the camera shows, or why it shows nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MirrorNews {
+    Frame(Picture),
+    /// There is no such camera.
+    Missing,
+    /// Windows' privacy settings keep Mochi from the camera.
+    Denied,
+    Failed(String),
+}
+
 /// What a pocket item is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PocketKind {
@@ -1036,6 +1116,17 @@ pub enum Need {
     Reminders,
     /// `Event::Todos` at start and whenever the to-do list changes.
     Todos,
+    /// `Event::Notes` at start and whenever the notes change. `folder` is where they are, "" for Mochi's own.
+    Notes { folder: String },
+    /// `Event::Captures` for `Refresh` and after each capture, and `Event::Captured` for how one went. `folder` is
+    /// where they are kept, "" for Windows' Screenshots; `copy` puts each on the clipboard too.
+    Captures { folder: String, copy: bool },
+    /// `Event::Wallpapers` for `Refresh` and whenever the page or the wallpaper changes. Shows the next picture of
+    /// `folder` ("" for those that come with Windows) every `every_s` seconds (0: never), or any with `shuffle`.
+    Wallpapers { folder: String, every_s: u32, shuffle: bool },
+    /// `Event::Mirror` about 15 times a second: the camera is on exactly while this is needed. `camera` is part of
+    /// its name, "" for the first one; `flip` shows it as a mirror does.
+    Mirror { camera: String, flip: bool },
     /// `Event::Zones` once, for these Windows time zone keys, with their clock changes in the year to come.
     Zones(Vec<String>),
     /// `Event::Pocket` at start and whenever a pocket changes.
@@ -1111,6 +1202,27 @@ pub enum ServiceCommand {
     TodoRemove(u64),
     /// Forget every to-do that is done.
     TodoClear,
+    /// Write a new note.
+    NoteNew(String),
+    /// Add a line to the note shown.
+    NoteAppend(String),
+    /// Show a note in the Notes Bit, or the list.
+    NoteShow(Option<u64>),
+    /// Open a note in the program for its kind of file.
+    NoteEdit(u64),
+    /// Move a note to the Recycle Bin.
+    NoteRemove(u64),
+    /// Take a picture of the screen after this many seconds.
+    Capture {
+        kind: CaptureKind,
+        wait: u8,
+    },
+    /// Make the picture at this path the wallpaper.
+    WallpaperSet(String),
+    /// Go this many pictures on from the wallpaper (back below zero).
+    WallpaperStep(isize),
+    /// Show this page of pictures, from 0.
+    WallpaperPage(usize),
     /// Put things in the pocket shown. Text that is one web address or the full path of an existing file becomes
     /// a link or a file; data is saved as a file of Pocket's own.
     PocketAdd(Vec<Carried>),
@@ -1290,6 +1402,13 @@ pub enum Event {
     Reminders(Vec<Reminder>),
     /// Every to-do, in the order added.
     Todos(Vec<Todo>),
+    Notes(NotesState),
+    Captures(CapturesState),
+    /// A screenshot was saved, or why not; news, not state.
+    Captured(Result<PictureFile, String>),
+    Wallpapers(WallpapersState),
+    /// What the camera shows; never kept, so no old picture of anyone comes back.
+    Mirror(MirrorNews),
     /// The zones one `Need::Zones` asked for.
     Zones(Vec<crate::time::ZoneOffsets>),
     Pocket(PocketState),
@@ -1340,6 +1459,9 @@ impl Event {
             Event::Clipboard(_) => "clipboard".into(),
             Event::Reminders(_) => "reminders".into(),
             Event::Todos(_) => "todos".into(),
+            Event::Notes(_) => "notes".into(),
+            Event::Captures(_) => "captures".into(),
+            Event::Wallpapers(_) => "wallpapers".into(),
             Event::Zones(zones) => zones.iter().fold("zones".to_string(), |key, zone| format!("{key}:{}", zone.zone)),
             Event::Pocket(_) => "pocket".into(),
             Event::Tasks(_) => "tasks".into(),
@@ -1352,6 +1474,8 @@ impl Event {
             Event::Desktops(_) => "desktops".into(),
             Event::Workspaces(_) => "workspaces".into(),
             Event::JumpList(_)
+            | Event::Captured(_)
+            | Event::Mirror(_)
             | Event::Puff(_)
             | Event::Pop(_)
             | Event::Flip(_)

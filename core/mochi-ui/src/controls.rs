@@ -289,6 +289,8 @@ pub fn keeps_open(action: &Action) -> bool {
                 || name.starts_with("pop.")
                 || name.starts_with("box.")
                 || name.starts_with("spread.")
+                || name.starts_with("capture.")
+                || name == "notes.edit"
                 || name == "snap.open"
                 || name == "clipboard.copy"
                 || name == "pocket.copy"
