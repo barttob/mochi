@@ -31,7 +31,17 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        shell: pwsh
+        # Names what failed on the run's page, which needs no sign-in to read; the log does.
+        run: |
+          cargo test --workspace --no-fail-fast 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lines
+          if ($LASTEXITCODE -ne 0) {
+            $failed = $lines | Select-String -Pattern ' panicked at ', '^error' -CaseSensitive -Context 0, 6 |
+              ForEach-Object { @($_.Line) + $_.Context.PostContext }
+            $text = ($failed -join "`n").Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            "::error title=Tests failed::$text"
+            exit 1
+          }
       - name: Version
         id: version
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
