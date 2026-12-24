@@ -206,7 +206,7 @@ mod tests {
         assert!(open.actions().contains(&Action::command("bit.clock.today")));
         assert!(matches!(cells[7], Node::Spacer(_)));
         let today = cells.iter().find(|c| c.texts() == ["5"]).unwrap();
-        assert!(matches!(today, Node::Group { style: mochi_ui::node::GroupStyle::Tile(mochi_ui::Tone::Accent), .. }));
+        assert!(matches!(today, Node::Group { style: mochi_ui::node::GroupStyle::Filled, .. }));
         bit.command("next_month", None);
         let next = bit.open().unwrap();
         assert!(crate::month::cells(&next).iter().all(|c| !matches!(c, Node::Group { .. })));

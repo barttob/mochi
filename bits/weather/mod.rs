@@ -206,6 +206,16 @@ mod tests {
     }
 
     #[test]
+    fn a_new_copy_catches_up_in_any_order() {
+        let [place, forecast] = &sample()[..] else { panic!("two answers") };
+        for known in [[place, forecast], [forecast, place]] {
+            let mut bit = bit("place = \"Krakow\"");
+            crate::catch_up(bit.as_mut(), known.into_iter());
+            assert_eq!(bit.closed().texts()[1], "3°");
+        }
+    }
+
+    #[test]
     fn coordinates_need_no_search_and_units_change_the_question() {
         let celsius = bit("place = \"50.06, 19.94\"");
         assert!(asks(celsius.as_ref())[0].contains("latitude=50.06&longitude=19.94"));

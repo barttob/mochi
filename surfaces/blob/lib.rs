@@ -382,9 +382,7 @@ impl Inner {
             let Some(spec) = specs.get(id.get_ref()) else { continue };
             match spec.create(&self.locale) {
                 Ok(mut bit) => {
-                    for event in self.latest.values() {
-                        bit.update(event);
-                    }
+                    mochi_bits::catch_up(bit.as_mut(), self.latest.values());
                     // What happened before the Bit existed is not news.
                     bit.take_peek();
                     let tab = blob.bits.iter().any(|b| b == id);

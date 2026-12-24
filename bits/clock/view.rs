@@ -52,8 +52,14 @@ pub fn calendar(id: &str, shown: (u16, u8), now: LocalTime, clock: String, date:
     let grid = crate::month::grid(id, shown.0, shown.1, locale, |day| {
         let text = Node::text(day.to_string());
         if shown == (now.year, now.month) && day == now.day {
-            let face = lane(26.0, text.tone(Tone::Accent).bold().into(), Align::Centre);
-            Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(face) }
+            // Filled, as the chosen day is in the Calendar Bit: with some colours an accent tint is fainter than the
+            // days around it.
+            let face = Node::Column {
+                children: vec![Node::Spacer(6.0), lane(38.0, text.bold().into(), Align::Centre), Node::Spacer(6.0)],
+                gap: Some(0.0),
+                align: Align::Centre,
+            };
+            Node::Group { style: GroupStyle::Filled, content: Box::new(face) }
         } else {
             // Reserve the same row height even in months with no highlighted date.
             Node::Column {

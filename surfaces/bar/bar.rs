@@ -2,6 +2,7 @@
 //! dragging items to reorder them, and the gap it keeps for the Blob.
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use mochi_bits::resolve::{Overrides, Spec};
 use mochi_bits::{Bit, Click};
@@ -490,6 +491,17 @@ impl Bar {
             self.layout(env, theme);
         }
         changed
+    }
+
+    /// Gives new Bits the last state of everything (see `mochi_bits::catch_up`).
+    pub fn catch_up(&mut self, env: &Env, theme: &Theme, known: &HashMap<String, Event>) {
+        for pill in &mut self.pills {
+            if let PillKind::Bit { bit, .. } = &mut pill.kind {
+                mochi_bits::catch_up(bit.as_mut(), known.values());
+                pill.dirty = true;
+            }
+        }
+        self.layout(env, theme);
     }
 
     /// Hands `bit.<id>.<name>` to Bit `id`; returns whether this Bar has that Bit.

@@ -83,6 +83,20 @@ impl Tile {
     }
 }
 
+/// Gives a new Bit the last state of everything, in no particular order. A Bit may take one answer only after another
+/// (Weather finds the place, then takes its forecast), so it hears them again until it asks for nothing new.
+pub fn catch_up<'a>(bit: &mut dyn Bit, known: impl Iterator<Item = &'a Event> + Clone) {
+    loop {
+        let asked = bit.needs();
+        known.clone().for_each(|event| {
+            bit.update(event);
+        });
+        if bit.needs() == asked {
+            return;
+        }
+    }
+}
+
 /// A widget. Bits hold only plain data and never call Windows: services feed them `Event`s, and the host turns
 /// their `Node`s into pixels and their `Action`s into effects.
 pub trait Bit: Send {

@@ -344,9 +344,7 @@ impl Inner {
                     &self.locale,
                 ) {
                     Ok(mut bar) => {
-                        for event in self.latest.values() {
-                            bar.event(&self.env, &self.theme, event);
-                        }
+                        bar.catch_up(&self.env, &self.theme, &self.latest);
                         bar.set_notice(&self.env, &self.theme, self.notice.as_deref());
                         self.bars.push(bar);
                     }
