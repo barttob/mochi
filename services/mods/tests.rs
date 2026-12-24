@@ -217,9 +217,10 @@ fn act(service: &Mod, input: Input) {
 fn shows_a_mod_and_passes_on_what_the_user_does() {
     let stage = Stage::new("talks", "talks");
     let (service, seen) = stage.start();
-    let first = seen.closed("start 1 {\"a\":1}");
-    assert_eq!((first.title.as_str(), &first.status), ("Stand-in", &Status::Running));
-    let state = seen.state("an open look", |state| state.looks.open.is_some());
+    // Looks sent close together may show as one.
+    let state = seen.state("both looks", |state| state.looks.open.is_some());
+    assert_eq!(closed(&state), "start 1 {\"a\":1}");
+    assert_eq!((state.title.as_str(), &state.status), ("Stand-in", &Status::Running));
     assert_eq!(state.controls["i"].value, Value::Text(String::new()));
 
     act(&service, Input::Opened(true));
