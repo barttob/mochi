@@ -38,10 +38,12 @@ use mochi_snap::Snap;
 use mochi_spread::Spread;
 use mochi_windows::composition::{self, Compositor};
 use mochi_windows::paint::Painter;
+use mochi_windows::registry::KeyWatch;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{self, Waker, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{
     clipboard, colours, desktops, hotkey, keyboard, locale, monitors, power, process, shell, system, taskbar, tasks,
+    wallpaper,
 };
 
 use crate::args::ShellOptions;
@@ -83,8 +85,10 @@ struct Controller {
     /// Hands results of background work (update checks) back to this thread as events.
     sink: mochi_services::Sink,
     events: Receiver<Event>,
-    wallpaper_tx: Sender<[Rgba; 2]>,
-    wallpaper_rx: Receiver<[Rgba; 2]>,
+    wallpaper_tx: Sender<Option<[Rgba; 2]>>,
+    wallpaper_rx: Receiver<Option<[Rgba; 2]>>,
+    /// Hears of a new wallpaper while its colours are used.
+    wallpaper_watch: Option<KeyWatch>,
     config_path: PathBuf,
     config: Option<Config>,
     /// The mochi.toml text last applied, to skip saves that change nothing.
@@ -180,6 +184,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         events,
         wallpaper_tx,
         wallpaper_rx,
+        wallpaper_watch: None,
         config_path,
         config: None,
         applied_text: None,
@@ -312,7 +317,7 @@ impl Controller {
                 }
             }
             while let Ok(colours) = self.wallpaper_rx.try_recv() {
-                self.system.wallpaper = Some(colours);
+                self.system.wallpaper = colours;
                 self.retheme(false);
             }
             let mut outgoing = self.host.take_outgoing();
@@ -554,9 +559,7 @@ impl Controller {
     }
 
     fn show(&mut self, config: Config, specs: BTreeMap<String, Spec>) {
-        if config.glaze.colour.get_ref() == "wallpaper" && self.system.wallpaper.is_none() {
-            self.read_wallpaper();
-        }
+        self.follow_wallpaper(config.glaze.colour.get_ref() == "wallpaper");
         self.theme = theme(&config.glaze, &self.system, system::animations_enabled());
         self.register_hotkeys(&config);
         self.blob.apply(&config, &specs, crate::theme::blob(&self.theme, &config), self.locale.clone());
@@ -644,16 +647,25 @@ impl Controller {
         }
     }
 
+    /// Reads the wallpaper's colours now and after every change while they are used.
+    fn follow_wallpaper(&mut self, used: bool) {
+        if !used {
+            self.wallpaper_watch = None;
+            return;
+        }
+        if self.wallpaper_watch.is_some() {
+            return;
+        }
+        let (tx, waker) = (self.wallpaper_tx.clone(), self.window.waker());
+        match wallpaper::watch(move || read_wallpaper(tx.clone(), waker)) {
+            Ok(watch) => self.wallpaper_watch = Some(watch),
+            Err(error) => eprintln!("mochi: cannot follow the wallpaper: {error}"),
+        }
+        self.read_wallpaper();
+    }
+
     fn read_wallpaper(&self) {
-        let tx = self.wallpaper_tx.clone();
-        let waker: Waker = self.window.waker();
-        std::thread::spawn(move || {
-            if let Some(colours) = colours::wallpaper_pixels().and_then(|pixels| dominants(&pixels))
-                && tx.send(colours).is_ok()
-            {
-                waker.wake();
-            }
-        });
+        read_wallpaper(self.wallpaper_tx.clone(), self.window.waker());
     }
 
     fn act(&mut self, action: Action) {
@@ -1053,6 +1065,17 @@ impl Controller {
         }
         Ok(())
     }
+}
+
+/// Sends the wallpaper's colours, None when it is a plain colour, from a thread of its own: reading a large picture
+/// takes a while.
+fn read_wallpaper(tx: Sender<Option<[Rgba; 2]>>, waker: Waker) {
+    std::thread::spawn(move || {
+        let colours = colours::wallpaper_pixels().and_then(|pixels| dominants(&pixels));
+        if tx.send(colours).is_ok() {
+            waker.wake();
+        }
+    });
 }
 
 /// Starts Tune in its own process (a second one only brings the first to the front).

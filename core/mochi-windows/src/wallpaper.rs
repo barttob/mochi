@@ -1,10 +1,13 @@
 //! The desktop's wallpaper: which picture it is, and choosing another for every screen.
 
+use std::cell::RefCell;
+
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper};
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
 use crate::com::Com;
+use crate::registry::KeyWatch;
 
 /// The full path of the wallpaper, of the first screen when they differ; None for a plain colour.
 pub fn current() -> Option<String> {
@@ -16,6 +19,25 @@ pub fn current() -> Option<String> {
     }
     let screen = HSTRING::from(take(unsafe { desktop.GetMonitorDevicePathAt(0) }.ok()?)?);
     take(unsafe { desktop.GetWallpaper(&screen) }.ok()?)
+}
+
+/// Calls back on a thread of its own after the wallpaper changed, whoever changed it. Windows tells windows of some
+/// changes only (`IDesktopWallpaper` sends no `WM_SETTINGCHANGE`), but writes every one to the registry.
+pub fn watch(on_change: impl Fn() + Send + 'static) -> crate::Result<KeyWatch> {
+    // Some programs show a new picture by writing over the file of the last one.
+    let shown = || {
+        let path = current();
+        let written = path.as_ref().and_then(|path| std::fs::metadata(path).ok()?.modified().ok());
+        (path, written)
+    };
+    let last = RefCell::new(shown());
+    KeyWatch::start(r"Control Panel\Desktop", move || {
+        // The key holds other settings too, and changes several times for one wallpaper.
+        let now = shown();
+        if last.replace(now.clone()) != now {
+            on_change();
+        }
+    })
 }
 
 /// Shows the picture at `path` on every screen, placed as Windows' settings say. Windows keeps a copy of its own.
