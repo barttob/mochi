@@ -312,6 +312,12 @@ fn icon(cache: &mut HashMap<String, Option<IconRef>>, source: &IconSource) -> Op
     }
 }
 
+/// Whether a found file is no longer there: Windows' index can name files long after they are deleted. Shares are not
+/// asked, as one that is offline takes seconds to say so.
+fn is_gone(path: &str) -> bool {
+    !path.starts_with(r"\\") && matches!(std::fs::exists(path), Ok(false))
+}
+
 /// The file search worker: waits for typing to settle, then asks Everything or Windows' index.
 fn search_files(jobs: Inbox<FileJob>, mode: PopFiles, back: Poster<Message>) {
     loop {
@@ -335,7 +341,8 @@ fn search_files(jobs: Inbox<FileJob>, mode: PopFiles, back: Poster<Message>) {
             PopFiles::Everything => everything(),
             PopFiles::Off => continue,
         };
-        let found = found.map_err(|error| eprintln!("mochi: pop: file search: {error}")).unwrap_or_default();
+        let mut found = found.map_err(|error| eprintln!("mochi: pop: file search: {error}")).unwrap_or_default();
+        found.retain(|file| !is_gone(&file.path));
         back.post(Message::Files { seq: job.seq, found });
     }
 }
@@ -344,6 +351,14 @@ fn search_files(jobs: Inbox<FileJob>, mode: PopFiles, back: Poster<Message>) {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn only_files_known_to_be_deleted_are_gone() {
+        let here = std::env::current_exe().unwrap();
+        assert!(!is_gone(here.to_str().unwrap()));
+        assert!(is_gone(here.with_file_name("no such file").to_str().unwrap()));
+        assert!(!is_gone(r"\\no-such-server\share\file.txt"));
+    }
 
     #[test]
     fn answers_each_query_with_its_seq() {
