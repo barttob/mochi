@@ -3,6 +3,8 @@
 use mochi_core::time::{self, LocalTime, LocaleNames};
 use mochi_core::when;
 
+use crate::clock::logic::short_time;
+
 pub const DAY: i64 = 86_400;
 
 /// A date as (year, month, day).
@@ -19,10 +21,6 @@ pub fn parse_day(text: &str) -> Option<Date> {
 
 pub fn format_day((year, month, day): Date) -> String {
     format!("{year:04}-{month:02}-{day:02}")
-}
-
-pub fn clock(t: &LocalTime) -> String {
-    format!("{:02}:{:02}", t.hour, t.minute)
 }
 
 /// Midnight starting `date`, on `now`'s clock.
@@ -81,7 +79,7 @@ pub fn link_label(url: &str) -> &'static str {
 /// not this one).
 pub fn describe(at: &LocalTime, now: &LocalTime, locale: &LocaleNames) -> String {
     let days = at.start_of_day().epoch_seconds().div_euclid(DAY) - now.start_of_day().epoch_seconds().div_euclid(DAY);
-    let clock = clock(at);
+    let clock = short_time(at, locale);
     let weekday = usize::from(at.weekday % 7);
     match days {
         0 => format!("Today {clock}"),
@@ -120,6 +118,8 @@ mod tests {
         assert_eq!(describe(&at("2026-12-24T09:00"), &now, &locale), "Thu 24 Dec 09:00");
         assert_eq!(describe(&at("2027-01-01T00:00"), &now, &locale), "Fri 1 Jan 2027 00:00");
         assert_eq!(preview("call Ana tomorrow 5pm", &now, &locale), ("Tomorrow 17:00 · call Ana".into(), true));
+        let american = LocaleNames { short_time: "h:mm tt".into(), ..LocaleNames::english() };
+        assert_eq!(describe(&at("2026-12-16T17:00"), &now, &american), "Today 5:00 PM");
         assert!(!preview("call Ana", &now, &locale).1);
     }
 

@@ -5,7 +5,7 @@ mod logic;
 mod view;
 
 use mochi_core::events::{ClipEntry, Event, Need};
-use mochi_core::time::LocalTime;
+use mochi_core::time::{LocalTime, LocaleNames};
 use mochi_ui::{Node, glyph};
 
 use crate::bit::{Bit, BitContext, Glance, Kind, Tile};
@@ -41,6 +41,7 @@ fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionErr
     let config = config::Config::read(options)?;
     Ok(Box::new(Clipboard {
         id: ctx.id.to_string(),
+        locale: ctx.locale.clone(),
         config,
         entries: Vec::new(),
         search: String::new(),
@@ -50,6 +51,7 @@ fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionErr
 
 struct Clipboard {
     id: String,
+    locale: LocaleNames,
     config: config::Config,
     /// Newest first, as the service sends them.
     entries: Vec<ClipEntry>,
@@ -86,7 +88,7 @@ impl Bit for Clipboard {
     }
 
     fn open(&self) -> Option<Node> {
-        Some(view::open(&self.id, &self.search, &self.entries, &self.page))
+        Some(view::open(&self.id, &self.search, &self.entries, &self.page, &self.locale))
     }
 
     fn glance(&self) -> Vec<Glance> {

@@ -2,17 +2,19 @@
 
 use mochi_core::command::{Action, Invocation};
 use mochi_core::events::ClipEntry;
+use mochi_core::time::LocaleNames;
 use mochi_glaze::TextSize;
 use mochi_ui::node::GroupStyle;
 use mochi_ui::{Align, Node, Tone, glyph};
 
 use super::logic;
+use crate::clock::logic::short_time;
 use crate::lane;
 
 const WIDTH: f32 = 380.0;
 const INNER: f32 = WIDTH - 20.0;
 /// Leave room for the type icon, timestamp and both trailing buttons in a Bar popover.
-const PREVIEW: f32 = INNER - 160.0;
+const PREVIEW: f32 = INNER - 180.0;
 
 /// What a secret shows instead of its text.
 pub const HIDDEN: &str = "••••••••";
@@ -26,7 +28,7 @@ fn emblem(icon: char) -> Node {
     Node::Group { style: GroupStyle::Tile(Tone::Accent), content }
 }
 
-pub fn open(id: &str, search: &str, entries: &[ClipEntry], page: &crate::pages::Page) -> Node {
+pub fn open(id: &str, search: &str, entries: &[ClipEntry], page: &crate::pages::Page, locale: &LocaleNames) -> Node {
     let matches = logic::shown(entries, search);
     let searching = !search.trim().is_empty();
     let can_clear = !searching && matches.last().is_some_and(|entry| !entry.pinned);
@@ -65,10 +67,16 @@ pub fn open(id: &str, search: &str, entries: &[ClipEntry], page: &crate::pages::
         let compact = shown.len() >= 11 || navigation.is_some();
         let mut sections = Vec::with_capacity(2);
         if split > 0 {
-            sections.push(section("Pinned", &shown[..split], Tone::Accent, compact));
+            sections.push(section("Pinned", &shown[..split], Tone::Accent, compact, locale));
         }
         if split < shown.len() {
-            sections.push(section(if searching { "Matches" } else { "Recent" }, &shown[split..], Tone::Muted, compact));
+            sections.push(section(
+                if searching { "Matches" } else { "Recent" },
+                &shown[split..],
+                Tone::Muted,
+                compact,
+                locale,
+            ));
         }
         children.push(Node::card(Node::Column { children: sections, gap: Some(8.0), align: Align::Start }));
         children.extend(navigation.map(|nav| lane(WIDTH, nav, Align::Centre)));
@@ -76,19 +84,19 @@ pub fn open(id: &str, search: &str, entries: &[ClipEntry], page: &crate::pages::
     Node::Column { children, gap: Some(8.0), align: Align::Start }
 }
 
-fn section(title: &str, entries: &[&ClipEntry], tone: Tone, compact: bool) -> Node {
+fn section(title: &str, entries: &[&ClipEntry], tone: Tone, compact: bool, locale: &LocaleNames) -> Node {
     let mut rows = Vec::with_capacity(entries.len() + 1);
     let heading = Node::text(title).size(TextSize::Caption).tone(tone).bold().into();
     rows.push(lane(INNER, heading, Align::Start));
-    rows.extend(entries.iter().copied().map(row));
+    rows.extend(entries.iter().copied().map(|entry| row(entry, locale)));
     Node::Column { children: rows, gap: Some(if compact { 0.0 } else { 4.0 }), align: Align::Start }
 }
 
-fn row(entry: &ClipEntry) -> Node {
+fn row(entry: &ClipEntry, locale: &LocaleNames) -> Node {
     let command = |name: &str| Action::Command(Invocation::with_arg(name, entry.id.to_string()));
     let (pin, pin_label, pin_command) =
         if entry.pinned { (glyph::UNPIN, "Unpin", "clipboard.unpin") } else { (glyph::PIN, "Pin", "clipboard.pin") };
-    let time = Node::text(logic::time(&entry.copied)).size(TextSize::Caption).tone(Tone::Muted).into();
+    let time = Node::text(short_time(&entry.copied, locale)).size(TextSize::Caption).tone(Tone::Muted).into();
     let (icon, line, label) = if entry.secret {
         (glyph::LOCK, HIDDEN, "Copy hidden entry".to_string())
     } else {

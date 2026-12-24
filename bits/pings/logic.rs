@@ -4,7 +4,9 @@ use std::collections::HashSet;
 
 use mochi_core::events::{Ping, PingRule};
 use mochi_core::pings::QuietHours;
-use mochi_core::time::LocalTime;
+use mochi_core::time::{LocalTime, LocaleNames};
+
+use crate::clock::logic::short_time;
 
 /// Most notifications an app's group shows before `N more`, unless expanded.
 pub const GROUP_ROWS: usize = 3;
@@ -115,14 +117,14 @@ pub fn arrival<'a>(
     fresh
 }
 
-/// `HH:mm` on the day of `now`, else `17 Dec HH:mm`; `months` are the locale's short month names.
-pub fn when(at: &LocalTime, now: Option<&LocalTime>, months: &[String; 12]) -> String {
-    let time = format!("{:02}:{:02}", at.hour, at.minute);
+/// The time on the day of `now`, else `17 Dec` and the time.
+pub fn when(at: &LocalTime, now: Option<&LocalTime>, locale: &LocaleNames) -> String {
+    let time = short_time(at, locale);
     let today = now.is_none_or(|now| (now.year, now.month, now.day) == (at.year, at.month, at.day));
     if today {
         return time;
     }
-    let month = months.get(usize::from(at.month).wrapping_sub(1)).map_or("", String::as_str);
+    let month = locale.months_short.get(usize::from(at.month).wrapping_sub(1)).map_or("", String::as_str);
     format!("{} {month} {time}", at.day)
 }
 
@@ -223,12 +225,12 @@ mod tests {
 
     #[test]
     fn times_read_short() {
-        let months = mochi_core::time::LocaleNames::english().months_short;
+        let locale = LocaleNames::english();
         let at = LocalTime { year: 2026, month: 12, day: 17, hour: 9, minute: 5, ..LocalTime::default() };
-        assert_eq!(when(&at, Some(&at), &months), "09:05");
-        assert_eq!(when(&at, None, &months), "09:05");
+        assert_eq!(when(&at, Some(&at), &locale), "09:05");
+        assert_eq!(when(&at, None, &locale), "09:05");
         let later = LocalTime { day: 19, ..at };
-        assert_eq!(when(&at, Some(&later), &months), "17 Dec 09:05");
+        assert_eq!(when(&at, Some(&later), &locale), "17 Dec 09:05");
         assert_eq!(first_line("\n  first \nsecond"), "first");
     }
 }

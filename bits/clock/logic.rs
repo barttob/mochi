@@ -53,6 +53,11 @@ pub fn uses_seconds(pieces: &[Piece]) -> bool {
     pieces.iter().any(|p| matches!(p, Piece::Field('s', _)))
 }
 
+/// The time of day as Windows is set to write it: `17:05` or `5:05 PM`.
+pub fn short_time(time: &LocalTime, locale: &LocaleNames) -> String {
+    render(&parse(&locale.short_time), time, locale)
+}
+
 /// Writes a time with a parsed picture. AM/PM designators are English: the locale does not carry them.
 pub fn render(pieces: &[Piece], time: &LocalTime, locale: &LocaleNames) -> String {
     let mut out = String::new();

@@ -13,6 +13,7 @@ use mochi_core::time::{LocalTime, LocaleNames};
 use mochi_ui::Node;
 
 use crate::bit::{Activity, Bit, BitContext, Click, Glance, Kind, Level, Response};
+use crate::clock::logic::short_time;
 use crate::options::{OptionError, Options};
 use config::Config;
 use logic::{DAY, Date};
@@ -232,7 +233,7 @@ impl Calendar {
             let (order, time) = match event.all_day() {
                 true => (i64::MIN, "All day".to_string()),
                 false if from < start => (start, "…".to_string()),
-                false => (from, logic::clock(&item.start)),
+                false => (from, short_time(&item.start, &self.locale)),
             };
             let button = event.link().map(|url| EntryButton::Link(logic::link_label(url), url.to_string()));
             let text = if event.summary.is_empty() { "(no title)".to_string() } else { event.summary.clone() };
@@ -241,7 +242,7 @@ impl Calendar {
         for reminder in &self.reminders {
             if logic::date_of(&reminder.at) == day {
                 let entry = Entry {
-                    time: logic::clock(&reminder.at),
+                    time: short_time(&reminder.at, &self.locale),
                     text: reminder.text.clone(),
                     button: Some(EntryButton::Remove(reminder.id)),
                 };
@@ -277,7 +278,7 @@ impl Calendar {
             .chain(reminder)
             .filter(|(at, _)| logic::date_of(at) == today)
             .min_by_key(|(at, _)| at.epoch_seconds())?;
-        Some(format!("{} {text}", logic::clock(&at)))
+        Some(format!("{} {text}", short_time(&at, &self.locale)))
     }
 }
 

@@ -9,6 +9,8 @@ use crate::logic::{Mode, Sourced};
 
 /// Room for the close button, DIPs.
 const CLOSE: f32 = 36.0;
+/// What it is left at least when there are many tabs.
+const CLOSE_LEAST: f32 = 26.0;
 
 /// The configured id routes clicks; the kind supplies the glyph even for renamed Bits.
 pub struct Tab<'a> {
@@ -136,10 +138,9 @@ pub fn open(tabs: &[Tab<'_>], chosen: usize, content: Node, width: f32) -> Node 
         label: "Close Blob".into(),
         filled: false,
     };
-    let header = Node::Row {
-        children: vec![side(width - CLOSE, tabs, Align::Start), side(CLOSE, close, Align::End)],
-        gap: Some(0.0),
-    };
+    // With many tabs or a long name, the tabs go on in a second line instead of pushing the button out.
+    let tabs = Node::LeaveRoom { content: Box::new(side(width - CLOSE, tabs, Align::Start)), room: CLOSE_LEAST };
+    let header = Node::Row { children: vec![tabs, side(CLOSE, close, Align::End)], gap: Some(0.0) };
     Node::Column { children: vec![header, content], gap: Some(12.0), align: Align::Centre }
 }
 

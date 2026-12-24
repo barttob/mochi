@@ -118,6 +118,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
         }
         Node::Row { children, gap } => lay_row(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
         Node::Wrap { children, gap } => lay_wrap(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
+        Node::LeaveRoom { content, room } => lay(content, (max_width - room).max(0.0), ctx),
         Node::Column { children, gap, align } => {
             lay_column(children, gap.unwrap_or(ctx.theme.gap), *align, max_width, ctx)
         }
@@ -693,6 +694,20 @@ pub(crate) mod tests {
         assert_eq!((rects[2].x, rects[2].y), (0.0, 21.0), "the third goes under the first");
         assert_eq!((laid.width, laid.height), (56.0, 38.0));
         assert_eq!(run(&wrap, 500.0).height, 17.0, "one line when there is room");
+    }
+
+    #[test]
+    fn tabs_never_push_out_what_comes_after_them() {
+        let tab = || Node::button(Node::text("abc").into(), "Tab", Action::command("a"));
+        let tabs = Node::Wrap { children: vec![tab(), tab(), tab()], gap: Some(0.0) };
+        let row = |tabs| Node::Row {
+            children: vec![tabs, Node::button(Node::text("x").into(), "Close", Action::command("b"))],
+            gap: Some(0.0),
+        };
+        let one = run(&tab(), 500.0).width;
+        let hits = |node: &Node| run(node, one * 3.0).hits.len();
+        assert_eq!(hits(&row(tabs.clone())), 3, "without room left there is none for the last");
+        assert_eq!(hits(&row(Node::LeaveRoom { content: Box::new(tabs), room: one })), 4);
     }
 
     #[test]

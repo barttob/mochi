@@ -1,7 +1,6 @@
 //! Which clipboard entries the open look shows, and how an entry reads in one row.
 
 use mochi_core::events::ClipEntry;
-use mochi_core::time::LocalTime;
 
 /// Most rows the open look shows: as many as fit the open Blob without scrolling.
 pub const MAX_ROWS: usize = 12;
@@ -23,14 +22,10 @@ pub fn first_line(text: &str) -> &str {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("")
 }
 
-/// `HH:mm`.
-pub fn time(at: &LocalTime) -> String {
-    format!("{:02}:{:02}", at.hour, at.minute)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mochi_core::time::LocalTime;
 
     fn entry(id: u64, text: &str, pinned: bool) -> ClipEntry {
         ClipEntry { id, text: text.into(), secret: false, pinned, copied: LocalTime::default() }
@@ -54,7 +49,5 @@ mod tests {
     fn rows_read_short() {
         assert_eq!(first_line("\n  \n  first line \nsecond"), "first line");
         assert_eq!(first_line(" "), "");
-        let at = LocalTime { hour: 7, minute: 5, ..LocalTime::default() };
-        assert_eq!(time(&at), "07:05");
     }
 }

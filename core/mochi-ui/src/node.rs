@@ -158,6 +158,11 @@ pub enum Node {
         children: Vec<Node>,
         gap: Option<f32>,
     },
+    /// `content`, kept `room` DIPs narrower than what is free: for what comes after it in a row.
+    LeaveRoom {
+        content: Box<Node>,
+        room: f32,
+    },
     /// Children stacked.
     Column {
         children: Vec<Node>,
@@ -335,6 +340,7 @@ impl Node {
             Node::Column { children, gap, align } => Node::Column { children: all(children), gap, align },
             Node::Grid { columns, cells } => Node::Grid { columns, cells: all(cells) },
             Node::Group { content, style } => Node::Group { content: Box::new(content.inert()), style },
+            Node::LeaveRoom { content, room } => Node::LeaveRoom { content: Box::new(content.inert()), room },
             Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.inert(),
             Node::Slider { value, width, .. } => Node::Progress { value, width, tone: Tone::Normal },
             Node::Switch { on, .. } => Node::text(if on { "On" } else { "Off" }).into(),
@@ -393,7 +399,9 @@ impl Node {
             | Node::Wrap { children, .. }
             | Node::Column { children, .. }
             | Node::Grid { cells: children, .. } => children.iter().for_each(|c| c.visit(f)),
-            Node::Group { content, .. } | Node::Glow { content, .. } => content.visit(f),
+            Node::Group { content, .. } | Node::Glow { content, .. } | Node::LeaveRoom { content, .. } => {
+                content.visit(f);
+            }
             Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.visit(f),
             Node::Badged { base, badge } => {
                 base.visit(f);

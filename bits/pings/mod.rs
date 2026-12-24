@@ -8,7 +8,7 @@ mod view;
 use std::collections::HashSet;
 
 use mochi_core::events::{Event, Need, Ping, PingRule, PingsAccess, PingsState};
-use mochi_core::time::LocalTime;
+use mochi_core::time::{LocalTime, LocaleNames};
 use mochi_ui::{Node, glyph};
 
 use crate::bit::{Activity, Bit, BitContext, Glance, Kind, Level, Tile};
@@ -73,7 +73,7 @@ fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionErr
     Ok(Box::new(Pings {
         id: ctx.id.to_string(),
         config,
-        months: ctx.locale.months_short.clone(),
+        locale: ctx.locale.clone(),
         state: PingsState::default(),
         received: false,
         seen: HashSet::new(),
@@ -91,7 +91,7 @@ fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionErr
 struct Pings {
     id: String,
     config: config::Config,
-    months: [String; 12],
+    locale: LocaleNames,
     state: PingsState,
     /// A state has come from the service: what it holds then was there before, and does not peek.
     received: bool,
@@ -187,7 +187,7 @@ impl Bit for Pings {
             quiet: self.quiet(),
             manual: self.manual,
             now: self.now.as_ref(),
-            months: &self.months,
+            locale: &self.locale,
             expanded: &self.expanded,
             history_limit: self.history_limit,
         };

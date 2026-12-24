@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use mochi_core::command::{Action, Invocation};
 use mochi_core::events::{Ping, PingRule, PingsAccess, PingsState};
-use mochi_core::time::LocalTime;
+use mochi_core::time::{LocalTime, LocaleNames};
 use mochi_glaze::TextSize;
 use mochi_ui::node::GroupStyle;
 use mochi_ui::{Align, Node, Tone, glyph};
@@ -48,7 +48,7 @@ pub struct Look<'a> {
     /// Do not disturb, switched on by hand.
     pub manual: bool,
     pub now: Option<&'a LocalTime>,
-    pub months: &'a [String; 12],
+    pub locale: &'a LocaleNames,
     /// Apps whose groups show every notification.
     pub expanded: &'a HashSet<String>,
     pub history_limit: usize,
@@ -252,7 +252,7 @@ fn header(group: &logic::Group) -> Node {
 /// Keep the title readable even when the sender or the date is long.
 fn row(look: &Look, ping: &Ping, past: bool) -> Node {
     let app = logic::app_name(&ping.app_name);
-    let time = logic::when(&ping.arrived, look.now, look.months);
+    let time = logic::when(&ping.arrived, look.now, look.locale);
     let body = logic::first_line(&ping.body);
     let title = if ping.title.trim().is_empty() { body } else { &ping.title };
     let caption =
