@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 use mochi_core::events::{IconRef, ProgressState};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HMODULE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -111,7 +111,7 @@ static KNOWN: Mutex<Vec<IconName>> = Mutex::new(Vec::new());
 static BROADCAST: AtomicBool = AtomicBool::new(!cfg!(test));
 /// Tests that create the real taskbar window take turns.
 #[cfg(test)]
-pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 /// What names an icon: its GUID, else its window and id.
 #[derive(PartialEq, Eq)]
@@ -269,6 +269,8 @@ thread_local! {
 }
 
 fn run(started: &mpsc::Sender<crate::Result<u32>>) {
+    #[cfg(test)]
+    alone::enter();
     lock(&KNOWN).clear();
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     let tray = match create() {
@@ -324,8 +326,7 @@ fn run(started: &mpsc::Sender<crate::Result<u32>>) {
     broadcast();
 }
 
-fn create() -> crate::Result<HWND> {
-    let instance = unsafe { GetModuleHandleW(None) }?;
+fn register_classes(instance: HMODULE) {
     for class in [TRAY_CLASS, NOTIFY_CLASS, TASKBAND_CLASS] {
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -337,6 +338,11 @@ fn create() -> crate::Result<HWND> {
         // Fails harmlessly when an earlier taskband thread registered it.
         unsafe { RegisterClassExW(&class) };
     }
+}
+
+fn create() -> crate::Result<HWND> {
+    let instance = unsafe { GetModuleHandleW(None) }?;
+    register_classes(instance);
     let tray = unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -649,6 +655,74 @@ fn explorer_restarted() {
     fan_out(|| TaskbandNews::ExplorerRestarted);
 }
 
+/// A desktop of the tests' own, where no other taskbar is. Apps look for the taskbar on their own desktop only; on the
+/// user's, a running Mochi and Explorer keep raising theirs above the tests' and would get their messages.
+#[cfg(test)]
+pub(crate) mod alone {
+    use super::*;
+    use std::sync::atomic::AtomicIsize;
+    use windows::Win32::Foundation::GENERIC_ALL;
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, CreateDesktopW, DESKTOP_CONTROL_FLAGS, HDESK, SetThreadDesktop,
+    };
+    use windows::core::HSTRING;
+
+    /// Tells a test's helper process the desktop's name.
+    const NAME: &str = "MOCHI_TEST_DESKTOP";
+    /// The desktop in use, for the taskband thread; 0 for the user's.
+    static DESKTOP: AtomicIsize = AtomicIsize::new(0);
+
+    /// Creates the desktop, or opens it when it is there.
+    fn open(name: &str) -> HDESK {
+        let flags = DESKTOP_CONTROL_FLAGS(0);
+        unsafe { CreateDesktopW(&HSTRING::from(name), PCWSTR::null(), None, flags, GENERIC_ALL.0, None) }
+            .expect("a desktop")
+    }
+
+    /// Moves this thread, which has no windows yet, to the tests' desktop when one is in use.
+    pub(super) fn enter() {
+        let desktop = DESKTOP.load(Ordering::SeqCst);
+        if desktop != 0 {
+            unsafe { SetThreadDesktop(HDESK(desktop as *mut _)) }.expect("the thread moves to the tests' desktop");
+        }
+    }
+
+    fn name() -> String {
+        format!("MochiTest{}", std::process::id())
+    }
+
+    /// Runs `test` on the desktop, in turn with the other tests of the taskbar.
+    pub(crate) fn run(test: impl FnOnce() + Send) {
+        let _serial = lock(&TEST_LOCK);
+        let desktop = open(&name());
+        DESKTOP.store(desktop.0 as isize, Ordering::SeqCst);
+        let body = || {
+            enter();
+            test();
+        };
+        let result = std::thread::scope(|scope| scope.spawn(body).join());
+        // A test that failed with the taskband off must not fail the ones after it.
+        set_enabled(true);
+        DESKTOP.store(0, Ordering::SeqCst);
+        let _ = unsafe { CloseDesktop(desktop) };
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    /// Runs the ignored test `helper` in a process of its own, on this desktop.
+    pub(super) fn run_helper(helper: &str) -> bool {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--ignored", "--exact", helper, "--nocapture"]).env(NAME, name()).status().unwrap().success()
+    }
+
+    /// Moves this thread of a helper process to the desktop of the test that started it.
+    pub(super) fn enter_as_helper() {
+        let desktop = open(&std::env::var(NAME).expect("started by a test"));
+        unsafe { SetThreadDesktop(desktop) }.expect("the helper moves to the tests' desktop");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -667,24 +741,34 @@ mod tests {
 
     #[test]
     fn is_the_first_taskbar_while_held_and_on() {
-        let _serial = lock(&TEST_LOCK);
-        let explorer_before = explorer_tray();
-        let band = Taskband::acquire(|_| {}).expect("the taskband");
-        let first = first_tray().expect("a taskbar window");
-        assert!(is_mochis(first) && is_own(first.0 as isize), "Mochi's window is the one apps find");
-        assert_eq!(explorer_tray(), explorer_before, "Explorer's is still found as Explorer's");
-        assert!(explorer_tray().is_none_or(|explorer| !is_mochis(explorer)));
+        alone::run(|| {
+            // Stands in for Explorer's.
+            let instance = unsafe { GetModuleHandleW(None) }.unwrap();
+            register_classes(instance);
+            let instance = Some(instance.into());
+            let explorer = unsafe {
+                CreateWindowExW(WS_EX_TOPMOST, TRAY_CLASS, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, instance, None)
+            }
+            .unwrap();
+            assert_eq!(first_tray(), Some(explorer), "no other taskbar here");
 
-        let second = Taskband::acquire(|_| {}).expect("a second hold");
-        drop(band);
-        assert_eq!(first_tray(), Some(first), "one holder left keeps the window");
+            let band = Taskband::acquire(|_| {}).expect("the taskband");
+            let first = first_tray().expect("a taskbar window");
+            assert!(first != explorer && is_mochis(first), "Mochi's window is the one apps find");
+            assert_eq!(explorer_tray(), Some(explorer), "Explorer's is still found as Explorer's");
 
-        set_enabled(false);
-        assert!(first_tray().is_none_or(|tray| !is_mochis(tray)), "off means no window");
-        set_enabled(true);
-        assert!(first_tray().is_some_and(is_mochis), "on again with a holder makes a new one");
-        drop(second);
-        assert!(first_tray().is_none_or(|tray| !is_mochis(tray)));
+            let second = Taskband::acquire(|_| {}).expect("a second hold");
+            drop(band);
+            assert_eq!(first_tray(), Some(first), "one holder left keeps the window");
+
+            set_enabled(false);
+            assert_eq!(first_tray(), Some(explorer), "off means no window");
+            set_enabled(true);
+            assert!(first_tray().is_some_and(is_mochis), "on again with a holder makes a new one");
+            drop(second);
+            assert_eq!(first_tray(), Some(explorer));
+            unsafe { DestroyWindow(explorer).unwrap() };
+        });
     }
 
     #[test]
@@ -721,7 +805,10 @@ mod tests {
 
     #[test]
     fn reads_taskbar_button_updates() {
-        let _serial = lock(&TEST_LOCK);
+        alone::run(button_updates);
+    }
+
+    fn button_updates() {
         let _com = crate::com::Com::init_single_threaded();
         let (tx, rx) = mpsc::channel();
         let band = Taskband::acquire(move |news| {
@@ -782,6 +869,7 @@ mod tests {
     #[test]
     #[ignore]
     fn overlay_helper() {
+        alone::enter_as_helper();
         let _com = crate::com::Com::init_single_threaded();
         let window = unsafe {
             CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_OVERLAPPED, 0, 0, 0, 0, None, None, None, None)
@@ -796,20 +884,17 @@ mod tests {
 
     #[test]
     fn overlay_from_another_process() {
-        let _serial = lock(&TEST_LOCK);
-        let (tx, rx) = mpsc::channel();
-        let band = Taskband::acquire(move |news| {
-            if let TaskbandNews::OverlayText { text, .. } = news {
-                let _ = tx.send(text);
-            }
-        })
-        .unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "taskband::tests::overlay_helper", "--nocapture"])
-            .status()
+        alone::run(|| {
+            let (tx, rx) = mpsc::channel();
+            let band = Taskband::acquire(move |news| {
+                if let TaskbandNews::OverlayText { text, .. } = news {
+                    let _ = tx.send(text);
+                }
+            })
             .unwrap();
-        assert!(status.success());
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "From afar");
-        drop(band);
+            assert!(alone::run_helper("taskband::tests::overlay_helper"));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "From afar");
+            drop(band);
+        });
     }
 }

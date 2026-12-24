@@ -539,7 +539,10 @@ mod tests {
 
     #[test]
     fn icons_added_here_reach_the_taskband() {
-        let _serial = crate::taskband::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::taskband::alone::run(added_icons);
+    }
+
+    fn added_icons() {
         let (tx, rx) = mpsc::channel();
         let band = Taskband::acquire(move |news| {
             if let TaskbandNews::Icon(message) = news {
