@@ -63,6 +63,8 @@ const PROFILE_TIMER: usize = 5;
 /// Checks a few times that Windows still keeps the Bars' space, after a start, a change of settings (the work area is
 /// one) and a new taskbar: a restarted Explorer knows no Bars and needs a while.
 const SPACE_TIMER: usize = 6;
+/// Fires right after the clock was set or the PC woke.
+const CLOCK_TIMER: usize = 7;
 const SPACE_EVERY_MS: u32 = 2000;
 const SPACE_CHECKS: u32 = 15;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -145,12 +147,18 @@ pub fn run(options: ShellOptions) -> crate::Result {
     let handler_slot = slot.clone();
     let spec = WindowSpec { title: "Mochi Shell", kind: WindowKind::Hidden, rect: Rect::default() };
     let window = Window::create(&spec, move |window, event| {
+        // Windows sends these in the middle of whatever a surface is asking it, such as a Bar for its space, when
+        // that surface cannot be changed. Timers wait for the message loop.
+        match event {
+            WindowEvent::SettingChanged => return window.set_timer(RETHEME_TIMER, 100),
+            WindowEvent::DisplayChanged => return window.set_timer(SCREENS_TIMER, 500),
+            WindowEvent::TimeChanged => return window.set_timer(CLOCK_TIMER, 10),
+            _ => {}
+        }
         let Ok(mut slot) = handler_slot.try_borrow_mut() else {
             // Busy further up this thread's stack: try again from the queue.
-            match event {
-                WindowEvent::Wake | WindowEvent::Hotkey(_) => window.waker().wake(),
-                WindowEvent::SettingChanged => window.set_timer(RETHEME_TIMER, 100),
-                _ => {}
+            if matches!(event, WindowEvent::Wake | WindowEvent::Hotkey(_)) {
+                window.waker().wake();
             }
             return;
         };
@@ -241,7 +249,7 @@ impl Controller {
                 }
                 self.wake();
             }
-            WindowEvent::SettingChanged | WindowEvent::Timer(RETHEME_TIMER) => {
+            WindowEvent::Timer(RETHEME_TIMER) => {
                 window.kill_timer(RETHEME_TIMER);
                 self.retheme(true);
                 self.watch_space();
@@ -255,8 +263,8 @@ impl Controller {
                 self.host.keep_space();
                 self.wake();
             }
-            WindowEvent::DisplayChanged => window.set_timer(SCREENS_TIMER, 500),
-            WindowEvent::TimeChanged => {
+            WindowEvent::Timer(CLOCK_TIMER) => {
+                window.kill_timer(CLOCK_TIMER);
                 // After sleep or a clock change the clock service's wait is stale.
                 for seconds in [false, true] {
                     self.services.command(&Need::Clock { seconds }, ServiceCommand::Refresh);

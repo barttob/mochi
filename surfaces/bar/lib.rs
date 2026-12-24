@@ -190,8 +190,17 @@ impl Host {
     pub fn set_theme(&self, theme: Theme) {
         self.with(|inner| {
             inner.theme = theme;
-            inner.close_popover();
+            // Dark mode is a switch in the Panel, which stays open.
+            let open = inner.popover.as_ref().filter(|p| p.item.is_none()).and_then(|p| {
+                let bar = inner.bars.iter().position(|bar| bar.id == p.bar)?;
+                Some((bar, p.pill, p.return_to_bar))
+            });
             inner.rebuild();
+            if let Some((bar, pill, return_to_bar)) = open
+                && inner.bars.get(bar).is_some_and(|bar| bar.bit(pill).is_some())
+            {
+                inner.toggle_popover(bar, pill, None, None, return_to_bar);
+            }
         });
     }
 
