@@ -332,6 +332,11 @@ impl Controller {
             }
             let mut outgoing = self.host.take_outgoing();
             outgoing.extend(self.blob.take_outgoing());
+            for item in &outgoing {
+                if let Outgoing::Action(Action::Command(invocation)) = item {
+                    self.quiet_puff(invocation);
+                }
+            }
             outgoing.extend(self.pop.take_outgoing());
             outgoing.extend(self.flip.take_outgoing());
             outgoing.extend(self.box_menu.take_outgoing());
@@ -582,6 +587,26 @@ impl Controller {
         self.host.apply(config.clone(), specs, self.theme.clone(), self.locale.clone());
         self.config = Some(config);
         self.place_blob(true);
+    }
+
+    /// The Panel ran `invocation`, whose slider or switch shows the change already: no pop-up for it. Shortcuts and
+    /// scripts show nothing themselves, so theirs pop up.
+    fn quiet_puff(&mut self, invocation: &Invocation) {
+        let command = mochi_core::panel::service_command(&invocation.name, invocation.arg.as_deref());
+        let kind = match command {
+            Some(Ok((_, ServiceCommand::SetVolume { input, .. } | ServiceCommand::SetMute { input, .. }))) => {
+                if input {
+                    PuffKind::Microphone
+                } else {
+                    PuffKind::Volume
+                }
+            }
+            Some(Ok((_, ServiceCommand::SetBrightness(..)))) => PuffKind::Brightness,
+            _ => return,
+        };
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        self.puff_quiet.retain(|(k, _)| *k != kind);
+        self.puff_quiet.push((kind, until));
     }
 
     /// Shows Puff's news in the Blob when it goes there and the Blob can take it, else in Puff's own bubble.
@@ -917,21 +942,6 @@ impl Controller {
             }
             _ if let Some(parsed) = mochi_core::panel::service_command(name, arg) => {
                 let (need, command) = parsed?;
-                let quiet = match &command {
-                    ServiceCommand::SetVolume { input: false, .. } | ServiceCommand::SetMute { input: false, .. } => {
-                        Some(PuffKind::Volume)
-                    }
-                    ServiceCommand::SetVolume { input: true, .. } | ServiceCommand::SetMute { input: true, .. } => {
-                        Some(PuffKind::Microphone)
-                    }
-                    ServiceCommand::SetBrightness(..) => Some(PuffKind::Brightness),
-                    _ => None,
-                };
-                if let Some(kind) = quiet {
-                    let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
-                    self.puff_quiet.retain(|(k, _)| *k != kind);
-                    self.puff_quiet.push((kind, until));
-                }
                 return self.to_service(|n| *n == need, command);
             }
             _ if let Some(parsed) = mochi_core::pings::service_command(name, arg) => {
