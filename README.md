@@ -86,7 +86,11 @@ offers halves, thirds, quarters, two wider layouts or zones of your own, set per
 
 <img src="docs/screenshots/puff.png" alt="Puff's pop-ups for volume, brightness, charging, headphones, Caps Lock and the microphone" width="100%">
 
-More Bits to add: weather, to-do, notes, screenshots, wallpapers, a mirror, world clock, processor, memory and graphics
+### More Bits
+
+<img src="docs/screenshots/bits.png" alt="Notes, a Mod that watches builds, screenshots, and wallpapers to choose from" width="100%">
+
+Also there to add: weather, to-do, notes, screenshots, wallpapers, a mirror, world clock, processor, memory and graphics
 readings, [Codex and Claude Code usage](docs/config.md#ai), and
 [your own](docs/config.md#custom), fed by a command, a file or a web address. Or [make one](docs/create.md), such as a [Mod](docs/mods.md): a Bit from a
 program in any language, which runs fenced in and only once you have seen what it asks for.

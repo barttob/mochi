@@ -126,6 +126,7 @@ def main():
         ])
         columns("pop-and-box", [[look("pop-mixed"), look("pop-answer")], [look("box-pinned")]])
         columns("panel", [[look("status-open-sound")], [look("pings-open")], [look("tray-open")]])
+        columns("bits", [[look("notes-open"), look("mod-open")], [look("capture-open")], [look("wallpapers-open")]])
         columns("windows", [[look("flip-list")], [rounded(scaled("zones-main", 1060), 24)]])
         columns("tune", [[rounded(look("tune-look"), 24)]])
         columns("puff", [
