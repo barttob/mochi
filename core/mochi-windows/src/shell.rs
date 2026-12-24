@@ -7,10 +7,11 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
     SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW, ShellExecuteW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::com::Com;
+use crate::toplevel::hand_on_front;
 
 /// Opens `target` (a URL, `ms-settings:` page, file or folder) the way Explorer would, from any thread.
 ///
@@ -20,6 +21,7 @@ use crate::com::Com;
 pub fn open(target: &str) -> crate::Result<()> {
     let target = HSTRING::from(target);
     on_shell_thread(move || {
+        hand_on_front();
         let result = unsafe { ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL) };
         // ShellExecuteW returns a value above 32 on success; below that it is an error code.
         if result.0 as isize > 32 { Ok(()) } else { Err(crate::Error::from_thread()) }
@@ -32,6 +34,7 @@ pub fn reveal(path: &str) -> crate::Result<()> {
     on_shell_thread(move || {
         let mut pidl = std::ptr::null_mut();
         unsafe { SHParseDisplayName(&path, None, &mut pidl, 0, None) }?;
+        hand_on_front();
         // An item's own ID list opens its parent folder with the item selected.
         let shown = unsafe { SHOpenFolderAndSelectItems(pidl, None, 0) };
         unsafe { CoTaskMemFree(Some(pidl.cast_const().cast())) };
@@ -51,8 +54,7 @@ pub fn run_as_admin(target: &str) -> crate::Result<()> {
         .then(|| Path::new(target).parent().map(|folder| HSTRING::from(folder.as_os_str())))
         .flatten();
     on_shell_thread(move || {
-        // Hands on Mochi's right to bring a window to the front, when it has it, to whatever process starts.
-        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        hand_on_front();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOASYNC,

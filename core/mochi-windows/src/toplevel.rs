@@ -13,14 +13,15 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CHILDID_SELF, EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND,
-    EVENT_SYSTEM_MINIMIZESTART, EnumWindows, FindWindowExW, FindWindowW, GA_ROOTOWNER, GCLP_HICON, GCLP_HICONSM,
-    GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassLongPtrW, GetClassNameW, GetForegroundWindow, GetWindow,
-    GetWindowLongW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST,
-    ICON_BIG, ICON_SMALL, ICON_SMALL2, IsIconic, IsWindow, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW,
-    SMTO_ABORTIFHUNG, SMTO_BLOCK, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_GETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    ASFW_ANY, AllowSetForegroundWindow, CHILDID_SELF, EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE,
+    EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows,
+    FindWindowExW, FindWindowW, GA_ROOTOWNER, GCLP_HICON, GCLP_HICONSM, GW_OWNER, GWL_EXSTYLE, GetAncestor,
+    GetClassLongPtrW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICON_SMALL2,
+    IsIconic, IsWindow, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW,
+    SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE,
+    WM_GETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{BOOL, HSTRING, Owned, PWSTR, w};
 
@@ -137,9 +138,23 @@ pub fn force_to_front(id: WindowId) -> bool {
     if bring_to_front(id) {
         return true;
     }
+    take_last_input();
+    activate(id)
+}
+
+/// Makes Mochi the last process to receive input, which lets it choose the window in front.
+fn take_last_input() {
     let input = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
     unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
-    activate(id)
+}
+
+/// Lets the program about to start come to the front, also when Mochi did not get the last input itself (see
+/// `force_to_front`): Windows would open its window behind the others then.
+pub(crate) fn hand_on_front() {
+    if unsafe { AllowSetForegroundWindow(ASFW_ANY) }.is_err() {
+        take_last_input();
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    }
 }
 
 type ForegroundCallback = Box<dyn FnMut(WindowId)>;
@@ -389,6 +404,42 @@ impl Drop for Tracked {
 thread_local! {
     static TRACKER_CALLBACK: RefCell<Option<TrackerCallback>> = const { RefCell::new(None) };
     static TRACKED: RefCell<Option<Tracked>> = const { RefCell::new(None) };
+    /// Hears when the window in front, which came there before it was visible, shows.
+    static AWAITED: RefCell<Option<ShowHook>> = const { RefCell::new(None) };
+}
+
+struct ShowHook(HWINEVENTHOOK);
+
+impl ShowHook {
+    fn on(hwnd: HWND) -> Self {
+        let mut pid = 0;
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        let (event, flags) = (EVENT_OBJECT_SHOW, WINEVENT_OUTOFCONTEXT);
+        Self(unsafe { SetWinEventHook(event, event, None, Some(on_tracker_event), pid, thread, flags) })
+    }
+}
+
+impl Drop for ShowHook {
+    fn drop(&mut self) {
+        let _ = unsafe { UnhookWinEvent(self.0) };
+    }
+}
+
+/// `hwnd` is in front now. Dialogs and other apps' first windows often come there before they are visible; those count
+/// once they show.
+fn came_to_front(hwnd: HWND) {
+    AWAITED.set(None);
+    if !hwnd.is_invalid() && !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        // Before the check below, so a window that shows in between is not missed.
+        AWAITED.set(Some(ShowHook::on(hwnd)));
+    }
+    let Some(app) = app_window_of(hwnd) else { return };
+    AWAITED.set(None);
+    if TRACKED.with_borrow(|t| t.as_ref().map(|t| t.hwnd)) != Some(app) {
+        // Replacing the old window's state removes its hooks.
+        TRACKED.set(Some(Tracked::follow(app)));
+    }
+    report(Some(WindowId::from_hwnd(app)));
 }
 
 /// Follows the app window in front, for the Window Bit. Calls back on this thread with the window at start, when
@@ -416,6 +467,7 @@ impl ForegroundTracker {
 impl Drop for ForegroundTracker {
     fn drop(&mut self) {
         let _ = unsafe { UnhookWinEvent(self.0) };
+        AWAITED.set(None);
         TRACKED.set(None);
         TRACKER_CALLBACK.set(None);
     }
@@ -439,16 +491,17 @@ unsafe extern "system" fn on_tracker_event(
     _: u32,
 ) {
     if event == EVENT_SYSTEM_FOREGROUND {
-        let Some(app) = app_window_of(hwnd) else { return };
-        if TRACKED.with_borrow(|t| t.as_ref().map(|t| t.hwnd)) != Some(app) {
-            // Replacing the old window's state removes its hooks.
-            TRACKED.set(Some(Tracked::follow(app)));
-        }
-        report(Some(WindowId::from_hwnd(app)));
+        came_to_front(hwnd);
         return;
     }
-    // The other events come from the tracked window's thread; only the window itself matters.
+    // The other events come from the tracked or awaited window's thread; only the window itself matters.
     if object != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 {
+        return;
+    }
+    if event == EVENT_OBJECT_SHOW {
+        if hwnd == unsafe { GetForegroundWindow() } {
+            came_to_front(hwnd);
+        }
         return;
     }
     let tracked = TRACKED.with_borrow(|t| t.as_ref().map(|t| (t.hwnd, t.zoomed)));

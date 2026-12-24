@@ -146,6 +146,7 @@ impl JumpEntry {
     /// Opens the entry as Windows' jump list would: runs the app's task, or opens the file with the app.
     pub fn open(&self) -> crate::Result<()> {
         let _com = Com::init_single_threaded();
+        crate::toplevel::hand_on_front();
         match &self.launch {
             Launch::Link(bytes) => run_link(bytes),
             Launch::Item { idlist, app } => open_item(idlist, app),

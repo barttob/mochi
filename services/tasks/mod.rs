@@ -43,6 +43,8 @@ const SWEEP_EVERY_MS: u32 = 1_000;
 /// How long a Mochi-owned icon outlives the last state naming it, so the interface thread never paints a destroyed
 /// one.
 const GRAVE_DELAY: Duration = Duration::from_secs(5);
+/// How long an app started with Win+number may take to open its window and still come to the front.
+const START_WITHIN: Duration = Duration::from_secs(10);
 
 pub(crate) struct Tasks(Looper);
 
@@ -197,6 +199,15 @@ impl Drop for Grave {
     }
 }
 
+/// An app just started with Win+number. Letting go of Win is input to the window in front, after which Windows opens
+/// the app's window behind it, so Mochi brings it forward.
+struct Started {
+    key: String,
+    /// The window in front then. Once another one is, the user has moved on.
+    front: Option<WindowId>,
+    at: Instant,
+}
+
 /// The service's state on its thread.
 struct Run {
     sink: Sink,
@@ -208,6 +219,7 @@ struct Run {
     board: Board,
     /// Windows that never get a button (Start, Search), until they go.
     ignored: HashSet<isize>,
+    started: Option<Started>,
     sent: Option<TasksState>,
     /// Send the next state even when it did not change (`Refresh`).
     force: bool,
@@ -243,6 +255,7 @@ impl Run {
             own: options.own,
             board,
             ignored: HashSet::new(),
+            started: None,
             sent: None,
             force: false,
             graves: Vec::new(),
@@ -320,6 +333,13 @@ impl Run {
                 self.ignored.insert(id);
                 continue;
             };
+            if self.started.as_ref().is_some_and(|started| started.key == identity.key)
+                && let Some(started) = self.started.take()
+                && started.at.elapsed() < START_WITHIN
+                && toplevel::foreground() == started.front
+            {
+                toplevel::force_to_front(candidate.id);
+            }
             let icon = tasks::window_icon(candidate.id);
             self.dress(window, &identity, icon);
             self.board.add(id, candidate.title, icon, candidate.minimised, identity);
@@ -461,7 +481,10 @@ impl Run {
     fn number(&mut self, number: u8, new: bool) {
         let front = toplevel::foreground().map(WindowId::raw);
         match self.board.number(number, new, front) {
-            Some(NumberAction::Launch(key)) => self.launch(&key),
+            Some(NumberAction::Launch(key)) => {
+                self.launch(&key);
+                self.started = Some(Started { key, front: toplevel::foreground(), at: Instant::now() });
+            }
             Some(NumberAction::Front(id)) => {
                 if !toplevel::force_to_front(WindowId::from_raw(id)) {
                     eprintln!("mochi: Windows kept Win+{number}'s window from the front");

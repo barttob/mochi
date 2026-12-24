@@ -31,12 +31,12 @@ use windows::Win32::UI::Shell::{
     SIGDN_NORMALDISPLAY, ShellExecuteExW, ShellLink, VirtualDesktopManager,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, CHILDID_SELF, CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow,
-    DestroyWindow, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-    EnumWindows, FindWindowExW, GA_ROOT, GW_OWNER, GetAncestor, GetWindow, HWND_MESSAGE, IsIconic, IsWindowVisible,
-    OBJID_WINDOW, RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW, SW_SHOWNORMAL, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    CHILDID_SELF, CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, EVENT_OBJECT_CLOAKED,
+    EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, FindWindowExW, GA_ROOT,
+    GW_OWNER, GetAncestor, GetWindow, HWND_MESSAGE, IsIconic, IsWindowVisible, OBJID_WINDOW, RegisterClassW,
+    RegisterShellHookWindow, RegisterWindowMessageW, SW_SHOWNORMAL, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 use windows::core::{BOOL, GUID, HSTRING, Interface, Owned, PCWSTR, PWSTR, w};
 
@@ -534,8 +534,7 @@ pub fn launch_target(identity: &AppIdentity) -> String {
 /// come to the front.
 pub fn launch(target: &str) -> crate::Result<()> {
     let _com = Com::init_single_threaded();
-    // Hands on Mochi's right to bring a window to the front, when it has it, to whatever process starts.
-    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    toplevel::hand_on_front();
     let file = HSTRING::from(target);
     // Programs start in their own folder, as their shortcuts usually say.
     let folder = Path::new(target)
