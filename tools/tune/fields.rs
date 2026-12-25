@@ -237,6 +237,13 @@ pub const POP: &[Field] = &[
     ),
     field("browsers", "Browsers", "Bookmarks, history and profiles", Kind::Switch, "true"),
     field("learn", "Learn", "What you pick ranks higher next time", Kind::Switch, "true"),
+    field(
+        "currency",
+        "Exchange rates",
+        "Online: 100 eur in pln asks the European Central Bank for its daily rates",
+        Kind::Switch,
+        "false",
+    ),
     field("width", "Width", "", number(480.0, 960.0, 20.0, "px"), "640"),
     field("rows", "Results at once", "More of them scroll", number(4.0, 12.0, 1.0, ""), "8"),
     field(

@@ -149,7 +149,7 @@ pub fn convert(text: &str) -> Option<Answer> {
 }
 
 /// The last ` to `, ` in `, ` as ` or `=` in `text`: its byte range.
-fn joiner(text: &str) -> Option<(usize, usize)> {
+pub(super) fn joiner(text: &str) -> Option<(usize, usize)> {
     let words = [" to ", " in ", " as ", " into "].iter().filter_map(|j| text.rfind(j).map(|i| (i, i + j.len())));
     let equals = text.rfind('=').map(|i| (i, i + 1));
     words.chain(equals).max_by_key(|(start, _)| *start)

@@ -13,6 +13,7 @@ With the default settings, Mochi goes online only when you click **Check for upd
 | Lyrics | The media Bit has `lyrics = true`, once per track | The artist, title, album and length of the track, to [lrclib.net](https://lrclib.net) | Off |
 | Calendar feeds | The calendar Bit has `links`, each fetched every `every` (15 minutes by default) | A request for each address you listed, to the server in that address | No links |
 | Weather | The weather Bit has a `place`, fetched every `every` (30 minutes by default) while it shows; the place itself once per start | The name of the place you wrote, then its coordinates rounded to about a kilometre, to [open-meteo.com](https://open-meteo.com) | No place |
+| Exchange rates | `[pop] currency = true` and you type an amount of money in Pop, at most once an hour (after a failure, every 20 seconds) | A request for the day's list of all rates, to the [European Central Bank](https://www.ecb.europa.eu). Not what you typed | Off |
 | Custom Bits | A custom Bit has `url`, fetched every `every` | A request for that address, to its server | None configured |
 | Mods | A Mod you switched on in Tune, with **Connect to any server on the internet** in its list, while its Bit shows | Whatever the Mod sends, to servers it chooses. It cannot read your files, the clipboard or the screen, so that is what you type into it, the options you gave it, and what it finds out about your PC, such as which apps are in Program Files | No Mods; each is off until you allow it |
 | AI usage: sign-in | You choose Sign in (`ai.codex.login` or `ai.claude.login`) | The installed CLI opens its provider's browser sign-in and handles authorization with OpenAI or Anthropic | Off |
@@ -45,7 +46,7 @@ cookies of its own. Like any web request, it shows the server your IP address.
 - **Pop's web shortcuts.** Picking a web shortcut (`gh mochi`) or `Search the web for …` opens your browser at that
   address, with what you typed in it. Typing alone sends nothing: Pop's apps, files, bookmarks, history and answers
   come from this PC (the Start menu, Everything or Windows' search index, and the browsers' own files, read without
-  changing them).
+  changing them). The one exception, exchange rates, is off by default and listed above.
 - **Covers.** The media Bit shows the picture a player hands to Windows for what it plays. Mochi asks Windows for it
   and keeps it in memory only; it does not look covers up itself. A player may fetch its own picture when asked.
 - **Notifications.** The pings Bit reads the notifications apps show through Windows (only after Windows asked you
@@ -53,7 +54,8 @@ cookies of its own. Like any web request, it shows the server your IP address.
   installer's own copy; registering it goes nowhere.
 - **Camera and screen.** The mirror Bit has the camera on only while it is open; its picture stays in memory and goes
   nowhere. The capture Bit copies the screen only when you ask, into a file on this PC and, unless `copy = false`, onto
-  the clipboard, which Windows may sync to your other devices if you switched that on.
+  the clipboard, which Windows may sync to your other devices if you switched that on. Its Text tile reads the part of
+  the screen you drag over with Windows' own text recognition, on this PC; only the text is kept, on the clipboard.
 - **Box's recent files and your name.** Box reads the files you opened last from Windows' own Recent folder, and your
   account's name from Windows, to show them on this PC. `[box] recent = false` switches the files off. On a PC in a
   work domain, Windows may ask your domain's server for the name.

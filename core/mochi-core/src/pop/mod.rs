@@ -3,6 +3,7 @@
 
 pub mod calc;
 pub mod colour;
+pub mod currency;
 pub mod dates;
 pub mod fuzzy;
 pub mod learn;

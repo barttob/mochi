@@ -15,18 +15,18 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use mochi_core::events::{Event, IconRef, PopFiles, PopIcon, PopResults, PopSettings, ServiceCommand};
-use mochi_core::pop::{self, Scope, learn::Picks};
+use mochi_core::pop::{self, Scope, currency, learn::Picks};
 use mochi_core::time::LocaleNames;
 use mochi_windows::files::{self, FoundFile};
 use mochi_windows::toplevel::{self, WindowId};
-use mochi_windows::{icons, locale, process, registry, tasks};
+use mochi_windows::{http, icons, locale, process, registry, tasks};
 
 use crate::apps::{AppList, Apps};
 use crate::worker::{Inbox, Poster, Wake, Worker};
 use crate::{Service, Sink, store};
 
 use browsers::Library;
-use index::{Candidate, Clock, IconSource, Index, OpenWindow};
+use index::{Candidate, Clock, IconSource, Index, Money, OpenWindow};
 
 /// Results that get their own icon; the rest show their kind's glyph until scrolled to and searched again.
 const ICONS: usize = 16;
@@ -38,6 +38,13 @@ const EVERYTHING_WAIT: Duration = Duration::from_millis(1500);
 /// Browsers are read again when Pop opens this long after the last read.
 const BROWSERS_EVERY: Duration = Duration::from_secs(15 * 60);
 const HISTORY_PER_PROFILE: usize = 2000;
+/// The European Central Bank's reference rates. They change once every working day, at about 16:00 in Frankfurt.
+const RATES: &str = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
+/// Rates are fetched again for a currency typed this long after the last time.
+const RATES_EVERY: Duration = Duration::from_secs(60 * 60);
+/// And sooner when that failed.
+const RATES_RETRY: Duration = Duration::from_secs(20);
+const RATES_WAIT: Duration = Duration::from_secs(10);
 /// Icons kept for results no longer on show, at most.
 const KEEP_ICONS: usize = 1500;
 
@@ -55,7 +62,12 @@ enum Message {
     Command(ServiceCommand),
     Apps(AppList),
     Library(Library),
-    Files { seq: u64, found: Vec<FoundFile> },
+    Files {
+        seq: u64,
+        found: Vec<FoundFile>,
+    },
+    /// The bank's answer.
+    Rates(Result<String, String>),
 }
 
 struct FileJob {
@@ -90,6 +102,7 @@ struct State {
     last: Option<Last>,
     files: Option<Worker<FileJob>>,
     browsers_read: Option<Instant>,
+    rates_asked: Option<Instant>,
 }
 
 fn run(settings: PopSettings, sink: Sink, inbox: Inbox<Message>) {
@@ -105,19 +118,21 @@ fn run(settings: PopSettings, sink: Sink, inbox: Inbox<Message>) {
         (Some(path), true) => std::fs::read_to_string(path).map(|text| Picks::parse(&text)).unwrap_or_default(),
         _ => Picks::default(),
     };
+    let money = Money { on: settings.currency, home: locale::currency(), ..Money::default() };
     let mut state = State {
         settings,
         locale: locale::names(),
         sink,
         poster,
         apps,
-        index: Index::default(),
+        index: Index { money, ..Index::default() },
         picks,
         picks_path,
         icons: HashMap::new(),
         last: None,
         files,
         browsers_read: None,
+        rates_asked: None,
     };
     state.refresh_windows();
     state.read_browsers();
@@ -168,6 +183,17 @@ impl State {
                 self.index.library = library;
                 self.again();
             }
+            Message::Rates(answer) => {
+                let read = |xml: String| currency::Rates::read(&xml).ok_or("the European Central Bank sent no rates");
+                match answer.and_then(|xml| read(xml).map_err(String::from)) {
+                    Ok(rates) => (self.index.money.rates, self.index.money.problem) = (Some(rates), None),
+                    Err(problem) => {
+                        eprintln!("mochi: pop: exchange rates: {problem}");
+                        self.index.money.problem = Some(problem);
+                    }
+                }
+                self.again();
+            }
             Message::Files { seq, found } => {
                 let Some(last) = self.last.as_mut().filter(|last| last.seq == seq) else { return };
                 let picks = &self.picks;
@@ -190,6 +216,9 @@ impl State {
     fn query(&mut self, seq: u64, text: String) {
         let candidates = self.clock_answer(&text);
         let query = pop::parse(&text);
+        if matches!(query.scope, Scope::All | Scope::Calculator) && currency::question(query.text).is_some() {
+            self.fetch_rates();
+        }
         let wants_files = match query.scope {
             Scope::All => {
                 query.text.chars().nth(1).is_some() && pop::keyword(&text).is_none_or(|(k, _)| !self.is_keyword(k))
@@ -291,6 +320,20 @@ impl State {
             let library = browsers::read(local.as_ref(), roaming.as_ref(), &registry::app_path, HISTORY_PER_PROFILE);
             back.post(Message::Library(library));
         });
+    }
+
+    /// Asks for the exchange rates on a short-lived thread, when `[pop] currency` is on and those here are not fresh.
+    /// All of them are fetched at once, so the bank does not learn what was typed.
+    fn fetch_rates(&mut self) {
+        let money = &self.index.money;
+        let every = if money.rates.is_some() && money.problem.is_none() { RATES_EVERY } else { RATES_RETRY };
+        if !money.on || self.rates_asked.is_some_and(|at| at.elapsed() < every) {
+            return;
+        }
+        self.rates_asked = Some(Instant::now());
+        let back = self.poster.clone();
+        let fetch = move || back.post(Message::Rates(http::get(RATES, RATES_WAIT)));
+        let _ = std::thread::Builder::new().name("mochi-pop-rates".into()).spawn(fetch);
     }
 
     fn save_picks(&self) {

@@ -6,7 +6,7 @@ use mochi_core::command::{Action, BUILT_IN, Invocation};
 use mochi_core::events::{PopAction, PopIcon, PopItem, PopKind, PopSettings};
 use mochi_core::picture::short_time;
 use mochi_core::pop::timers::{self, Start};
-use mochi_core::pop::{self, Answer, Scope, calc, colour, dates, fuzzy, learn::Picks, pages, units, zones};
+use mochi_core::pop::{self, Answer, Scope, calc, colour, currency, dates, fuzzy, learn::Picks, pages, units, zones};
 use mochi_core::time::{LocalTime, LocaleNames, length_words};
 use mochi_windows::apps::StartApp;
 use mochi_windows::files::FoundFile;
@@ -69,6 +69,10 @@ pub(crate) struct Candidate {
     pub icon: Option<IconSource>,
 }
 
+/// Where the bank shows its rates to people.
+const RATES_PAGE: &str =
+    "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html";
+
 /// What time it is, how to write it, and how to read another zone's clock.
 pub(crate) struct Clock<'a> {
     pub now: LocalTime,
@@ -77,9 +81,22 @@ pub(crate) struct Clock<'a> {
     pub offset_of: &'a dyn Fn(&str, i64) -> Option<i32>,
 }
 
+/// Exchange rates, as far as the service has them.
+#[derive(Default)]
+pub(crate) struct Money {
+    /// `[pop] currency`.
+    pub on: bool,
+    pub rates: Option<currency::Rates>,
+    /// Why the last request for them failed.
+    pub problem: Option<String>,
+    /// The code of the user's own currency.
+    pub home: String,
+}
+
 /// Everything the service has read.
 #[derive(Default)]
 pub(crate) struct Index {
+    pub money: Money,
     pub apps: crate::apps::AppList,
     pub library: Library,
     pub windows: Vec<OpenWindow>,
@@ -218,7 +235,7 @@ impl Index {
             Scope::Help => return help(),
             Scope::All if words.is_empty() => return self.suggestions(settings, picks, clock),
             Scope::All => {
-                for answer in answers(words, clock) {
+                for answer in answers(words, clock).into_iter().chain(self.money.answer(words)) {
                     out.push(Candidate { score: TOP + 1, item: answer, icon: None });
                 }
                 if let Some(id) = &settings.timers
@@ -230,7 +247,8 @@ impl Index {
                 self.keywords(text, settings, &mut out);
             }
             Scope::Calculator => {
-                out.extend(answers(words, clock).into_iter().map(|item| Candidate { score: TOP, item, icon: None }));
+                let answers = answers(words, clock).into_iter().chain(self.money.answer(words));
+                out.extend(answers.map(|item| Candidate { score: TOP, item, icon: None }));
                 return out;
             }
             _ => {}
@@ -658,13 +676,36 @@ fn help() -> Vec<Candidate> {
         .collect()
 }
 
+fn answer(answer: Answer) -> PopItem {
+    let actions = vec![action("Copy", command("text.copy", &answer.copy))];
+    item(String::new(), PopKind::Answer, answer.title, answer.subtitle, actions)
+}
+
+impl Money {
+    /// An amount of money in another currency, or what it takes to say; None for other text, and until rates arrive.
+    fn answer(&self, text: &str) -> Option<PopItem> {
+        let question = currency::question(text)?;
+        let hint = |title: &str, about: String, action| item(String::new(), PopKind::Hint, title, about, vec![action]);
+        if !self.on {
+            // `10 try` may be meant otherwise; two currencies are not.
+            question.to?;
+            let about = "Switch them on in Tune, under Pop: they come from the European Central Bank".to_string();
+            return Some(hint("Exchange rates are off", about, action("Open Tune", Action::command("tune.open"))));
+        }
+        match (&self.rates, &self.problem) {
+            (Some(rates), _) => currency::convert(&question, rates, &self.home).map(answer),
+            (None, Some(problem)) => {
+                let page = action("Open the bank's page", Action::Open(RATES_PAGE.into()));
+                Some(hint("No exchange rates right now", problem.clone(), page))
+            }
+            (None, None) => None,
+        }
+    }
+}
+
 /// Calculations, conversions, colours, dates and times worked out from the query.
 fn answers(text: &str, clock: &Clock) -> Vec<PopItem> {
     let mut out = Vec::new();
-    let answer = |answer: Answer| {
-        let actions = vec![action("Copy", command("text.copy", &answer.copy))];
-        item(String::new(), PopKind::Answer, answer.title, answer.subtitle, actions)
-    };
     if let Some(found) = units::convert(text).or_else(|| calc::evaluate(text)) {
         out.push(answer(found));
     }
@@ -717,6 +758,7 @@ mod tests {
             profile: 0,
         };
         Index {
+            money: Money::default(),
             apps: vec![
                 app("Visual Studio Code", "Microsoft.VisualStudioCode"),
                 app("Google Chrome", "Chrome"),
@@ -741,6 +783,7 @@ mod tests {
             files: PopFiles::Auto,
             browsers: true,
             learn: true,
+            currency: false,
             web: vec![("gh".into(), "https://github.com/search?q={query}".into())],
             search: Some("gh".into()),
             snippets: vec![("sig".into(), "Best regards\nAna".into())],
@@ -811,6 +854,26 @@ mod tests {
         let without = PopSettings { timers: None, ..settings() };
         let found = index().search("timer 10", &without, &Picks::default(), &clock);
         assert!(found.iter().all(|c| c.item.kind != PopKind::Timer), "nothing to run it");
+    }
+
+    #[test]
+    fn money_is_converted_once_it_is_switched_on_and_the_rates_arrive() {
+        let mut index = index();
+        let picks = Picks::default();
+        let kinds = |index: &Index, text: &str| -> Vec<(PopKind, String)> {
+            let found = search(index, text, &picks).into_iter().map(|c| (c.item.kind, c.item.title));
+            found.filter(|(kind, _)| matches!(kind, PopKind::Answer | PopKind::Hint)).collect()
+        };
+        assert_eq!(kinds(&index, "100 eur in usd"), [(PopKind::Hint, "Exchange rates are off".into())]);
+        assert!(kinds(&index, "100 eur").is_empty(), "no advertising beside what may be something else");
+        index.money = Money { on: true, home: "PLN".into(), ..Money::default() };
+        assert!(kinds(&index, "100 eur in usd").is_empty(), "on their way");
+        index.money.problem = Some("no connection".into());
+        assert_eq!(kinds(&index, "100 eur in usd"), [(PopKind::Hint, "No exchange rates right now".into())]);
+        index.money.rates = currency::Rates::read("<Cube time='2026-12-24'><Cube currency='USD' rate='1.2'/></Cube>");
+        for text in ["100 eur in usd", "= 100 eur in usd"] {
+            assert_eq!(kinds(&index, text), [(PopKind::Answer, "120.00 USD".into())], "old rates beat none: {text}");
+        }
     }
 
     #[test]

@@ -888,7 +888,8 @@ impl Settings {
 
     fn pop(&self, room: f32) -> Vec<Group> {
         let mut rows = self.rows(&["pop"], fields::POP, room);
-        let own = rows.split_off(6);
+        let web = fields::POP.iter().position(|field| field.key == "search").unwrap_or(rows.len());
+        let own = rows.split_off(web);
         vec![Group::new("", rows), Group::new("Web, snippets and scripts", own)]
     }
 

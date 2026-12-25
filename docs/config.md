@@ -134,6 +134,7 @@ things picked most show before you type anything. Pop opens on the monitor under
 | `files` | `"auto"` | `auto` (Everything when it runs, else Windows' search index), `everything`, `windows`, `off` |
 | `browsers` | `true` | bookmarks, history and profiles of Chrome, Edge, Brave, Vivaldi, Chromium, Opera and Firefox |
 | `learn` | `true` | remember what you pick (in `%LOCALAPPDATA%\MochiShell\pop.txt`) and rank it higher next time |
+| `currency` | `false` | `true` converts money, with exchange rates from the European Central Bank |
 | `search` | `"g"` | the web shortcut offered as the last result, `Search the web for …`; `""` for none |
 | `width` | `640` | 480 to 960 DIPs |
 | `rows` | `8` | 4 to 12 results shown at once; more scroll |
@@ -160,6 +161,11 @@ focus session of the usual length or your own. This needs the timers Bit on a Ba
 
 Without a prefix, Pop also answers `5 km in mi`, `100 f to c`, `20% of 80`, `today + 45 days`, `days until
 2027-01-01`, `week`, `time in tokyo`, `3pm london in new york`, `#89b4fa` and `rgb(30, 30, 46)`.
+
+With `currency = true` it converts money too: `100 eur in pln`, `$20 to zł`, `usd in gbp`, or an amount alone, such as
+`50 usd`, into the money of your Windows region. Write sums as you like: `1,250.50`, `1 250,50`. The rates are the
+European Central Bank's reference rates for the euro and 29 other currencies: one a working day, set at about 16:00 in
+Frankfurt, so not what a bank or a card charges.
 
 Up and Down (or Tab) move. Home and End jump to the first and last results (with Shift they select text). Enter runs the first action
 (open, switch to a window, copy an answer), Ctrl+Enter the second, and Alt+1 … Alt+9 the first action of that
@@ -191,8 +197,9 @@ program of Mochi's is added to it) or from Windows' search index, which covers t
 (Settings, Privacy & security, Searching Windows). Browser history is read from the browsers' own files on this PC;
 the newest visits a browser has not yet written there show up later.
 
-**Online:** nothing on its own. Web shortcuts and the web search open your browser at the address, with what you
-typed, only when you pick them.
+**Online:** nothing on its own. With `currency = true`, typing an amount of money fetches the day's rates from
+[ecb.europa.eu](https://www.ecb.europa.eu), at most once an hour; it gets all of them, never what you typed. Web
+shortcuts and the web search open your browser at the address, with what you typed, only when you pick them.
 
 ## `[flip]`
 
@@ -800,17 +807,25 @@ Commands, which work while the Bit is in use: `notes.new <text>`, `notes.show <i
 | `copy` | `true` | also put each picture on the clipboard |
 
 Pictures of the window in front or the screen under the pointer, at once or after 3, 5 or 10 seconds, saved as PNG files.
-Region and Record open Windows' own snipping tool, which saves where its settings say. Under them are the last six
-pictures in the folder: click one to open it, or drag it out into another program (from the Blob). Not on by default: add
-`"capture"` to a Bar zone or to `[blob] bits`, or switch it on in Tune.
+Region and Record open Windows' own snipping tool, which saves where its settings say. **Text** copies text you cannot
+select, such as in a picture, a video or a dialog: drag over it, and its lines go on the clipboard; Escape or a right click
+leaves. Under them are the last six pictures in the folder: click one to open it, or drag it out into another program
+(from the Blob). Not on by default: add `"capture"` to a Bar zone or to `[blob] bits`, or switch it on in Tune.
 
-Commands: `capture.region`, `capture.window`, `capture.screen` and `capture.record`, each with the seconds to wait first
-(0 to 60) if you like. They work while the Bit is on screen, so not while a fullscreen app covers the Bar.
+Commands: `capture.region`, `capture.window`, `capture.screen`, `capture.record` and `capture.text`, each with the seconds
+to wait first (0 to 60) if you like. They work while the Bit is on screen, so not while a fullscreen app covers the Bar;
+`capture.text` works always, also without the Bit.
 
 ```toml
 [keys]
 "capture.screen" = "Ctrl+Alt+S"
+"capture.text" = "Ctrl+Alt+T"
 ```
+
+Text is read by the recognition built into Windows, on this PC, in the language you type in when Windows can read it,
+else in the first of your Windows languages it can. Windows comes with it for its own language; add others in Settings,
+Time & language, Language & region: Language options of a language, or Optional features. Without the right one, letters
+such as `ą` come out as `a`.
 
 ### wallpapers
 

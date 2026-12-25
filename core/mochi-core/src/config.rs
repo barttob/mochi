@@ -348,6 +348,8 @@ pub struct PopConfig {
     pub browsers: bool,
     /// Remember what is picked and rank it higher next time.
     pub learn: bool,
+    /// Convert currencies, with rates fetched from the European Central Bank when one is typed.
+    pub currency: bool,
     /// Web shortcuts: keyword to address, `{query}` standing for what is typed after the keyword.
     pub web: BTreeMap<String, Spanned<String>>,
     /// The web shortcut offered when a query matches little; empty for none.
@@ -378,6 +380,7 @@ impl Default for PopConfig {
             files: spanned("auto".into()),
             browsers: true,
             learn: true,
+            currency: false,
             web: POP_WEB.iter().map(|(key, url)| (key.to_string(), spanned(url.to_string()))).collect(),
             search: spanned("g".into()),
             snippets: BTreeMap::new(),
@@ -943,6 +946,7 @@ impl Config {
             files: pop.files(),
             browsers: pop.browsers,
             learn: pop.learn,
+            currency: pop.currency,
             web: pairs(&pop.web),
             search: Some(pop.search.get_ref().clone()).filter(|keyword| !keyword.is_empty()),
             snippets: pairs(&pop.snippets),
@@ -1221,6 +1225,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # files = "auto"                # auto (Everything when it runs, else Windows' index) | everything | windows | off
 # browsers = true               # bookmarks, history and profiles of the browsers installed
 # learn = true                  # rank what you pick higher next time
+# currency = false              # true converts money (`100 eur in pln`): asks the European Central Bank for its rates
 # search = "g"                  # the web shortcut offered when little matches; "" for none
 # width = 640                   # 480 to 960
 # rows = 8                      # 4 to 12 results shown at once
@@ -1633,6 +1638,7 @@ radius = 14
         use crate::events::PopFiles;
         let config = Config::default();
         assert!(config.pop.enabled);
+        assert!(!config.pop_settings().currency, "nothing goes online by itself");
         let settings = config.pop_settings();
         assert_eq!(settings.files, PopFiles::Auto);
         assert_eq!(settings.search.as_deref(), Some("g"));

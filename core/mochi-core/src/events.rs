@@ -871,6 +871,8 @@ pub struct PopSettings {
     pub browsers: bool,
     /// Remember picks (in `pop.txt`) and rank them higher next time.
     pub learn: bool,
+    /// Fetch exchange rates when an amount of money is typed.
+    pub currency: bool,
     /// Web shortcuts: keyword and address with `{query}`, in keyword order.
     pub web: Vec<(String, String)>,
     /// The web shortcut offered when a query matches little, if any.

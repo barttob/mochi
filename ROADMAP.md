@@ -185,7 +185,7 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 ### Optional, if time allows
 - [ ] Browser picker that routes links by rule
 - [ ] Browser extension for searching open tabs
-- [ ] Live currency rates
+- [x] Currency conversion with the European Central Bank's daily rates (off by default)
 
 ### Poke
 - [x] `mochi open`, `mochi run`, `mochi flavour` and `mochi profile`
