@@ -9,9 +9,9 @@ use mochi_core::time::{LocalTime, LocaleNames, ZoneOffsets};
 use mochi_ui::{Node, glyph};
 
 use crate::bit::{Bit, BitContext, Glance, Kind, Tile};
-use crate::clock::logic::{Piece, parse, render, uses_seconds};
 use crate::options::{OptionError, Options};
 use config::Place;
+use mochi_core::picture::{Piece, parse, render, uses_seconds};
 use view::Reading;
 
 pub const KIND: Kind = Kind { name: "world", summary: "What time it is in other places", create, sample };

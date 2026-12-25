@@ -2,7 +2,8 @@
 
 use super::Answer;
 use super::fuzzy::fold;
-use crate::time::{LocalTime, utc_offset};
+use crate::picture::short_time;
+use crate::time::{LocalTime, LocaleNames, utc_offset};
 
 /// Cities, countries and zone abbreviations (lower case, without accents) and their Windows time zone keys.
 pub const ZONES: &[(&str, &str)] = &[
@@ -218,8 +219,15 @@ const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /// The time somewhere else: `time in tokyo`, `tokyo time`, `now in tokyo`, `3pm in tokyo` (today here, there),
 /// `3pm london in tokyo`. `now_utc` is Unix seconds, `here` the local offset in minutes ahead of UTC, and
-/// `offset_of(windows_key, utc_seconds)` a zone's offset then. None for other text and unknown places.
-pub fn answer(text: &str, now_utc: i64, here: i32, offset_of: &dyn Fn(&str, i64) -> Option<i32>) -> Option<Answer> {
+/// `offset_of(windows_key, utc_seconds)` a zone's offset then. Times are written as `locale` has them. None for other
+/// text and unknown places.
+pub fn answer(
+    text: &str,
+    now_utc: i64,
+    here: i32,
+    locale: &LocaleNames,
+    offset_of: &dyn Fn(&str, i64) -> Option<i32>,
+) -> Option<Answer> {
     let folded: String = text.trim().trim_end_matches('?').chars().map(fold).collect();
     let words: Vec<&str> = folded.split_whitespace().collect();
     let (from, to) = match words.as_slice() {
@@ -247,14 +255,15 @@ pub fn answer(text: &str, now_utc: i64, here: i32, offset_of: &dyn Fn(&str, i64)
             };
             let day = (now_utc + i64::from(offset) * 60).div_euclid(DAY);
             let local = day * DAY + minutes * 60;
-            (local - i64::from(offset) * 60, day, format!("{} {label}", hh_mm(minutes)))
+            let asked = short_time(&LocalTime::from_epoch_seconds(local), locale);
+            (local - i64::from(offset) * 60, day, format!("{asked} {label}"))
         }
     };
     let (name, key) = to;
     let offset = offset_of(key, utc)?;
     let there = LocalTime::from_epoch_seconds(utc + i64::from(offset) * 60);
     let shift = (utc + i64::from(offset) * 60).div_euclid(DAY) - source_day;
-    let clock = format!("{:02}:{:02}", there.hour, there.minute);
+    let clock = short_time(&there, locale);
     let day = match shift {
         0 => String::new(),
         1 => ", +1 day".to_string(),
@@ -346,10 +355,6 @@ fn clock(words: &[&str]) -> Option<(i64, usize)> {
     (hour < 24 && minute < 60).then_some((hour * 60 + minute, used))
 }
 
-fn hh_mm(minutes: i64) -> String {
-    format!("{:02}:{:02}", minutes / 60, minutes % 60)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,7 +378,15 @@ mod tests {
     }
 
     fn ask(text: &str) -> Option<Answer> {
-        answer(text, now_utc(), 60, &offset_of)
+        answer(text, now_utc(), 60, &LocaleNames::english(), &offset_of)
+    }
+
+    #[test]
+    fn times_are_written_as_windows_has_them() {
+        let american = LocaleNames { short_time: "h:mm tt".into(), ..LocaleNames::english() };
+        let london = answer("15:00 in london", now_utc(), 60, &american, &offset_of).unwrap();
+        assert_eq!(london.title, "2:00 PM Wed in London");
+        assert_eq!((london.subtitle.as_str(), london.copy.as_str()), ("3:00 PM here, UTC", "2:00 PM"));
     }
 
     #[test]

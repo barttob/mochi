@@ -2,7 +2,8 @@
 //! `unix 1700000000`, and the plain-words times reminders read (`tomorrow at 5pm`).
 
 use super::Answer;
-use crate::time::{LocalTime, days_in_month, step_month};
+use crate::picture::{short_time, time_with_seconds};
+use crate::time::{LocalTime, LocaleNames, days_in_month, step_month};
 use crate::when;
 
 const DAY: i64 = 86_400;
@@ -25,8 +26,8 @@ const MONTHS: [&str; 12] = [
 const MOST: i64 = 100_000;
 
 /// The answer to a date question in English words, worked out from `now` (the local time); None for text that is
-/// not one (`notepad`).
-pub fn answer(text: &str, now: LocalTime) -> Option<Answer> {
+/// not one (`notepad`). Times of day are written as `locale` has them.
+pub fn answer(text: &str, now: LocalTime, locale: &LocaleNames) -> Option<Answer> {
     let text = text.trim().trim_end_matches('?').trim_end();
     let lower = text.to_lowercase();
     let tokens = tokens(&lower);
@@ -38,7 +39,7 @@ pub fn answer(text: &str, now: LocalTime) -> Option<Answer> {
     let answer = match words.as_slice() {
         [] => return None,
         ["now"] | ["time"] | ["time", "now"] | ["current", "time"] | ["what", "time", "is", "it"] => {
-            Some(clock_now(now))
+            Some(clock_now(now, locale))
         }
         ["date"] | ["date", "today"] | ["today", "date"] | ["what", "day", "is", "it"] => {
             Some(date_answer(today, today))
@@ -47,7 +48,7 @@ pub fn answer(text: &str, now: LocalTime) -> Option<Answer> {
             Some(week(today))
         }
         ["unix" | "timestamp" | "epoch"] | ["unix", "time" | "timestamp"] => Some(unix_now(now)),
-        ["unix" | "timestamp" | "epoch", number] => from_unix(number, now),
+        ["unix" | "timestamp" | "epoch", number] => from_unix(number, now, locale),
         ["days", "until" | "till" | "to" | "before", rest @ ..] => {
             whole(rest, today).map(|day| count(day - today, format!("until {}", long_date(day))))
         }
@@ -68,7 +69,7 @@ pub fn answer(text: &str, now: LocalTime) -> Option<Answer> {
     answer
         .or_else(|| relative(&words, today))
         .or_else(|| expression(&words, today))
-        .or_else(|| if lone_clock { None } else { phrase(text, now) })
+        .or_else(|| if lone_clock { None } else { phrase(text, now, locale) })
 }
 
 /// Words, `+`, `-`, and ISO dates kept whole.
@@ -160,8 +161,8 @@ fn count(days: i64, subtitle: String) -> Answer {
     Answer { title: format!("{days} {unit}"), subtitle, copy: days.to_string() }
 }
 
-fn clock_now(now: LocalTime) -> Answer {
-    let time = format!("{:02}:{:02}", now.hour, now.minute);
+fn clock_now(now: LocalTime, locale: &LocaleNames) -> Answer {
+    let time = short_time(&now, locale);
     Answer { title: time.clone(), subtitle: long_date(day_of(now)), copy: time }
 }
 
@@ -189,18 +190,17 @@ fn unix_now(now: LocalTime) -> Answer {
 }
 
 /// A Unix time in seconds (or milliseconds, when it has 13 digits or more) as a local date and time.
-fn from_unix(number: &str, now: LocalTime) -> Option<Answer> {
+fn from_unix(number: &str, now: LocalTime, locale: &LocaleNames) -> Option<Answer> {
     let value: i64 = number.parse().ok()?;
     let seconds = if value.abs() >= 100_000_000_000 { value / 1000 } else { value };
     if !(0..=253_402_300_799).contains(&seconds) {
         return None;
     }
     let t = now.local_of_utc(seconds);
-    let clock = format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second);
     Some(Answer {
-        title: format!("{} {clock}", long_date(day_of(t))),
+        title: format!("{} {}", long_date(day_of(t)), time_with_seconds(&t, locale)),
         subtitle: format!("Unix {value}"),
-        copy: format!("{} {clock}", iso(day_of(t))),
+        copy: format!("{} {:02}:{:02}:{:02}", iso(day_of(t)), t.hour, t.minute, t.second),
     })
 }
 
@@ -344,15 +344,14 @@ fn expression(words: &[&str], today: i64) -> Option<Answer> {
 }
 
 /// A whole text that reminders would read as a time (`tomorrow at 5pm`, `in 2 hours`).
-fn phrase(text: &str, now: LocalTime) -> Option<Answer> {
+fn phrase(text: &str, now: LocalTime, locale: &LocaleNames) -> Option<Answer> {
     const MARK: &str = "mochi";
     let (at, rest) = when::parse(&format!("{MARK} {text}"), now)?;
     if rest != MARK {
         return None;
     }
-    let clock = format!("{:02}:{:02}", at.hour, at.minute);
     Some(Answer {
-        title: format!("{} {clock}", long_date(day_of(at))),
+        title: format!("{} {}", long_date(day_of(at)), short_time(&at, locale)),
         subtitle: duration(at.epoch_seconds() - now.epoch_seconds()),
         copy: at.to_iso(),
     })
@@ -389,7 +388,18 @@ mod tests {
     }
 
     fn ask(text: &str) -> Answer {
-        answer(text, now()).unwrap_or_else(|| panic!("{text} should be answered"))
+        answer(text, now(), &LocaleNames::english()).unwrap_or_else(|| panic!("{text} should be answered"))
+    }
+
+    #[test]
+    fn times_are_written_as_windows_has_them() {
+        let american = LocaleNames { short_time: "h:mm tt".into(), ..LocaleNames::english() };
+        let ask = |text: &str| answer(text, now(), &american).unwrap();
+        assert_eq!((ask("now").title.as_str(), ask("now").copy.as_str()), ("2:30 PM", "2:30 PM"));
+        assert_eq!(ask("tomorrow at 5pm").title, "Saturday 19 December 2026 5:00 PM");
+        let unix = ask("unix 1700000000");
+        assert_eq!(unix.title, "Tuesday 14 November 2023 11:13:20 PM");
+        assert_eq!(unix.copy, "2023-11-14 23:13:20", "copied for other programs to read");
     }
 
     fn copy(text: &str) -> String {
@@ -443,7 +453,8 @@ mod tests {
         let week = ask("week number");
         assert_eq!((week.title.as_str(), week.copy.as_str()), ("Week 51", "51"));
         assert_eq!(week.subtitle, "Monday 14 December to Sunday 20 December 2026");
-        assert_eq!(answer("week", LocalTime::on_date(2027, 1, 1, 0, 0).unwrap()).unwrap().copy, "53");
+        let new_year = LocalTime::on_date(2027, 1, 1, 0, 0).unwrap();
+        assert_eq!(answer("week", new_year, &LocaleNames::english()).unwrap().copy, "53");
         assert_eq!(copy("unix"), (LocalTime::on_date(2026, 12, 18, 13, 30).unwrap().epoch_seconds()).to_string());
         let unix = ask("unix 1700000000");
         assert_eq!(unix.title, "Tuesday 14 November 2023 23:13:20");
@@ -478,7 +489,7 @@ mod tests {
             "5 pm",
             "17:30",
         ] {
-            assert_eq!(answer(text, now()), None, "{text}");
+            assert_eq!(answer(text, now(), &LocaleNames::english()), None, "{text}");
         }
     }
 }

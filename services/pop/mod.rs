@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use mochi_core::events::{Event, IconRef, PopFiles, PopIcon, PopResults, PopSettings, ServiceCommand};
 use mochi_core::pop::{self, Scope, learn::Picks};
+use mochi_core::time::LocaleNames;
 use mochi_windows::files::{self, FoundFile};
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::{icons, locale, process, registry, tasks};
@@ -78,6 +79,7 @@ struct Last {
 
 struct State {
     settings: PopSettings,
+    locale: LocaleNames,
     sink: Sink,
     poster: Poster<Message>,
     apps: Apps,
@@ -105,6 +107,7 @@ fn run(settings: PopSettings, sink: Sink, inbox: Inbox<Message>) {
     };
     let mut state = State {
         settings,
+        locale: locale::names(),
         sink,
         poster,
         apps,
@@ -179,7 +182,8 @@ impl State {
 
     fn clock_answer(&self, text: &str) -> Vec<Candidate> {
         let offset_of = |zone: &str, utc: i64| locale::zone_offset_minutes(zone, utc);
-        let clock = Clock { now: locale::now(), utc: locale::utc_now_seconds(), offset_of: &offset_of };
+        let (now, utc) = (locale::now(), locale::utc_now_seconds());
+        let clock = Clock { now, locale: &self.locale, utc, offset_of: &offset_of };
         self.index.search(text, &self.settings, &self.picks, &clock)
     }
 

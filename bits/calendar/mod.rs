@@ -13,10 +13,10 @@ use mochi_core::time::{LocalTime, LocaleNames};
 use mochi_ui::Node;
 
 use crate::bit::{Activity, Bit, BitContext, Click, Glance, Kind, Level, Response};
-use crate::clock::logic::short_time;
 use crate::options::{OptionError, Options};
 use config::Config;
 use logic::{DAY, Date};
+use mochi_core::picture::short_time;
 use view::{Entry, EntryButton};
 
 pub const KIND: Kind = Kind {

@@ -6,8 +6,8 @@ use mochi_glaze::TextSize;
 use mochi_ui::{Align, Node, Tone, glyph};
 
 use super::logic::{Day, Forecast, Hour};
-use crate::clock::logic::{parse, render};
 use crate::lane;
+use mochi_core::picture::{parse, render};
 
 const WIDTH: f32 = 356.0;
 const INNER: f32 = WIDTH - 20.0;

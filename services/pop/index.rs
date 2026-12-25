@@ -4,9 +4,10 @@
 
 use mochi_core::command::{Action, BUILT_IN, Invocation};
 use mochi_core::events::{PopAction, PopIcon, PopItem, PopKind, PopSettings};
+use mochi_core::picture::short_time;
 use mochi_core::pop::timers::{self, Start};
 use mochi_core::pop::{self, Answer, Scope, calc, colour, dates, fuzzy, learn::Picks, pages, units, zones};
-use mochi_core::time::{LocalTime, length_words};
+use mochi_core::time::{LocalTime, LocaleNames, length_words};
 use mochi_windows::apps::StartApp;
 use mochi_windows::files::FoundFile;
 use mochi_windows::process::ProcessInfo;
@@ -68,9 +69,10 @@ pub(crate) struct Candidate {
     pub icon: Option<IconSource>,
 }
 
-/// What time it is, and how to read another zone's clock.
+/// What time it is, how to write it, and how to read another zone's clock.
 pub(crate) struct Clock<'a> {
     pub now: LocalTime,
+    pub locale: &'a LocaleNames,
     pub utc: i64,
     pub offset_of: &'a dyn Fn(&str, i64) -> Option<i32>,
 }
@@ -222,7 +224,7 @@ impl Index {
                 if let Some(id) = &settings.timers
                     && let Some(start) = timers::parse(words)
                 {
-                    out.push(Candidate { score: TOP + 1, item: timer_item(id, start, clock.now), icon: None });
+                    out.push(Candidate { score: TOP + 1, item: timer_item(id, start, clock), icon: None });
                 }
                 // A trailing space is significant: `deploy ` runs the script with no arguments.
                 self.keywords(text, settings, &mut out);
@@ -620,11 +622,8 @@ fn snippet_item(name: &str, text: &str) -> PopItem {
 }
 
 /// A timer or focus session for the Timers Bit `id` to start.
-fn timer_item(id: &str, start: Start, now: LocalTime) -> PopItem {
-    let until = |seconds| {
-        let end = now.plus_seconds(seconds);
-        format!("Until {:02}:{:02}", end.hour, end.minute)
-    };
+fn timer_item(id: &str, start: Start, clock: &Clock) -> PopItem {
+    let until = |seconds| format!("Until {}", short_time(&clock.now.plus_seconds(seconds), clock.locale));
     let (title, about, start) = match start {
         Start::Timer(length) => (
             format!("Start a timer for {}", length_words(length)),
@@ -669,11 +668,11 @@ fn answers(text: &str, clock: &Clock) -> Vec<PopItem> {
     if let Some(found) = units::convert(text).or_else(|| calc::evaluate(text)) {
         out.push(answer(found));
     }
-    if let Some(found) = dates::answer(text, clock.now) {
+    if let Some(found) = dates::answer(text, clock.now, clock.locale) {
         out.push(answer(found));
     }
     let here = i32::from(clock.now.utc_offset_minutes);
-    if let Some(found) = zones::answer(text, clock.utc, here, clock.offset_of) {
+    if let Some(found) = zones::answer(text, clock.utc, here, clock.locale, clock.offset_of) {
         out.push(answer(found));
     }
     if let Some(rgb) = colour::parse(text) {
@@ -754,7 +753,7 @@ mod tests {
     fn search(index: &Index, text: &str, picks: &Picks) -> Vec<Candidate> {
         let offset_of = |_: &str, _: i64| Some(540);
         let now = LocalTime::on_date(2026, 12, 18, 10, 0).unwrap();
-        let clock = Clock { now, utc: 1_797_588_000, offset_of: &offset_of };
+        let clock = Clock { now, locale: &LocaleNames::english(), utc: 1_797_588_000, offset_of: &offset_of };
         index.search(text, &settings(), picks, &clock)
     }
 
@@ -808,7 +807,7 @@ mod tests {
         assert_eq!(first("focus").actions[0].action, Action::command("bit.egg.focus_start"));
 
         let offset_of = |_: &str, _: i64| None;
-        let clock = Clock { now: LocalTime::default(), utc: 0, offset_of: &offset_of };
+        let clock = Clock { now: LocalTime::default(), locale: &LocaleNames::english(), utc: 0, offset_of: &offset_of };
         let without = PopSettings { timers: None, ..settings() };
         let found = index().search("timer 10", &without, &Picks::default(), &clock);
         assert!(found.iter().all(|c| c.item.kind != PopKind::Timer), "nothing to run it");

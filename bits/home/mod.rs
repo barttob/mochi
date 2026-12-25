@@ -10,8 +10,8 @@ use mochi_core::time::{LocalTime, LocaleNames};
 use mochi_ui::Node;
 
 use crate::bit::{Bit, BitContext, Click, Kind, Response};
-use crate::clock::logic::{Piece, parse, render, uses_seconds};
 use crate::options::{OptionError, Options};
+use mochi_core::picture::{Piece, parse, render, uses_seconds};
 
 pub(crate) use view::CARD;
 pub use view::with_cards;

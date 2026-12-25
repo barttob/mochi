@@ -1,17 +1,16 @@
 //! The clock Bit: the time and date in a Windows picture, with a month calendar when open.
 
 mod config;
-pub(crate) mod logic;
 mod view;
 
 use mochi_core::events::{Event, Need};
+use mochi_core::picture::{self, Piece};
 use mochi_core::time::{self, LocalTime, LocaleNames};
 use mochi_ui::Node;
 
 use crate::bit::{Bit, BitContext, Click, Kind, Response};
 use crate::options::{OptionError, Options};
 use config::Config;
-use logic::Piece;
 
 pub const KIND: Kind = Kind {
     name: "clock",
@@ -43,16 +42,16 @@ struct Clock {
 
 impl Clock {
     fn new(config: Config, ctx: &BitContext) -> Self {
-        let pieces = logic::parse(&config.format);
-        let short_time = logic::parse(&ctx.locale.short_time);
+        let pieces = picture::parse(&config.format);
+        let short_time = picture::parse(&ctx.locale.short_time);
         Self {
             id: ctx.id.to_string(),
             locale: ctx.locale.clone(),
-            seconds: logic::uses_seconds(&pieces) || logic::uses_seconds(&short_time),
+            seconds: picture::uses_seconds(&pieces) || picture::uses_seconds(&short_time),
             short_time,
             default_format: config.default_format,
             pieces,
-            long_date: logic::parse("dddd d MMMM yyyy"),
+            long_date: picture::parse("dddd d MMMM yyyy"),
             now: None,
             text: String::new(),
             shown: (0, 0),
@@ -81,7 +80,7 @@ impl Bit for Clock {
     fn update(&mut self, event: &Event) -> bool {
         match event {
             Event::Time(time) => {
-                let text = logic::render(&self.pieces, time, &self.locale);
+                let text = picture::render(&self.pieces, time, &self.locale);
                 let header = |t: &LocalTime| (t.year, t.month, t.day, t.hour, t.minute, t.utc_offset_minutes);
                 let header_changed = self.now.as_ref().map(header) != Some(header(time))
                     || (self.seconds && self.now.is_some_and(|t| t.second != time.second));
@@ -107,13 +106,13 @@ impl Bit for Clock {
 
     fn open(&self) -> Option<Node> {
         let now = self.now?;
-        let clock = logic::render(&self.short_time, &now, &self.locale);
-        let date = logic::render(&self.long_date, &now, &self.locale);
+        let clock = picture::render(&self.short_time, &now, &self.locale);
+        let date = picture::render(&self.long_date, &now, &self.locale);
         Some(view::calendar(&self.id, self.shown, now, clock, date, &self.locale))
     }
 
     fn tooltip(&self) -> Option<String> {
-        self.now.map(|t| logic::render(&self.long_date, &t, &self.locale))
+        self.now.map(|t| picture::render(&self.long_date, &t, &self.locale))
     }
 
     fn click(&self, click: Click) -> Response {

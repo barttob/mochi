@@ -1,6 +1,6 @@
-//! Clock text: reading Windows date/time pictures and writing times with them.
+//! Dates and times written with Windows' pictures, such as `HH:mm`.
 
-use mochi_core::time::{LocalTime, LocaleNames};
+use crate::time::{LocalTime, LocaleNames};
 
 /// One piece of a parsed picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +56,21 @@ pub fn uses_seconds(pieces: &[Piece]) -> bool {
 /// The time of day as Windows is set to write it: `17:05` or `5:05 PM`.
 pub fn short_time(time: &LocalTime, locale: &LocaleNames) -> String {
     render(&parse(&locale.short_time), time, locale)
+}
+
+/// `short_time` with the seconds after the minutes: `17:05:09` or `5:05:09 PM`.
+pub fn time_with_seconds(time: &LocalTime, locale: &LocaleNames) -> String {
+    let mut pieces = parse(&locale.short_time);
+    if !uses_seconds(&pieces)
+        && let Some(minutes) = pieces.iter().position(|piece| matches!(piece, Piece::Field('m', _)))
+    {
+        let between = match pieces[..minutes].last() {
+            Some(Piece::Literal(text)) => text.clone(),
+            _ => ":".into(),
+        };
+        pieces.splice(minutes + 1..minutes + 1, [Piece::Literal(between), Piece::Field('s', 2)]);
+    }
+    render(&pieces, time, locale)
 }
 
 /// Writes a time with a parsed picture. AM/PM designators are English: the locale does not carry them.
@@ -137,6 +152,18 @@ mod tests {
         assert_eq!(show("'day' d 'of' MMMM", &t), "day 5 of February");
         assert_eq!(show("HH'h' o''clock", &t), "09h o'clock");
         assert_eq!(show("[d]", &t), "[5]");
+    }
+
+    #[test]
+    fn adds_seconds_to_the_short_time() {
+        let write = |picture: &str| {
+            let locale = LocaleNames { short_time: picture.into(), ..LocaleNames::english() };
+            time_with_seconds(&at(17, 5, 9), &locale)
+        };
+        assert_eq!(write("HH:mm"), "17:05:09");
+        assert_eq!(write("h:mm tt"), "5:05:09 PM");
+        assert_eq!(write("H.mm"), "17.05.09");
+        assert_eq!(write("HH:mm:ss"), "17:05:09");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use mochi_core::time::{self, LocalTime, LocaleNames};
 use mochi_core::when;
 
-use crate::clock::logic::short_time;
+use mochi_core::picture::short_time;
 
 pub const DAY: i64 = 86_400;
 

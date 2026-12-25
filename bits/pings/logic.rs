@@ -6,7 +6,7 @@ use mochi_core::events::{Ping, PingRule};
 use mochi_core::pings::QuietHours;
 use mochi_core::time::{LocalTime, LocaleNames};
 
-use crate::clock::logic::short_time;
+use mochi_core::picture::short_time;
 
 /// Most notifications an app's group shows before `N more`, unless expanded.
 pub const GROUP_ROWS: usize = 3;

@@ -15,6 +15,7 @@ pub mod keys;
 pub mod mods;
 pub mod notes;
 pub mod panel;
+pub mod picture;
 pub mod pictures;
 pub mod pings;
 pub mod pins;

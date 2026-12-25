@@ -8,8 +8,8 @@ use mochi_ui::node::GroupStyle;
 use mochi_ui::{Align, Node, Tone, glyph};
 
 use super::logic;
-use crate::clock::logic::short_time;
 use crate::lane;
+use mochi_core::picture::short_time;
 
 const WIDTH: f32 = 380.0;
 const INNER: f32 = WIDTH - 20.0;
