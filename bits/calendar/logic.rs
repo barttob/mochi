@@ -65,14 +65,17 @@ pub fn starting(summary: &str, minutes: i64) -> String {
     }
 }
 
+/// Whether a link opens an online meeting.
+pub fn is_meeting(url: &str) -> bool {
+    const MEETINGS: [&str; 6] =
+        ["teams.microsoft.com", "teams.live.com", "zoom.us", "zoomgov.com", "meet.google.com", "webex.com"];
+    let host = url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or_default();
+    MEETINGS.iter().any(|m| host == *m || host.strip_suffix(m).is_some_and(|rest| rest.ends_with('.')))
+}
+
 /// `Join` for online meetings, `Open` for other links.
 pub fn link_label(url: &str) -> &'static str {
-    const MEETINGS: [&str; 5] = ["teams.microsoft.com", "teams.live.com", "zoom.us", "meet.google.com", "webex.com"];
-    let host = url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or_default();
-    match MEETINGS.iter().any(|m| host == *m || host.ends_with(&format!(".{m}"))) {
-        true => "Join",
-        false => "Open",
-    }
+    if is_meeting(url) { "Join" } else { "Open" }
 }
 
 /// `Today 17:00`, `Tomorrow 09:00`, `Friday 09:00` within a week, else `Thu 24 Dec 09:00` (with the year when it is

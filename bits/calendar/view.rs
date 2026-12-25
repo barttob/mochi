@@ -26,10 +26,23 @@ pub fn closed(next: Option<&str>) -> Node {
     }
 }
 
-/// One row for the Blob: a due reminder or an event about to start.
-pub fn compact(text: &str, reminder: bool) -> Node {
+/// One row for the Blob: a due reminder or an event about to start, with a button to `join` its online meeting.
+pub fn compact(text: &str, reminder: bool, join: Option<&str>) -> Node {
     let icon = if reminder { glyph::BELL } else { glyph::CALENDAR };
-    Node::row([Node::icon_sized(icon, TextSize::Body, Tone::Accent), Node::text(text).bold().max_width(170.0).into()])
+    let mut row =
+        vec![Node::icon_sized(icon, TextSize::Body, Tone::Accent), Node::text(text).bold().max_width(170.0).into()];
+    row.extend(join.map(|url| small_button("Join", url.to_string())));
+    Node::row(row)
+}
+
+/// A filled button that opens an address, small enough for a line of text.
+fn small_button(label: &str, url: String) -> Node {
+    Node::Button {
+        content: Box::new(Node::text(label).size(TextSize::Caption).bold().into()),
+        label: label.into(),
+        action: Action::Open(url),
+        filled: true,
+    }
 }
 
 /// The month grid's state.
@@ -166,12 +179,7 @@ pub fn glance(
     }
     children.extend(entries.into_iter().take(GLANCE_ENTRIES).map(|entry| {
         let join = match entry.button {
-            Some(EntryButton::Link(label, url)) => Some(Node::Button {
-                content: Box::new(Node::text(label).size(TextSize::Caption).bold().into()),
-                label: label.into(),
-                action: Action::Open(url),
-                filled: true,
-            }),
+            Some(EntryButton::Link(label, url)) => Some(small_button(label, url)),
             _ => None,
         };
         let room = CARD - 16.0 - 58.0 - if join.is_some() { 60.0 } else { 0.0 };

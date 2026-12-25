@@ -30,6 +30,8 @@ pub const KIND: Kind = Kind {
 const LIVE_MINUTES: i64 = 10;
 /// And peeks once this many minutes ahead.
 const PEEK_MINUTES: i64 = 5;
+/// An online meeting stays, with its Join button, until this many minutes after it started.
+const JOIN_MINUTES: i64 = 5;
 
 fn sample() -> Vec<Event> {
     let now = LocalTime { utc_offset_minutes: 60, ..LocalTime::on_date(2026, 12, 16, 9, 41).unwrap_or_default() };
@@ -166,6 +168,18 @@ impl Calendar {
         })
     }
 
+    /// The event the Blob shows, with whole minutes until it starts: the first about to, or an online meeting that
+    /// just did.
+    fn at_hand(&self) -> Option<(&Item, i64)> {
+        let now = self.now?;
+        self.items.iter().filter(|item| !self.event(item).all_day()).find_map(|item| {
+            let minutes = logic::minutes_until(&item.start, &now);
+            let late = if self.event(item).meeting().is_some() { JOIN_MINUTES } else { 0 };
+            let running = minutes >= 0 || item.end.epoch_seconds() > now.epoch_seconds();
+            ((-late..=LIVE_MINUTES).contains(&minutes) && running).then_some((item, minutes))
+        })
+    }
+
     fn due(&self) -> impl Iterator<Item = &Reminder> {
         let now = self.now.map_or(i64::MIN, |n| n.epoch_seconds());
         self.reminders.iter().filter(move |r| r.at.epoch_seconds() <= now)
@@ -179,23 +193,29 @@ impl Calendar {
         let mut peek = None;
         for reminder in self.due() {
             if !self.peeked_reminders.contains(&reminder.id) {
-                peek = Some((reminder.text.clone(), Some(reminder.id), None));
+                peek = Some((view::compact(&reminder.text, true, None), Some(reminder.id), None));
             }
         }
         for (item, minutes) in self.upcoming() {
             let key = (item.feed, item.event, item.start.epoch_seconds());
             if minutes <= PEEK_MINUTES && !self.peeked_events.contains(&key) {
-                peek = Some((logic::starting(&self.event(item).summary, minutes), None, Some(key)));
+                peek = Some((self.starting(item, minutes), None, Some(key)));
                 break;
             }
         }
-        let Some((text, reminder, event)) = peek else { return false };
+        let Some((look, reminder, event)) = peek else { return false };
         // Everything due now counts as handed out, so a burst peeks once.
         let due: Vec<u64> = self.due().map(|r| r.id).collect();
         self.peeked_reminders.extend(due.into_iter().chain(reminder));
         self.peeked_events.extend(event);
-        self.peek = Some(Activity { look: view::compact(&text, reminder.is_some()), level: Level::Alert });
+        self.peek = Some(Activity { look, level: Level::Alert });
         true
+    }
+
+    /// The Blob's row for an event about to start.
+    fn starting(&self, item: &Item, minutes: i64) -> Node {
+        let event = self.event(item);
+        view::compact(&logic::starting(&event.summary, minutes), false, event.meeting())
     }
 
     fn update_feed(&mut self, key: &str, result: &Result<String, String>) -> bool {
@@ -343,14 +363,13 @@ impl Bit for Calendar {
         if let Some(first) = due.next() {
             let more = due.count();
             let look = match more {
-                0 => view::compact(&first.text, true),
-                _ => view::compact(&format!("{} (+{more})", first.text), true),
+                0 => view::compact(&first.text, true, None),
+                _ => view::compact(&format!("{} (+{more})", first.text), true, None),
             };
             return Some(Activity { look, level: Level::Alert });
         }
-        let (item, minutes) = self.upcoming().find(|(_, minutes)| *minutes <= LIVE_MINUTES)?;
-        let text = logic::starting(&self.event(item).summary, minutes);
-        Some(Activity { look: view::compact(&text, false), level: Level::Running })
+        let (item, minutes) = self.at_hand()?;
+        Some(Activity { look: self.starting(item, minutes), level: Level::Running })
     }
 
     fn take_peek(&mut self) -> Option<Activity> {
@@ -602,19 +621,39 @@ mod tests {
     }
 
     #[test]
-    fn events_about_to_start() {
+    fn meetings_about_to_start_can_be_joined() {
         let mut bit = linked();
         assert_eq!(bit.live(), None);
         assert!(bit.update(&Event::Time(at("2026-12-16T10:51"))));
         let live = bit.live().unwrap();
-        assert_eq!((live.look.texts(), live.level), (vec!["Design review in 9 min"], Level::Running));
+        assert_eq!((live.look.texts(), live.level), (vec!["Design review in 9 min", "Join"], Level::Running));
+        let join = Action::Open("https://teams.microsoft.com/l/meetup-join/sample".into());
+        assert_eq!(live.look.actions(), std::slice::from_ref(&join));
         assert_eq!(bit.take_peek(), None, "peeks only five minutes ahead");
         bit.update(&Event::Time(at("2026-12-16T10:55")));
-        assert_eq!(bit.take_peek().unwrap().look.texts(), ["Design review in 5 min"]);
+        let peek = bit.take_peek().unwrap().look;
+        assert_eq!((peek.texts(), peek.actions()), (vec!["Design review in 5 min", "Join"], vec![join]));
         bit.update(&Event::Time(at("2026-12-16T10:56")));
         assert_eq!(bit.take_peek(), None);
-        bit.update(&Event::Time(at("2026-12-16T11:00")));
-        assert_eq!(bit.live().unwrap().look.texts(), ["Design review now"]);
+        for late in ["2026-12-16T11:00", "2026-12-16T11:05"] {
+            bit.update(&Event::Time(at(late)));
+            assert_eq!(bit.live().unwrap().look.texts(), ["Design review now", "Join"], "{late}");
+        }
+        assert_eq!(bit.closed().texts().last(), Some(&"17:00 Call Ana"), "the Bar is already at what comes next");
+        assert!(bit.update(&Event::Time(at("2026-12-16T11:06"))));
+        assert_eq!(bit.live(), None);
+    }
+
+    #[test]
+    fn other_events_have_nothing_to_join_and_end_at_their_start() {
+        let mut bit = bit("links = [\"https://example.com/work.ics\"]");
+        let ics = concat!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Dentist\r\nDTSTART:20261216T110000\r\n",
+            "DTEND:20261216T120000\r\nURL:https://example.com/dentist\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        bit.update(&Event::Time(at("2026-12-16T10:58")));
+        bit.update(&Event::Output { key: "calendar:link1".into(), result: Ok(ics.into()) });
+        assert_eq!(bit.live().unwrap().look.texts(), ["Dentist in 2 min"]);
         bit.update(&Event::Time(at("2026-12-16T11:01")));
         assert_eq!(bit.live(), None);
     }

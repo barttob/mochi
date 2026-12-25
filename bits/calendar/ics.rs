@@ -2,6 +2,8 @@
 
 use mochi_core::time::{self, LocalTime};
 
+use super::logic::is_meeting;
+
 const DAY: i64 = 86_400;
 /// Most candidate dates one event is walked through per expansion, so a broken rule cannot stall the interface.
 const MAX_STEPS: u32 = 50_000;
@@ -56,6 +58,8 @@ pub struct Event {
     pub location: String,
     pub description: String,
     pub url: Option<String>,
+    /// The online meeting, from calendars that name it apart.
+    pub conference: Option<String>,
     /// None for a single event, and for rules Mochi cannot follow (then only the first occurrence shows).
     pub rule: Option<Rule>,
     /// Occurrences left out (`EXDATE`, and those moved by another `VEVENT` with a `RECURRENCE-ID`).
@@ -67,9 +71,15 @@ impl Event {
         self.start.date_only
     }
 
-    /// The address to open for it: `URL`, or else the first http(s) address in its location or description.
+    /// The address of its online meeting: an invitation names it among others, such as how to dial in.
+    pub fn meeting(&self) -> Option<&str> {
+        let own = [self.conference.as_deref(), self.url.as_deref()].into_iter().flatten();
+        own.chain(links(&self.location)).chain(links(&self.description)).find(|url| is_meeting(url))
+    }
+
+    /// The address to open for it: its meeting, `URL`, or the first http(s) address in its location or description.
     pub fn link(&self) -> Option<&str> {
-        self.url.as_deref().or_else(|| first_link(&self.location)).or_else(|| first_link(&self.description))
+        self.meeting().or(self.url.as_deref()).or_else(|| links(&self.location).chain(links(&self.description)).next())
     }
 
     /// Starts and ends, on `now`'s local clock, of the occurrences that overlap `from..to`, in order.
@@ -161,12 +171,16 @@ impl Event {
     }
 }
 
-/// The first `http://` or `https://` address in `text`.
-fn first_link(text: &str) -> Option<&str> {
-    let start = text.find("https://").into_iter().chain(text.find("http://")).min()?;
-    let rest = &text[start..];
-    let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'')).unwrap_or(rest.len());
-    Some(rest[..end].trim_end_matches(['.', ',', ';', ')']))
+/// The http(s) addresses in a text, in order.
+fn links(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let start = rest.find("https://").into_iter().chain(rest.find("http://")).min()?;
+        let from = &rest[start..];
+        let end = from.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'')).unwrap_or(from.len());
+        rest = &from[end..];
+        Some(from[..end].trim_end_matches(['.', ',', ';', ')']))
+    })
 }
 
 /// Every `VEVENT` in an ICS text. Cancelled events and those without a start are left out.
@@ -223,6 +237,7 @@ struct Draft {
     location: String,
     description: String,
     url: Option<String>,
+    conference: Option<String>,
     rule: Option<Option<Rule>>,
     except: Vec<Stamp>,
     recurrence: Option<Stamp>,
@@ -231,13 +246,16 @@ struct Draft {
 
 impl Draft {
     fn read(&mut self, name: &str, params: &[(String, String)], value: &str) {
+        let address = || Some(value.trim().to_string()).filter(|u| u.starts_with("http"));
         let date_only = params.iter().any(|(k, v)| k == "VALUE" && v.eq_ignore_ascii_case("DATE"));
         match name {
             "UID" => self.uid = value.to_string(),
             "SUMMARY" => self.summary = unescape(value),
             "LOCATION" => self.location = unescape(value),
             "DESCRIPTION" => self.description = unescape(value),
-            "URL" => self.url = Some(value.trim().to_string()).filter(|u| u.starts_with("http")),
+            "URL" => self.url = address(),
+            // Google's and Outlook's names for it, and the standard's (RFC 7986).
+            "X-GOOGLE-CONFERENCE" | "X-MICROSOFT-SKYPETEAMSMEETINGURL" | "CONFERENCE" => self.conference = address(),
             "DTSTART" => self.start = stamp(value, date_only),
             "DTEND" => self.end = stamp(value, date_only),
             "DURATION" => self.duration = duration(value),
@@ -269,6 +287,7 @@ impl Draft {
             location: self.location,
             description: self.description,
             url: self.url,
+            conference: self.conference,
             rule: self.rule.flatten(),
             except: self.except,
         };
@@ -453,6 +472,27 @@ mod tests {
     }
 
     #[test]
+    fn the_meeting_is_found_among_other_links() {
+        let one = |lines: &str| {
+            let event = format!("BEGIN:VEVENT\r\nDTSTART:20261216T093000\r\n{lines}END:VEVENT\r\n");
+            parse(&calendar(&event)).remove(0)
+        };
+        let both = |event: &Event| (event.meeting().map(String::from), event.link().map(String::from));
+        let some = |url: &str| Some(url.to_string());
+
+        let agenda =
+            one("DESCRIPTION:Agenda: https://docs.example.com/a\\nJoin: https://us02web.zoom.us/j/1?pwd=x\r\n");
+        assert_eq!(
+            both(&agenda),
+            (some("https://us02web.zoom.us/j/1?pwd=x"), some("https://us02web.zoom.us/j/1?pwd=x"))
+        );
+        let google = one("URL:https://example.com/e\r\nX-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij\r\n");
+        assert_eq!(both(&google).0, some("https://meet.google.com/abc-defg-hij"));
+        let plain = one("URL:https://example.com/e\r\nLOCATION:https://notzoom.us/map\r\n");
+        assert_eq!(both(&plain), (None, some("https://example.com/e")));
+    }
+
+    #[test]
     fn utc_dates_and_urls() {
         let text = calendar(concat!(
             "BEGIN:VEVENT\nSUMMARY:Call\nDTSTART:20261216T230000Z\nDURATION:PT1H30M\nURL:https://example.com/x\nEND:VEVENT\n",
@@ -524,9 +564,9 @@ mod tests {
         assert_eq!(duration("-PT5M"), None);
         assert_eq!(duration("PT5"), None);
         assert_eq!(unescape("a\\;b\\\\c\\Nd"), "a;b\\c\nd");
-        assert_eq!(first_link("see (https://x.org/a?b=1)."), Some("https://x.org/a?b=1"));
-        assert_eq!(first_link("http://a https://b"), Some("http://a"));
-        assert_eq!(first_link("no link"), None);
+        assert_eq!(links("see (https://x.org/a?b=1).").collect::<Vec<_>>(), ["https://x.org/a?b=1"]);
+        assert_eq!(links("http://a, <https://b> http://c").collect::<Vec<_>>(), ["http://a", "https://b", "http://c"]);
+        assert_eq!(links("no link").next(), None);
         let (name, params, value) = property("DTSTART;TZID=\"America/New_York\":20261216T093000").unwrap();
         assert_eq!((name.as_str(), params[0].1.as_str(), value), ("DTSTART", "America/New_York", "20261216T093000"));
         assert_eq!(stamp("2026121", false), None);
