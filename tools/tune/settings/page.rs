@@ -164,14 +164,20 @@ impl<'a> Page<'a> {
         self.out.height = top;
         let (first_op, first_hit) = (self.out.ops.len(), self.out.hits.len());
         if !row.title.is_empty() {
-            let mut title = vec![Node::text(&row.title).into()];
-            if let Some(reset) = &row.reset {
+            let reset = row.reset.as_ref().map(|reset| {
                 let icon = Node::icon_sized(glyph::REFRESH, TextSize::Caption, Tone::Accent);
-                title.push(Node::button(icon, format!("Reset {}", row.title.to_lowercase()), reset.clone()));
-            }
-            let laid = self.lay(&Node::Row { children: title, gap: Some(5.0) }, words);
-            let height = laid.height;
+                let label = format!("Reset {}", row.title.to_lowercase());
+                self.lay(&Node::button(icon, label, reset.clone()), words)
+            });
+            let taken = reset.as_ref().map_or(0.0, |reset| reset.width + 5.0);
+            let laid = self.lay(&Node::text(&row.title).into(), words - taken);
+            let (width, height) = (laid.width, laid.height);
             place(&mut self.out, laid, INSET, top);
+            // It appears with the first change, so it adds no height: the controls below stay under the pointer.
+            if let Some(reset) = reset {
+                let y = top + (height - reset.height) / 2.0;
+                place(&mut self.out, reset, INSET + width + 5.0, y);
+            }
             self.out.height = top + height;
         }
         self.paragraph(&row.help, INSET, words, 1.0);

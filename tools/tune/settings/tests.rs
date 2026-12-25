@@ -167,6 +167,23 @@ fn every_option_can_be_changed_and_reset() {
     }
 }
 
+/// A first change shows the Reset icon; the controls must stay under the pointer for the next click.
+#[test]
+fn a_change_moves_no_control() {
+    let mut s = on_file("still", TEMPLATE);
+    s.section = Section::Look;
+    let places = |s: &Test| {
+        let laid = s.lay();
+        let hits = laid.hits.iter().filter(|hit| !hit.label.starts_with("Reset") && !hit.label.starts_with("Undo"));
+        (laid.height, hits.map(|hit| (hit.label.clone(), hit.rect.y)).collect::<Vec<_>>())
+    };
+    let before = places(&s);
+    s.run("pick", &[&Place::new(&["glaze"], "colour").id(), "dark"]);
+    s.run("pick", &[&Place::new(&["glaze"], "gap").id(), "9"]);
+    assert!(s.lay().hits.iter().any(|hit| hit.label.starts_with("Reset")));
+    assert_eq!(places(&s), before);
+}
+
 #[test]
 fn a_font_is_chosen_from_the_installed_ones() {
     let mut s = on_file("font", "[glaze]\nfont = \"georgia\"\n");
