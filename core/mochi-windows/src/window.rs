@@ -217,8 +217,8 @@ struct Slot {
     pressed: Cell<Option<MouseButton>>,
     /// The last press, to tell double clicks.
     last_press: Cell<Option<LastPress>>,
-    /// The pointer is over text that can be edited, and shows as an I-beam.
-    text_cursor: Cell<bool>,
+    /// The shape the pointer has over the window.
+    pointer: Cell<Pointer>,
     /// The first half of a character outside the Basic Multilingual Plane, waiting for its second half.
     surrogate: Cell<Option<u16>>,
     /// Whether this is an `App` window, which hears about size changes.
@@ -273,7 +273,7 @@ impl Window {
             tracking: Cell::new(false),
             pressed: Cell::new(None),
             last_press: Cell::new(None),
-            text_cursor: Cell::new(false),
+            pointer: Cell::new(Pointer::Arrow),
             surrogate: Cell::new(None),
             app: spec.kind == WindowKind::App,
             caption: Cell::new(None),
@@ -465,9 +465,18 @@ impl Window {
     /// Shows the pointer over this window as an I-beam (over text that can be edited) or as the arrow. Call it as the
     /// pointer moves.
     pub fn set_text_cursor(&self, on: bool) {
+        self.set_cursor(if on { Pointer::Text } else { Pointer::Arrow });
+    }
+
+    /// Shows the pointer over this window as a cross, to choose a place with. Call it as the pointer moves.
+    pub fn set_cross_cursor(&self) {
+        self.set_cursor(Pointer::Cross);
+    }
+
+    fn set_cursor(&self, pointer: Pointer) {
         // Windows asked for the pointer's shape before it told of the move, so a change shows right away.
-        if self.slot().is_some_and(|slot| slot.text_cursor.replace(on) != on) {
-            show_cursor(on);
+        if self.slot().is_some_and(|slot| slot.pointer.replace(pointer) != pointer) {
+            show_cursor(pointer);
         }
     }
 
@@ -652,8 +661,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
     // SAFETY: `raw` is the live slot of this window (checked above).
-    if msg == WM_SETCURSOR && lparam.0 as u32 & 0xFFFF == HTCLIENT && unsafe { (*raw).text_cursor.get() } {
-        show_cursor(true);
+    let pointer = unsafe { (*raw).pointer.get() };
+    if msg == WM_SETCURSOR && lparam.0 as u32 & 0xFFFF == HTCLIENT && pointer != Pointer::Arrow {
+        show_cursor(pointer);
         return LRESULT(1);
     }
     // SAFETY: `raw` is the live slot of this window (checked above).
@@ -704,10 +714,22 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     }
 }
 
-/// Shows the pointer as an I-beam (`text`) or as the arrow.
-fn show_cursor(text: bool) {
+/// The pointer's shape over a window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pointer {
+    Arrow,
+    Text,
+    Cross,
+}
+
+fn show_cursor(pointer: Pointer) {
+    let name = match pointer {
+        Pointer::Arrow => IDC_ARROW,
+        Pointer::Text => IDC_IBEAM,
+        Pointer::Cross => IDC_CROSS,
+    };
     unsafe {
-        if let Ok(cursor) = LoadCursorW(None, if text { IDC_IBEAM } else { IDC_ARROW }) {
+        if let Ok(cursor) = LoadCursorW(None, name) {
             SetCursor(Some(cursor));
         }
     }

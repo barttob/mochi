@@ -12,6 +12,16 @@ pub fn is_picture(name: &str) -> bool {
         .is_some_and(|(stem, kind)| !stem.is_empty() && KINDS.iter().any(|known| known.eq_ignore_ascii_case(kind)))
 }
 
+/// The seconds to wait first that a `capture.*` command was given; 0 for none.
+pub fn wait(arg: Option<&str>) -> Result<u8, String> {
+    let Some(seconds) = arg.map(str::trim).filter(|arg| !arg.is_empty()) else { return Ok(0) };
+    seconds
+        .parse()
+        .ok()
+        .filter(|seconds| *seconds <= MAX_WAIT)
+        .ok_or_else(|| format!("needs the seconds to wait first, 0 to {MAX_WAIT}, or nothing"))
+}
+
 /// The service command a `capture.*` name stands for, or what is wrong with its argument; None for other commands.
 pub fn capture_command(name: &str, arg: Option<&str>) -> Option<Result<ServiceCommand, String>> {
     let kind = match name {
@@ -21,14 +31,7 @@ pub fn capture_command(name: &str, arg: Option<&str>) -> Option<Result<ServiceCo
         "capture.record" => CaptureKind::Record,
         _ => return None,
     };
-    let wait = match arg.map(str::trim).filter(|arg| !arg.is_empty()) {
-        None => Some(0),
-        Some(seconds) => seconds.parse().ok().filter(|seconds| *seconds <= MAX_WAIT),
-    };
-    Some(
-        wait.map(|wait| ServiceCommand::Capture { kind, wait })
-            .ok_or_else(|| format!("needs the seconds to wait first, 0 to {MAX_WAIT}, or nothing")),
-    )
+    Some(wait(arg).map(|wait| ServiceCommand::Capture { kind, wait }))
 }
 
 /// The service command a `wallpapers.*` name stands for, as `capture_command`.

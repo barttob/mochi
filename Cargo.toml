@@ -15,6 +15,7 @@ members = [
     "surfaces/flip",
     "surfaces/box",
     "surfaces/spread",
+    "surfaces/pick",
     "surfaces/snap",
     "tools/fresh",
     "tools/tune",
@@ -44,6 +45,7 @@ mochi-pop = { path = "surfaces/pop" }
 mochi-flip = { path = "surfaces/flip" }
 mochi-box = { path = "surfaces/box" }
 mochi-spread = { path = "surfaces/spread" }
+mochi-pick = { path = "surfaces/pick" }
 mochi-snap = { path = "surfaces/snap" }
 mochi-fresh = { path = "tools/fresh" }
 mochi-tune = { path = "tools/tune" }

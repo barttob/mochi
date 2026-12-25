@@ -62,6 +62,11 @@ pub fn current() -> Option<u32> {
     (!layout.is_invalid()).then(|| id_of(layout))
 }
 
+/// The language being typed in, such as `pl-PL`.
+pub(crate) fn current_language() -> Option<HSTRING> {
+    locale(current()? as u16)
+}
+
 /// Switches the window being typed in to the layout `id`. While that is one of Mochi's, the app behind it switches
 /// too, as the keys go back to it next.
 pub fn switch(id: u32) -> crate::Result<()> {

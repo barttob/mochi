@@ -35,6 +35,7 @@ pub mod mixer;
 pub mod monitors;
 pub mod network;
 pub mod notifications;
+pub mod ocr;
 pub mod paint;
 pub mod pictures;
 pub mod pipe;

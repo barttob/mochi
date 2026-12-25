@@ -36,6 +36,7 @@ dependencies = [
  "mochi-flip",
  "mochi-fresh",
  "mochi-glaze",
+ "mochi-pick",
  "mochi-pop",
  "mochi-puff",
  "mochi-services",
@@ -127,6 +128,16 @@ name = "mochi-mod-tally"
 version = "1.0.0"
 dependencies = [
  "mochi-core",
+]
+
+[[package]]
+name = "mochi-pick"
+version = "0.2.0"
+dependencies = [
+ "mochi-core",
+ "mochi-glaze",
+ "mochi-ui",
+ "mochi-windows",
 ]
 
 [[package]]

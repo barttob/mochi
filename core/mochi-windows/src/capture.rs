@@ -51,6 +51,39 @@ pub fn record() {
 }
 
 impl Shot {
+    /// A white picture.
+    #[cfg(test)]
+    pub(crate) fn plain(width: u32, height: u32) -> Self {
+        Self { width, height, bytes: vec![255; (width * height * 3) as usize] }
+    }
+
+    pub(crate) fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// The picture `times` as wide and tall, smoothly enlarged, with its size: four bytes a pixel, the last opaque.
+    pub(crate) fn bgra(&self, times: u32) -> (u32, u32, Vec<u8>) {
+        let (width, height) = (self.width * times, self.height * times);
+        // The place in the picture that pixel `at` of the larger one shows, and how far on to the next it is, of 256.
+        let from = |at: u32, most: u32| {
+            let place = ((2 * at + 1) * 128 / times).saturating_sub(128).min((most - 1) * 256);
+            (place / 256, (place / 256 + 1).min(most - 1), place % 256)
+        };
+        let columns: Vec<_> = (0..width).map(|x| from(x, self.width)).collect();
+        let byte = |x: u32, y: u32, i: usize| u32::from(self.bytes[((y * self.width + x) * 3) as usize + i]);
+        let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+        for (top, bottom, down) in (0..height).map(|y| from(y, self.height)) {
+            for &(left, right, across) in &columns {
+                for i in 0..3 {
+                    let row = |y| byte(left, y, i) * (256 - across) + byte(right, y, i) * across;
+                    out.push(((row(top) * (256 - down) + row(bottom) * down) >> 16) as u8);
+                }
+                out.push(255);
+            }
+        }
+        (width, height, out)
+    }
+
     pub fn png(&self) -> crate::Result<Vec<u8>> {
         crate::pictures::png(self.width, self.height, &self.bytes)
     }
@@ -122,7 +155,7 @@ impl Drop for Bitmap {
 }
 
 /// Copies `rect` (pixels, of any screens) as it looks now.
-fn area(rect: Rect) -> crate::Result<Shot> {
+pub fn area(rect: Rect) -> crate::Result<Shot> {
     if rect.width <= 0 || rect.height <= 0 {
         return Err(crate::Error::new(E_INVALIDARG, "nothing of it is on a screen"));
     }
@@ -193,6 +226,18 @@ mod tests {
         let picture = crate::pictures::square(&shot().png().unwrap(), 2).unwrap();
         let expected = [[0, 0, 255, 255], [0, 255, 0, 255], [255, 0, 0, 255], [255; 4]].concat();
         assert_eq!(picture.pixels(), expected);
+    }
+
+    #[test]
+    fn enlarging_keeps_the_corners_and_mixes_between() {
+        let (width, height, same) = shot().bgra(1);
+        assert_eq!((width, height), (2, 2));
+        assert_eq!(same, [[0, 0, 255, 255], [0, 255, 0, 255], [255, 0, 0, 255], [255; 4]].concat());
+        let (width, height, twice) = shot().bgra(2);
+        assert_eq!((width, height, twice.len()), (4, 4, 64));
+        assert_eq!(twice[..4], [0, 0, 255, 255]);
+        assert_eq!(twice[60..], [255; 4]);
+        assert_eq!(twice[4..8], [0, 63, 191, 255], "a quarter of the way from red to green");
     }
 
     #[test]

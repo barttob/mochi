@@ -130,6 +130,7 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("capture.window", "Capture the window in front; argument: seconds to wait first"),
     ("capture.screen", "Capture the screen under the pointer; argument: seconds to wait first"),
     ("capture.record", "Record a part of the screen as a video; argument: seconds to wait first"),
+    ("capture.text", "Choose a part of the screen and copy the text in it; argument: seconds to wait first"),
     ("wallpapers.set", "Make a picture the wallpaper: argument is its full path"),
     ("wallpapers.next", "Show the next picture of the wallpapers Bit's folder"),
     ("wallpapers.previous", "Show the previous picture of the wallpapers Bit's folder"),

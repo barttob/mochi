@@ -39,6 +39,7 @@ pub fn open(id: &str, waits: &[u8], wait: u8, state: &CapturesState) -> Node {
         (glyph::APP, "Window", "Capture the window in front", "capture.window"),
         (glyph::SCREEN, "Screen", "Capture the screen under the pointer", "capture.screen"),
         (glyph::VIDEO, "Record", "Record a part of the screen", "capture.record"),
+        (glyph::TEXT, "Text", "Copy the text in a part of the screen", "capture.text"),
     ];
     let width = (WIDTH - GAP * (kinds.len() - 1) as f32) / kinds.len() as f32;
     let kinds = kinds.map(|(icon, name, label, command)| {

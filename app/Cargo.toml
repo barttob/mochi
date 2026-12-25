@@ -26,6 +26,7 @@ mochi-pop.workspace = true
 mochi-flip.workspace = true
 mochi-box.workspace = true
 mochi-spread.workspace = true
+mochi-pick.workspace = true
 mochi-snap.workspace = true
 mochi-fresh.workspace = true
 mochi-tune.workspace = true

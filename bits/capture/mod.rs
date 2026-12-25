@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn every_button_waits_as_long_as_chosen() {
         let mut bit = bit("").unwrap();
-        let names = ["capture.region", "capture.window", "capture.screen", "capture.record"];
+        let names = ["capture.region", "capture.window", "capture.screen", "capture.record", "capture.text"];
         let actions = bit.open().unwrap().actions();
         assert!(names.iter().all(|name| actions.contains(&Action::Command(Invocation::with_arg(*name, "0")))));
         assert!(bit.command("wait", Some("5")) && !bit.command("wait", Some("5")));

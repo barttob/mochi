@@ -32,6 +32,7 @@ use mochi_core::snap::Dir;
 use mochi_core::time::LocaleNames;
 use mochi_flip::Flip;
 use mochi_glaze::{Rgba, Theme, dominants};
+use mochi_pick::Pick;
 use mochi_pop::Pop;
 use mochi_puff::Puff;
 use mochi_services::Services;
@@ -43,8 +44,8 @@ use mochi_windows::registry::KeyWatch;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{self, Waker, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{
-    clipboard, colours, desktops, hotkey, keyboard, layouts, locale, monitors, power, process, shell, system, taskbar,
-    tasks, wallpaper,
+    capture, clipboard, colours, desktops, hotkey, keyboard, layouts, locale, monitors, ocr, power, process, shell,
+    system, taskbar, tasks, wallpaper,
 };
 
 use crate::args::ShellOptions;
@@ -82,6 +83,7 @@ struct Controller {
     box_menu: BoxMenu,
     spread: Spread,
     snap: Snap,
+    pick: Pick,
     /// Where the Blob was last put.
     slot: Option<Slot>,
     services: Services,
@@ -187,6 +189,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         box_menu: BoxMenu::new(compositor.clone(), painter.clone(), window.waker()),
         spread: Spread::new(compositor.clone(), painter.clone(), window.waker()),
         snap: Snap::new(compositor.clone(), painter.clone()),
+        pick: Pick::new(compositor.clone(), painter.clone(), window.waker()),
         slot: None,
         services: Services::new(sink.clone()),
         sink,
@@ -222,6 +225,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
 
     window::run_message_loop();
     if let Some(mut controller) = slot.borrow_mut().take() {
+        controller.pick.close();
         controller.spread.close();
         controller.box_menu.close();
         controller.flip.close();
@@ -330,6 +334,9 @@ impl Controller {
             while let Ok(colours) = self.wallpaper_rx.try_recv() {
                 self.system.wallpaper = colours;
                 self.retheme(false);
+            }
+            if let Some(part) = self.pick.take() {
+                self.copy_text_of(part);
             }
             let mut outgoing = self.host.take_outgoing();
             outgoing.extend(self.blob.take_outgoing());
@@ -585,6 +592,7 @@ impl Controller {
         self.box_menu.apply(&config, self.theme.clone());
         self.spread.apply(&config, self.theme.clone());
         self.snap.apply(&config, self.theme.clone());
+        self.pick.set_theme(self.theme.clone());
         self.host.apply(config.clone(), specs, self.theme.clone(), self.locale.clone());
         self.config = Some(config);
         self.place_blob(true);
@@ -679,6 +687,7 @@ impl Controller {
             self.box_menu.set_theme(self.theme.clone());
             self.spread.set_theme(self.theme.clone());
             self.snap.set_theme(self.theme.clone());
+            self.pick.set_theme(self.theme.clone());
             self.place_blob(true);
         }
     }
@@ -923,6 +932,17 @@ impl Controller {
             _ if let Some(parsed) = mochi_core::notes::service_command(name, arg) => {
                 return self.to_service(|n| matches!(n, Need::Notes { .. }), parsed?);
             }
+            "capture.text" => {
+                let wait = mochi_core::pictures::wait(arg)?;
+                if wait == 0 {
+                    return self.pick.start("Drag over text to copy it").map_err(|error| error.message());
+                }
+                let sink = self.sink.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(wait.into()));
+                    sink.send(Event::Command(Invocation::new("capture.text")));
+                });
+            }
             _ if let Some(parsed) = mochi_core::pictures::capture_command(name, arg) => {
                 return self.to_service(|n| matches!(n, Need::Captures { .. }), parsed?);
             }
@@ -1077,6 +1097,35 @@ impl Controller {
                 }
             };
             sink.send(Event::Command(Invocation::with_arg("blob.peek", text)));
+        });
+    }
+
+    /// Reads the text in a part of the screen off this thread, puts it on the clipboard and says so in the Blob.
+    fn copy_text_of(&self, part: Rect) {
+        let sink = self.sink.clone();
+        std::thread::spawn(move || {
+            // The picker's windows have been hidden; they leave the screen with the next frames.
+            for _ in 0..3 {
+                let _ = composition::wait_for_frame();
+            }
+            let lines = capture::area(part).and_then(|shot| ocr::read(&shot));
+            let news = match lines {
+                Ok(lines) if lines.is_empty() => "No text found there".to_string(),
+                Ok(lines) => {
+                    let news = match &lines[..] {
+                        [line] => format!("Copied: {line}"),
+                        [line, rest @ ..] => format!("Copied {} lines: {line} …", rest.len() + 1),
+                        [] => String::new(),
+                    };
+                    sink.send(Event::Command(Invocation::with_arg("text.copy", lines.join("\r\n"))));
+                    news
+                }
+                Err(error) => {
+                    eprintln!("mochi: capture.text: {error}");
+                    format!("Could not read the text: {}", error.message())
+                }
+            };
+            sink.send(Event::Command(Invocation::with_arg("blob.peek", news)));
         });
     }
 
