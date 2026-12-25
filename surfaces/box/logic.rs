@@ -199,6 +199,8 @@ pub struct State {
     /// The apps have been read.
     pub loaded: bool,
     pub pins: Pins,
+    /// Box has a column for recent files; without one the account and power are a line at the bottom.
+    pub recent_column: bool,
     pub recent: Vec<String>,
     pub account: String,
     /// By target; None while asked for, and when there is none.
@@ -792,6 +794,7 @@ pub(crate) mod tests {
         State {
             apps: (0..count).map(|i| app(&format!("app {i:02}"))).collect(),
             loaded: true,
+            recent_column: true,
             recent: vec![r"C:\Docs\plan.docx".into(), r"C:\Docs\sum.xlsx".into()],
             pop: true,
             ..State::default()

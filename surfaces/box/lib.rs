@@ -219,6 +219,7 @@ impl Inner {
             self.drop_window();
         }
         self.state.pop = config.pop.enabled;
+        self.state.recent_column = config.start.recent;
         self.position = config.start.position();
         self.size = (*config.start.width.get_ref(), *config.start.height.get_ref());
         self.set_theme(theme);

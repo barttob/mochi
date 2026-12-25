@@ -1,6 +1,7 @@
 //! Where everything in Box sits, and which of it the arrow keys reach next.
 //!
-//! The header, recent files, account and power buttons have fixed places. The main area is a list of rows (headings,
+//! The header, recent files, account and power buttons have fixed places; without recent files, the account and power
+//! are a line along the bottom instead of a column at the right. The main area is a list of rows (headings,
 //! lines of tiles, lines of apps) that scrolls by whole rows, so nothing is ever drawn half.
 
 use mochi_core::pins::{Tile, TileId};
@@ -143,18 +144,27 @@ pub fn layout(state: &State, size: (f32, f32), theme: &Theme, measure: &dyn Meas
     fixed.extend(tabs.into_iter().rev());
     let words = RectF::new(left, 0.0, (right - GAP - left).max(0.0), heights.header);
 
-    // The side: recent files from the top, account and power at the bottom.
+    // The side: recent files from the top, account and power at the bottom; or those two in a line below the rest.
     let top = heights.header + PAD;
     let bottom = height - PAD;
-    let side_width = (width * 0.3).clamp(120.0, 216.0);
-    let side = RectF::new(width - PAD - side_width, top, side_width, (bottom - top).max(0.0));
-    let main = RectF::new(PAD, top, (side.x - 2.0 * PAD - PAD).max(1.0), side.h);
     let power_y = bottom - heights.row;
-    let account_y = power_y - 4.0 - heights.row;
+    let side_width = (width * 0.3).clamp(120.0, 216.0);
+    let (side, main, account, power) = if state.recent_column {
+        let side = RectF::new(width - PAD - side_width, top, side_width, (bottom - top).max(0.0));
+        let main = RectF::new(PAD, top, (side.x - 2.0 * PAD - PAD).max(1.0), side.h);
+        let account = RectF::new(side.x, power_y - 4.0 - heights.row, side.w, heights.row);
+        (side, main, account, RectF::new(side.x, power_y, side.w, heights.row))
+    } else {
+        let side = RectF::new(PAD, power_y, (width - 2.0 * PAD).max(0.0), heights.row);
+        let main = RectF::new(PAD, top, side.w, (power_y - 2.0 * GAP - top).max(0.0));
+        let power = (heights.row * POWER.len() as f32).min(side.w * 0.6);
+        let account = RectF::new(PAD, power_y, side_width.min(side.w - power - GAP), heights.row);
+        (side, main, account, RectF::new(side.right() - power, power_y, power, heights.row))
+    };
     let mut recent_title = None;
     let mut y = top + heights.heading;
     for path in &state.recent {
-        if y + heights.row > account_y - GAP {
+        if y + heights.row > account.y - GAP {
             break;
         }
         recent_title = Some(RectF::new(side.x, top, side.w, heights.heading));
@@ -162,11 +172,10 @@ pub fn layout(state: &State, size: (f32, f32), theme: &Theme, measure: &dyn Meas
         fixed.push(Fixed { id: Id::Recent(path.clone()), rect, area: Area::Side });
         y += heights.row;
     }
-    let account = RectF::new(side.x, account_y, side.w, heights.row);
     fixed.push(Fixed { id: Id::Account, rect: account, area: Area::Side });
-    let button = side.w / POWER.len() as f32;
+    let button = power.w / POWER.len() as f32;
     for i in 0..POWER.len() {
-        let rect = RectF::new(side.x + i as f32 * button, power_y, button, heights.row);
+        let rect = RectF::new(power.x + i as f32 * button, power.y, button, power.h);
         fixed.push(Fixed { id: Id::Power(i), rect, area: Area::Side });
     }
 
@@ -254,6 +263,11 @@ impl Rows {
 }
 
 impl Layout {
+    /// The account and power are a line below the main area, not a column beside it.
+    pub fn side_below(&self) -> bool {
+        self.side.y >= self.main.bottom()
+    }
+
     /// The furthest the rows scroll: until the last one shows.
     pub fn last_scroll(&self) -> usize {
         let Some(last) = self.rows.last() else { return 0 };
@@ -359,10 +373,15 @@ impl Layout {
             .filter(|to| vertical || apart(from.rect.y, from.rect.bottom(), to.rect.y, to.rect.bottom()) == 0.0);
         nearest(from.rect, dir, same).or_else(|| match (from.area, dir) {
             (Area::Header, Dir::Down) => self.first(),
-            (Area::Main | Area::Side, Dir::Up) => {
-                nearest(from.rect, dir, self.placed().filter(|to| to.area == Area::Header))
+            (Area::Main, Dir::Down) if self.side_below() => {
+                nearest(from.rect, dir, self.placed().filter(|to| to.area == Area::Side))
             }
-            (Area::Main | Area::Side, Dir::Left | Dir::Right) => {
+            (Area::Main | Area::Side, Dir::Up) => {
+                let main = self.placed().filter(|to| self.side_below() && to.visible && to.area == Area::Main);
+                let main = if from.area == Area::Side { nearest(from.rect, dir, main) } else { None };
+                main.or_else(|| nearest(from.rect, dir, self.placed().filter(|to| to.area == Area::Header)))
+            }
+            (Area::Main | Area::Side, Dir::Left | Dir::Right) if !self.side_below() => {
                 let others = self.placed().filter(|to| to.visible && to.area != from.area && to.area != Area::Header);
                 nearest(from.rect, dir, others)
             }
@@ -454,8 +473,12 @@ pub(crate) mod tests {
         for i in 0..40 {
             s.pins.apply(&PinEdit::Pin(format!("app {i:02}")));
         }
-        for page in [Page::Pinned, Page::All] {
+        for (page, recent) in [(Page::Pinned, true), (Page::All, true), (Page::Pinned, false), (Page::All, false)] {
             s.page = page;
+            s.recent_column = recent;
+            if !recent {
+                s.recent.clear();
+            }
             for size in [(720.0, 560.0), (616.0, 316.0), (376.0, 256.0)] {
                 for font_size in [9.0, 13.0, 24.0] {
                     let theme = Theme { font_size, ..Theme::default() };
@@ -517,6 +540,25 @@ pub(crate) mod tests {
         assert_eq!(step(&layout, &Id::Account, Dir::Down), Some(Id::Power(2)));
         assert_eq!(step(&layout, &Id::Power(2), Dir::Right), Some(Id::Power(3)));
         assert_eq!(step(&layout, &Id::Power(2), Dir::Down), None);
+    }
+
+    #[test]
+    fn without_recent_files_the_account_and_power_are_below() {
+        let mut s = state(20);
+        (s.recent_column, s.recent) = (false, Vec::new());
+        for i in 0..9 {
+            s.pins.apply(&PinEdit::Pin(format!("app 0{i}")));
+        }
+        let layout = lay(&s);
+        assert!(layout.side_below());
+        assert_eq!(layout.main.w, 720.0 - 2.0 * PAD, "the whole width");
+        // Seven tiles a row; the second one has two.
+        assert_eq!(step(&layout, &pin("app 06"), Dir::Right), None);
+        assert_eq!(step(&layout, &pin("app 07"), Dir::Down), Some(Id::Account));
+        assert_eq!(step(&layout, &Id::Account, Dir::Right), Some(Id::Power(0)));
+        assert_eq!(step(&layout, &Id::Power(0), Dir::Left), Some(Id::Account));
+        assert_eq!(step(&layout, &Id::Account, Dir::Up), Some(pin("app 08")), "above its middle");
+        assert_eq!(step(&layout, &Id::Account, Dir::Down), None);
     }
 
     #[test]

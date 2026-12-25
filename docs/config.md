@@ -252,7 +252,7 @@ with what you typed (with `[pop] enabled = false`, a letter goes to the apps sta
 | --- | --- | --- |
 | `enabled` | `true` | `false` leaves Win to Windows' Start: no keyboard hook for it, no window, and `box.open` does nothing |
 | `win_key` | `true` | `false` leaves Win to Windows' Start; the `box.open` command and the launcher Bit still open Box |
-| `recent` | `true` | show the files opened last, from Windows' own list; files on network shares are left out |
+| `recent` | `true` | show the files opened last, from Windows' own list; files on network shares are left out. With `false` the pins and apps take the whole width, with the account and power below them |
 | `position` | `"centre"` | `centre`, `top-left`, `top`, `top-right`, `bottom-left`, `bottom`, `bottom-right` |
 | `width` | `720` | 480 to 1200 DIPs; less where the screen is smaller |
 | `height` | `560` | 360 to 1000 DIPs; less where the screen is smaller |

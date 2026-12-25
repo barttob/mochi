@@ -140,8 +140,12 @@ impl Draw<'_> {
         let border = self.theme.palette.border;
         let y = layout.main.y - PAD;
         self.fill(RectF::new(PAD, y, layout.width - 2.0 * PAD, 1.0), 0.0, border);
-        let x = layout.side.x - PAD;
-        self.fill(RectF::new(x, layout.side.y, 1.0, layout.side.h), 0.0, border);
+        let side = if layout.side_below() {
+            RectF::new(PAD, layout.side.y - GAP, layout.width - 2.0 * PAD, 1.0)
+        } else {
+            RectF::new(layout.side.x - PAD, layout.side.y, 1.0, layout.side.h)
+        };
+        self.fill(side, 0.0, border);
     }
 
     fn scrollbar(&mut self, layout: &Layout) {
@@ -384,6 +388,7 @@ pub fn samples() -> Vec<(&'static str, State)> {
         apps: APPS.map(|name| BoxApp { id: name.into(), name: name.into(), path: path(name), admin: true }).into(),
         loaded: true,
         pins,
+        recent_column: true,
         recent: ["Budget 2026.xlsx", "Flat plan.pdf", "Letter to the landlord about the heating.docx", "notes.txt"]
             .map(|name| format!(r"C:\Users\Ana\Documents\{name}"))
             .to_vec(),
@@ -416,6 +421,7 @@ pub fn samples() -> Vec<(&'static str, State)> {
             })
         }),
         ("empty", with(&|s| s.pins = Pins::default())),
+        ("no-recent", with(&|s| (s.recent_column, s.recent) = (false, Vec::new()))),
     ]
 }
 
