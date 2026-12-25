@@ -162,12 +162,8 @@ impl Run {
                     self.save();
                 }
             }
-            ServiceCommand::SnapOpen(name) => {
-                match self.workspaces.iter().find(|workspace| workspace.name == name.trim()) {
-                    Some(workspace) => self.open(window, workspace.windows.clone()),
-                    None => eprintln!("mochi: no windows are saved as \"{}\"", name.trim()),
-                }
-            }
+            ServiceCommand::SnapOpen(name) => self.open(window, &name, true),
+            ServiceCommand::SnapArrange(name) => self.open(window, &name, false),
             _ => {}
         }
     }
@@ -304,10 +300,18 @@ impl Run {
         })
     }
 
-    /// Puts the windows of a workspace in place, and starts the apps whose windows are missing.
-    fn open(&mut self, window: Window, windows: Vec<Saved>) {
+    /// Puts the windows of the workspace `name` in place, and with `start` starts the apps whose windows are missing.
+    fn open(&mut self, window: Window, name: &str, start: bool) {
+        let Some(workspace) = self.workspaces.iter().find(|workspace| workspace.name == name.trim()) else {
+            eprintln!("mochi: no windows are saved as \"{}\"", name.trim());
+            return;
+        };
+        let windows = workspace.windows.clone();
         self.waiting = Some(Waiting { windows, taken: Vec::new(), until: Instant::now() + PATIENCE });
         self.place_waiting(window);
+        if !start {
+            self.waiting = None;
+        }
         let Some(waiting) = &self.waiting else { return };
         for missing in &waiting.windows {
             if let Err(error) = tasks::launch(&missing.target) {

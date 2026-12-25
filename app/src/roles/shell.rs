@@ -67,6 +67,10 @@ const PROFILE_TIMER: usize = 5;
 const SPACE_TIMER: usize = 6;
 /// Fires right after the clock was set or the PC woke.
 const CLOCK_TIMER: usize = 7;
+/// Puts a profile's windows in place.
+const WINDOWS_TIMER: usize = 8;
+/// After a screen came or went Windows moves windows itself for a moment.
+const WINDOWS_MS: u32 = 1500;
 const SPACE_EVERY_MS: u32 = 2000;
 const SPACE_CHECKS: u32 = 15;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -104,6 +108,8 @@ struct Controller {
     active: Vec<String>,
     /// The profile `profile.use` holds on in place of those that apply; forgotten when Mochi quits.
     held: Option<String>,
+    /// The profile whose saved windows `WINDOWS_TIMER` puts in place, and their name.
+    arrange: Option<(String, String)>,
     /// The app in front, for profiles with `apps`; Mochi's own windows leave it as it was.
     app: Option<String>,
     locale: LocaleNames,
@@ -203,6 +209,7 @@ pub fn run(options: ShellOptions) -> crate::Result {
         everyday: None,
         active: Vec::new(),
         held: None,
+        arrange: None,
         app: None,
         locale: locale::names(),
         system,
@@ -294,6 +301,16 @@ impl Controller {
                 self.profiles_changed();
                 self.set_profile_timer();
                 self.wake();
+            }
+            WindowEvent::Timer(WINDOWS_TIMER) => {
+                window.kill_timer(WINDOWS_TIMER);
+                if let Some((profile, set)) = self.arrange.take()
+                    && self.active.contains(&profile)
+                    && let Err(error) =
+                        self.to_service(|n| matches!(n, Need::Snap(_)), ServiceCommand::SnapArrange(set))
+                {
+                    eprintln!("mochi: profile \"{profile}\": its windows stay where they are: {error}");
+                }
             }
             WindowEvent::Timer(EXIT_TIMER) => window::quit(),
             WindowEvent::Timer(FRESH_TIMER) => self.check_updates(false),
@@ -518,6 +535,12 @@ impl Controller {
             return;
         }
         self.log_profiles(&active);
+        // One held on puts its windows in place itself (`profile.use`).
+        let place = profile::windows_to_place(self.profiles(), &self.active, &active).filter(|_| self.held.is_none());
+        if let Some((name, set)) = place {
+            self.arrange = Some((name.to_string(), set.to_string()));
+            self.window.set_timer(WINDOWS_TIMER, WINDOWS_MS);
+        }
         self.active = active;
         self.show_profiles(false);
     }
@@ -778,12 +801,21 @@ impl Controller {
             "flavour.use" => return self.use_flavour(text.ok_or("needs a flavour's name")?),
             "profile.use" => {
                 let name = text.ok_or("needs a profile's name")?;
-                if !self.profiles().iter().any(|p| p.name == name) {
-                    return Err(format!("mochi.toml has no profile \"{name}\""));
-                }
+                let profile = self.profiles().iter().find(|p| p.name == name);
+                let set = profile.ok_or_else(|| format!("mochi.toml has no profile \"{name}\""))?.windows.clone();
                 self.held = Some(name.to_string());
                 self.profiles_changed();
-                return self.profile_problem.clone().map_or(Ok(()), Err);
+                if let Some(problem) = self.profile_problem.clone() {
+                    return Err(problem);
+                }
+                if let Some(set) = set {
+                    // The profile's own settings may have started Snap only now.
+                    self.wake();
+                    // Asked for, so what is missing starts too, as Open does.
+                    return self
+                        .to_service(|n| matches!(n, Need::Snap(_)), ServiceCommand::SnapOpen(set))
+                        .map_err(|_| "the profile is on, but Snap is off ([snap] enabled = false)".into());
+                }
             }
             "profile.auto" => {
                 self.held = None;

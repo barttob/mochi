@@ -1326,6 +1326,9 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # apps = ["code", "Teams.exe"]  # one of these apps in front
 # [profile.laptop.bar.main]     # then any table of this file but [fresh]: [bar.*], [blob], [glaze], [keys], [bit.*] …
 # edge = "bottom"
+# [profile.desk]
+# screens = 2
+# windows = "Work"              # windows saved with the snap Bit go in place as it starts; not with `apps`
 
 # A look of your own, for `flavour` above. Tune imports and exports them as files:
 # [flavours.night]

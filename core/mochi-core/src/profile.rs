@@ -19,8 +19,8 @@ use crate::pings::QuietHours;
 /// The tables a profile may change.
 pub const CHANGES: [&str; 11] = ["bar", "bit", "blob", "puff", "pop", "flip", "box", "spread", "snap", "glaze", "keys"];
 
-/// The conditions a profile may hold besides its changes.
-const CONDITIONS: [&str; 3] = ["screens", "time", "apps"];
+/// What a profile may hold besides its changes: its conditions, and the windows it puts in place.
+const OWN: [&str; 4] = ["screens", "time", "apps", "windows"];
 
 /// One `[profile.<name>]`: when it applies. Its changes stay in mochi.toml's text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub struct Profile {
     pub time: Option<QuietHours>,
     /// One of these apps in front, as written (executable names, any case, `.exe` optional).
     pub apps: Vec<String>,
+    /// The windows saved under this name go in place when the profile starts to apply.
+    pub windows: Option<String>,
 }
 
 /// What profiles are checked against.
@@ -74,7 +76,7 @@ impl Profile {
         if !valid_name(name) {
             return Err("a profile's name may hold only letters, digits, '_' and '-'".into());
         }
-        let mut profile = Self { name: name.to_string(), screens: None, time: None, apps: Vec::new() };
+        let mut profile = Self { name: name.to_string(), screens: None, time: None, apps: Vec::new(), windows: None };
         for (key, value) in table {
             match (key.as_str(), value) {
                 ("screens", Value::Integer(n)) if (1..=16).contains(n) => profile.screens = Some(*n as u8),
@@ -94,12 +96,14 @@ impl Profile {
                     }
                 }
                 ("apps", _) => return Err("apps must be a list of app names, such as [\"code\", \"Teams.exe\"]".into()),
+                ("windows", Value::String(set)) => profile.windows = crate::snap::clean_name(set),
+                ("windows", _) => return Err("windows must be the name of saved windows, such as \"Work\"".into()),
                 (change, Value::Table(_)) if CHANGES.contains(&change) => {}
                 (change, _) if CHANGES.contains(&change) => return Err(format!("{change} must be a table")),
                 (other, _) => {
                     return Err(format!(
                         "\"{other}\" cannot be in a profile; use {} or the tables {}",
-                        CONDITIONS.join(", "),
+                        OWN.join(", "),
                         CHANGES.join(", ")
                     ));
                 }
@@ -107,6 +111,9 @@ impl Profile {
         }
         if profile.screens.is_none() && profile.time.is_none() && profile.apps.is_empty() {
             return Err("needs at least one condition: screens, time or apps".into());
+        }
+        if profile.windows.is_some() && !profile.apps.is_empty() {
+            return Err("windows cannot go with apps: they would move with every change of the app in front".into());
         }
         Ok(profile)
     }
@@ -124,6 +131,13 @@ fn app_name(app: &str) -> String {
 /// Names of the profiles that apply, in file order.
 pub fn active<'a>(profiles: &'a [Profile], now: &Situation) -> Vec<&'a str> {
     profiles.iter().filter(|p| p.applies(now)).map(|p| p.name.as_str()).collect()
+}
+
+/// The windows to put in place as the profiles applying change from `before` to `now`: those of the last one that
+/// starts to apply and has some, with its name.
+pub fn windows_to_place<'a>(profiles: &'a [Profile], before: &[String], now: &[String]) -> Option<(&'a str, &'a str)> {
+    let starts = |p: &&Profile| now.contains(&p.name) && !before.contains(&p.name);
+    profiles.iter().filter(starts).filter_map(|p| Some((p.name.as_str(), p.windows.as_deref()?))).next_back()
 }
 
 /// Minutes from `hour:minute` until the next start or end of any profile's time; None when no profile has a time.
@@ -375,6 +389,25 @@ mod tests {
     }
 
     #[test]
+    fn windows_go_in_place_only_as_a_profile_starts() {
+        let config = Config::parse(concat!(
+            "[profile.desk]\nscreens = 2\nwindows = \" Work \"\n[profile.day]\ntime = \"09:00-17:00\"\n",
+            "[profile.late]\ntime = \"17:00-23:00\"\nwindows = \"Home\"\n[profile.none]\nscreens = 3\nwindows = \"\"\n",
+        ))
+        .unwrap();
+        let profiles = config.profiles();
+        let go = |before: &[&str], now: &[&str]| {
+            let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            windows_to_place(&profiles, &names(before), &names(now))
+        };
+        assert_eq!(go(&[], &["desk"]), Some(("desk", "Work")));
+        assert_eq!(go(&["desk"], &["desk", "day"]), None, "the one that starts has none");
+        assert_eq!(go(&["desk", "day"], &["desk"]), None, "nothing starts");
+        assert_eq!(go(&[], &["desk", "late"]), Some(("late", "Home")), "later profiles win");
+        assert_eq!(go(&[], &["none"]), None);
+    }
+
+    #[test]
     fn next_change_finds_the_nearest_start_or_end() {
         let config =
             Config::parse("[profile.work]\ntime = \"09:00-17:00\"\n[profile.night]\ntime = \"22:00-07:30\"\n").unwrap();
@@ -521,6 +554,9 @@ format = "tab\there\nline \u0007"
             ("[profile.p]\ntime = \"9-5\"\n", 1, "time must be"),
             ("[profile.p]\napps = \"code\"\n", 1, "apps must be"),
             ("[profile.p]\napps = [\"\"]\n", 1, "apps must be"),
+            ("[profile.p]\nscreens = 2\nwindows = 3\n", 1, "windows must be"),
+            ("[profile.p]\napps = [\"code\"]\nwindows = \"Work\"\n", 1, "windows cannot go with apps"),
+            ("[profile.p]\nwindows = \"Work\"\n", 1, "at least one condition"),
             ("[profile.p]\nscreens = 1\n[profile.p.fresh]\ncheck = \"daily\"\n", 1, "\"fresh\" cannot be in a profile"),
             ("[profile.p]\nscreens = 1\nglaze = 3\n", 1, "glaze must be a table"),
             ("[glaze]\n[profile.p]\n[profile.p.glaze]\ncolour = \"dark\"\n", 2, "at least one condition"),

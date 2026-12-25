@@ -1360,6 +1360,8 @@ pub enum ServiceCommand {
     SnapSave(String),
     /// Put a saved set of windows back in place, starting the apps that are missing.
     SnapOpen(String),
+    /// Put those windows of a saved set back in place that are open, starting nothing.
+    SnapArrange(String),
     SnapForget(String),
     /// Remove a notification from Windows' notification centre; it stays in the history.
     PingDismiss(u64),
