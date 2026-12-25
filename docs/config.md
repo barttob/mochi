@@ -234,6 +234,9 @@ While Flip shows:
 The chosen window and the one under the pointer also show pin, minimise and close buttons. Minimised windows show
 their icon in place of a live preview; windows of another desktop say so. `flip.close` closes Flip.
 
+With Mochi Tiles, the windows on its hidden workspaces are listed too, with the workspace's name, here as well as in
+Spread and on the taskbar. Switching to one shows its workspace.
+
 Windows keeps Alt+Tab for itself in some places, and then its own switcher shows: while a program running as
 administrator is in front (its keys never reach Mochi), while a game runs in Direct3D's exclusive fullscreen,
 and whenever Flip cannot show within a quarter of a second (Mochi's window could not be made, or Mochi is busy).

@@ -53,6 +53,7 @@ pub mod taskband;
 pub mod taskbar;
 pub mod tasks;
 pub mod thumbnails;
+pub mod tiles;
 pub mod toplevel;
 pub mod tray;
 pub mod volume;

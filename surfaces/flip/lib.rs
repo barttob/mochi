@@ -29,6 +29,7 @@ use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors::{self, Monitor};
 use mochi_windows::paint::{Painter, Surface};
 use mochi_windows::thumbnails::Previews;
+use mochi_windows::tiles;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{MouseButton, Waker, Window, WindowEvent, WindowKind, WindowSpec};
 
@@ -360,7 +361,7 @@ impl Inner {
     /// Brings the window to the front and closes.
     fn switch(&mut self, id: isize) {
         // Before hiding: while Flip has the keyboard (or has just had a key), Windows lets Mochi pass it on.
-        toplevel::force_to_front(WindowId::from_raw(id));
+        tiles::switch_to(WindowId::from_raw(id));
         self.previous = None;
         self.hide(false);
     }

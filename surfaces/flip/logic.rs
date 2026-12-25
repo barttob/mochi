@@ -297,6 +297,7 @@ mod tests {
             minimised: false,
             topmost: false,
             elsewhere: false,
+            workspace: None,
         }
     }
 

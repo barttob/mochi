@@ -225,6 +225,7 @@ pub fn samples() -> Vec<(&'static str, State, Edge)> {
             minimised: i == 3,
             topmost: false,
             elsewhere: desktop != 1,
+            workspace: None,
         },
         desktop,
     };

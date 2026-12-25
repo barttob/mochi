@@ -26,6 +26,7 @@ use mochi_windows::jumplist::{self, JumpGroup};
 use mochi_windows::keyboard::{HookEvent, KeyboardHook};
 use mochi_windows::taskband::{Taskband, TaskbandNews};
 use mochi_windows::tasks::{self, AppIdentity, TaskWatcher, WatchNews};
+use mochi_windows::tiles;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{Waker, Window, WindowEvent, WindowKind, WindowSpec};
 
@@ -486,7 +487,7 @@ impl Run {
                 self.started = Some(Started { key, front: toplevel::foreground(), at: Instant::now() });
             }
             Some(NumberAction::Front(id)) => {
-                if !toplevel::force_to_front(WindowId::from_raw(id)) {
+                if !tiles::switch_to(WindowId::from_raw(id)) {
                     eprintln!("mochi: Windows kept Win+{number}'s window from the front");
                 }
             }

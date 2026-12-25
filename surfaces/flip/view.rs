@@ -161,7 +161,10 @@ pub fn look(
         && let Some(window) = state.selected.and_then(|i| state.windows.get(i))
     {
         let rect = RectF::new(PAD, height - PAD - FOOTER, width - 2.0 * PAD, FOOTER);
-        let text = if window.elsewhere { format!("{} · other desktop", window.title) } else { window.title.clone() };
+        let text = match away(window) {
+            Some(place) => join(window.title.clone(), &place),
+            None => window.title.clone(),
+        };
         let font = draw.font(TextSize::Body, true);
         draw.ops.push(DrawOp::Text { rect, text, font, colour: theme.palette.text, centre: true });
     }
@@ -283,6 +286,8 @@ impl<'a> Draw<'a> {
             right = self.buttons(right, centre, window, index, hovered) - 4.0;
         } else if window.elsewhere {
             right = self.note_left_of(right, centre, self.elsewhere);
+        } else if let Some(workspace) = &window.workspace {
+            right = self.note_left_of(right, centre, &format!("Workspace {workspace}"));
         }
         self.text(RectF::new(x, line.y, right - x, line.h), &window.title, self.font(TextSize::Body, false), p.text);
     }
@@ -340,14 +345,22 @@ impl<'a> Draw<'a> {
         if window.minimised {
             note = join(note, "minimised");
         }
-        if window.elsewhere {
-            note = join(note, "other desktop");
+        if let Some(place) = away(window) {
+            note = join(note, &place);
         }
         if !note.is_empty() {
             right = self.note_left_of(right, centre, &note);
         }
         self.text(RectF::new(x, inner.y, right - x, inner.h), &window.title, self.font(TextSize::Body, false), p.text);
     }
+}
+
+/// Where a window is that is not in sight: on another desktop, or on a workspace of Mochi Tiles.
+fn away(window: &FlipWindow) -> Option<String> {
+    if window.elsewhere {
+        return Some("other desktop".into());
+    }
+    window.workspace.as_ref().map(|name| format!("workspace {name}"))
 }
 
 fn join(text: String, more: &str) -> String {
@@ -364,6 +377,7 @@ fn sample_windows() -> Vec<FlipWindow> {
         minimised: false,
         topmost: false,
         elsewhere: false,
+        workspace: None,
     };
     let mut windows = vec![
         window(1, "lib.rs – mochi – Visual Studio Code", "Visual Studio Code"),
@@ -377,6 +391,7 @@ fn sample_windows() -> Vec<FlipWindow> {
     windows[2].topmost = true;
     windows[4].minimised = true;
     windows[6].elsewhere = true;
+    windows[3].workspace = Some("mail".into());
     windows
 }
 

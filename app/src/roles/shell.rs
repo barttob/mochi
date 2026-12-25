@@ -45,7 +45,7 @@ use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{self, Waker, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{
     capture, clipboard, colours, desktops, hotkey, keyboard, layouts, locale, monitors, ocr, power, process, shell,
-    system, taskbar, tasks, wallpaper,
+    system, taskbar, tasks, tiles, wallpaper,
 };
 
 use crate::args::ShellOptions;
@@ -915,7 +915,7 @@ impl Controller {
                 return plain(process::end(pid));
             }
             "window.focus" => {
-                toplevel::force_to_front(window_id(text).ok_or("needs a window id")?);
+                tiles::switch_to(window_id(text).ok_or("needs a window id")?);
             }
             "power.lock" => return plain(power::lock()),
             "power.sleep" => return plain(power::sleep()),
@@ -988,7 +988,7 @@ impl Controller {
                 let id = window_id(text).ok_or("needs a window id")?;
                 if toplevel::foreground() == Some(id) {
                     toplevel::minimise(id);
-                } else {
+                } else if !tiles::show(id) {
                     toplevel::bring_to_front(id);
                 }
             }

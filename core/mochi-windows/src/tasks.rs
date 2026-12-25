@@ -1,11 +1,11 @@
 //! The taskbar's windows: which windows get a button, which app each belongs to, a watcher that hears when they
 //! come, go, change or ask for attention, and the apps' names, icons, launching and Windows' own taskbar pins.
 //!
-//! A window gets a button when it is visible, not cloaked (on another virtual desktop, or a suspended Store app),
-//! has a title, is unowned or has `WS_EX_APPWINDOW`, is neither a tool window nor a no-activate window (unless it
-//! has `WS_EX_APPWINDOW`), is not one of the shell's own (desktop, taskbars, Start, Search) and, unless asked, not
-//! Mochi's. Its app is its AppUserModelID (the window's own, a Store app's inside its frame, or its packaged
-//! process's), else its executable.
+//! A window gets a button when it is visible, not cloaked (on another virtual desktop, or a suspended Store app) or
+//! else hidden with a workspace of Mochi Tiles (`tiles`), has a title, is unowned or has `WS_EX_APPWINDOW`, is neither
+//! a tool window nor a no-activate window (unless it has `WS_EX_APPWINDOW`), is not one of the shell's own (desktop,
+//! taskbars, Start, Search) and, unless asked, not Mochi's. Its app is its AppUserModelID (the window's own, a Store
+//! app's inside its frame, or its packaged process's), else its executable.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -42,6 +42,7 @@ use windows::core::{BOOL, GUID, HSTRING, Interface, Owned, PCWSTR, PWSTR, w};
 
 use crate::com::Com;
 use crate::icons;
+use crate::tiles;
 use crate::toplevel::{self, SHELL_CLASSES, SHELL_PROGRAMS, WindowId};
 
 /// `PKEY_AppUserModel_ID`, the AppUserModelID of a window or shortcut.
@@ -219,6 +220,8 @@ pub struct TaskCandidate {
     pub id: WindowId,
     pub title: String,
     pub minimised: bool,
+    /// The workspace Mochi Tiles hides it with; None while it is in sight.
+    pub workspace: Option<String>,
 }
 
 /// Every window with a taskbar button, front to back. `own` includes Mochi's own windows. Reads nothing that can
@@ -228,11 +231,16 @@ pub fn task_windows(own: bool) -> Vec<TaskCandidate> {
     let _ = unsafe { EnumWindows(Some(collect), LPARAM((&raw mut all) as isize)) };
     let own_pid = (!own).then(|| unsafe { GetCurrentProcessId() });
     all.into_iter()
-        .filter(|&hwnd| has_button(hwnd, own_pid))
+        .filter(|&hwnd| takes_button(hwnd) && !is_skipped(hwnd, own_pid))
         .filter_map(|hwnd| {
+            let workspace = match sight(hwnd) {
+                Sight::Shown => None,
+                Sight::Workspace(name) => Some(name),
+                Sight::Cloaked | Sight::Hidden => return None,
+            };
             let title = toplevel::title(hwnd);
             let minimised = unsafe { IsIconic(hwnd) }.as_bool();
-            (!title.is_empty()).then(|| TaskCandidate { id: WindowId::from_hwnd(hwnd), title, minimised })
+            (!title.is_empty()).then(|| TaskCandidate { id: WindowId::from_hwnd(hwnd), title, minimised, workspace })
         })
         .collect()
 }
@@ -252,6 +260,8 @@ pub struct SwitchCandidate {
     pub topmost: bool,
     /// On another virtual desktop.
     pub elsewhere: bool,
+    /// The workspace Mochi Tiles hides it with; None while it is in sight.
+    pub workspace: Option<String>,
 }
 
 /// Tells which virtual desktop windows are on (`IVirtualDesktopManager`). Keeps COM on this thread while it lives.
@@ -303,10 +313,12 @@ pub fn switch_windows(desktops: Option<&VirtualDesktops>) -> Vec<SwitchCandidate
     all.into_iter()
         .filter(|&hwnd| takes_button(hwnd) && !is_skipped(hwnd, Some(own_pid)))
         .filter_map(|hwnd| {
-            let elsewhere = is_cloaked(hwnd);
-            if elsewhere && !desktops.is_some_and(|desktops| desktops.elsewhere(hwnd)) {
-                return None;
-            }
+            let (elsewhere, workspace) = match sight(hwnd) {
+                Sight::Shown => (false, None),
+                Sight::Workspace(name) => (false, Some(name)),
+                Sight::Cloaked if desktops.is_some_and(|desktops| desktops.elsewhere(hwnd)) => (true, None),
+                Sight::Cloaked | Sight::Hidden => return None,
+            };
             let title = toplevel::title(hwnd);
             (!title.is_empty()).then(|| SwitchCandidate {
                 id: WindowId::from_hwnd(hwnd),
@@ -314,21 +326,46 @@ pub fn switch_windows(desktops: Option<&VirtualDesktops>) -> Vec<SwitchCandidate
                 minimised: unsafe { IsIconic(hwnd) }.as_bool(),
                 topmost: toplevel::ex_style(hwnd) & WS_EX_TOPMOST.0 != 0,
                 elsewhere,
+                workspace,
             })
         })
         .collect()
 }
 
-/// The taskbar's rule for a top-level window, apart from its title and its process's name.
-fn has_button(hwnd: HWND, skip_pid: Option<u32>) -> bool {
-    takes_button(hwnd) && !is_cloaked(hwnd) && !is_skipped(hwnd, skip_pid)
+/// Whether and why a window is out of sight.
+enum Sight {
+    Shown,
+    /// Mochi Tiles hides it with this workspace.
+    Workspace(String),
+    /// On another virtual desktop, a suspended Store app, or a frame whose app has not shown yet.
+    Cloaked,
+    /// Its program hides it.
+    Hidden,
 }
 
-/// Visible, and unowned or `WS_EX_APPWINDOW`, and no tool or no-activate window unless `WS_EX_APPWINDOW`.
-fn takes_button(hwnd: HWND) -> bool {
-    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
-        return false;
+fn sight(hwnd: HWND) -> Sight {
+    let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+    if visible && !is_cloaked(hwnd) {
+        return Sight::Shown;
     }
+    // Tiles may hide windows either way.
+    match tiles::marked(hwnd) {
+        Some(name) => Sight::Workspace(name),
+        None if visible => Sight::Cloaked,
+        None => Sight::Hidden,
+    }
+}
+
+/// The workspace Mochi Tiles hides a window with; None for windows in sight and those it does not hide.
+pub fn workspace(id: WindowId) -> Option<String> {
+    match sight(id.hwnd()) {
+        Sight::Workspace(name) => Some(name),
+        _ => None,
+    }
+}
+
+/// Unowned or `WS_EX_APPWINDOW`, and no tool or no-activate window unless `WS_EX_APPWINDOW`.
+fn takes_button(hwnd: HWND) -> bool {
     let ex_style = toplevel::ex_style(hwnd);
     ex_style & WS_EX_APPWINDOW.0 != 0
         || (ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0 && unsafe { GetWindow(hwnd, GW_OWNER) }.is_err())
@@ -347,9 +384,12 @@ fn is_cloaked(hwnd: HWND) -> bool {
     read.is_ok() && cloaked != 0
 }
 
-/// Whether the window has a taskbar button and belongs to another program.
+/// Whether the window is in sight, has a taskbar button and belongs to another program.
 pub fn is_app(id: WindowId) -> bool {
-    has_button(id.hwnd(), Some(unsafe { GetCurrentProcessId() }))
+    let hwnd = id.hwnd();
+    takes_button(hwnd)
+        && matches!(sight(hwnd), Sight::Shown)
+        && !is_skipped(hwnd, Some(unsafe { GetCurrentProcessId() }))
 }
 
 /// Whether a window is one of Mochi's own (this process's).
@@ -762,6 +802,35 @@ mod tests {
         let gone = pump_until(Duration::from_secs(5), || news.borrow().contains(&WatchNews::Changed(id)));
         assert!(gone, "the shell hook reports the window's end: {:?}", news.borrow());
         assert_eq!(listed(id), None);
+    }
+
+    #[test]
+    fn windows_hidden_with_a_workspace_stay_listed() {
+        use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+        let title = format!("Mochi workspace test {}", std::process::id());
+        let spec = WindowSpec { title: &title, kind: WindowKind::Normal, rect: Rect::new(100, 100, 300, 200) };
+        let window = Window::create(&spec, |_, _| {}).expect("a window");
+        let id = window.id();
+        let on = || listed(id).map(|candidate| candidate.workspace);
+        let cloak = |on: bool| {
+            let on = BOOL::from(on);
+            let size = size_of::<BOOL>() as u32;
+            unsafe { DwmSetWindowAttribute(id.hwnd(), DWMWA_CLOAK, (&raw const on).cast(), size) }.unwrap();
+        };
+        window.show();
+        tiles::mark(id, "mail").unwrap();
+        assert_eq!(on(), Some(None), "a mark on a window in sight means nothing");
+        assert!(!tiles::show(id));
+        window.hide();
+        assert_eq!(on(), Some(Some("mail".into())));
+        window.show();
+        cloak(true);
+        assert_eq!(on(), Some(Some("mail".into())), "cloaked instead of hidden");
+        tiles::unmark(id);
+        assert_eq!(on(), None, "cloaked by something else");
+        cloak(false);
+        assert_eq!(on(), Some(None));
+        window.destroy();
     }
 
     #[test]

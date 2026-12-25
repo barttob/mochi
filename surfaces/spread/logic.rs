@@ -251,6 +251,7 @@ pub(crate) mod tests {
                 minimised: false,
                 topmost: false,
                 elsewhere: desktop != 0,
+                workspace: None,
             },
             desktop,
         };

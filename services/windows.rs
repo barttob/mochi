@@ -47,6 +47,7 @@ impl Wardrobe {
             minimised: candidate.minimised,
             topmost: candidate.topmost,
             elsewhere: candidate.elsewhere,
+            workspace: candidate.workspace,
         })
     }
 

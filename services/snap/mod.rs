@@ -364,10 +364,14 @@ fn close_to(a: Rect, b: Rect) -> bool {
     near(a.x, b.x) && near(a.y, b.y) && near(a.width, b.width) && near(a.height, b.height)
 }
 
+/// The windows in sight. Those on a hidden workspace are Mochi Tiles' to place.
+fn windows_in_sight() -> impl Iterator<Item = tasks::TaskCandidate> {
+    tasks::task_windows(false).into_iter().filter(|window| window.workspace.is_none())
+}
+
 /// The windows on the desktop shown, to match with saved ones.
 fn known_windows() -> Vec<Open> {
-    tasks::task_windows(false)
-        .into_iter()
+    windows_in_sight()
         .filter_map(|w| Some(Open { id: w.id.raw(), key: tasks::identity(w.id)?.key, title: w.title }))
         .collect()
 }
@@ -389,7 +393,7 @@ fn open_windows() -> Vec<Saved> {
         let target = tasks::launch_target(&identity);
         Some(Saved::new(identity.key, target, candidate.title, screen, shown).at(rect, work))
     };
-    tasks::task_windows(false).into_iter().filter_map(describe).collect()
+    windows_in_sight().filter_map(describe).collect()
 }
 
 #[cfg(test)]

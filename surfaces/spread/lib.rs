@@ -24,6 +24,7 @@ use mochi_windows::composition::{Compositor, Fill, Layer};
 use mochi_windows::monitors::{self, Monitor};
 use mochi_windows::paint::{Painter, Surface};
 use mochi_windows::thumbnails::Previews;
+use mochi_windows::tiles;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{MouseButton, Waker, Window, WindowEvent, WindowKind, WindowSpec};
 
@@ -337,7 +338,7 @@ impl Inner {
             Effect::Close => self.hide(true),
             Effect::Switch(id) => {
                 // Before hiding: while Spread has the keyboard, Windows lets Mochi pass it on.
-                toplevel::force_to_front(WindowId::from_raw(id));
+                tiles::switch_to(WindowId::from_raw(id));
                 self.hide(false);
             }
             Effect::Leave(action) => {

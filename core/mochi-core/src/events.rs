@@ -901,6 +901,8 @@ pub struct FlipWindow {
     pub topmost: bool,
     /// On another virtual desktop; switching to it moves to that desktop.
     pub elsewhere: bool,
+    /// The workspace Mochi Tiles hides it with; switching to it shows that workspace.
+    pub workspace: Option<String>,
 }
 
 /// What the Flip service tells Flip: the keyboard hook's Alt+Tab, and the windows to show. News, not state.
