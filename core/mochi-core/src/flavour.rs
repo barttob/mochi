@@ -169,8 +169,13 @@ pub fn config_text(flavour: &Flavour) -> String {
 /// Every command the flavour would run and every address it would open or fetch, one sentence each, in the order
 /// keys, Bits, Pop; empty when it runs nothing.
 pub fn runs(flavour: &Flavour) -> Vec<String> {
+    runs_in(&flavour.changes)
+}
+
+/// `runs` for any tables of mochi.toml.
+pub(crate) fn runs_in(changes: &Table) -> Vec<String> {
     let mut out = Vec::new();
-    let table = |key: &str| flavour.changes.get(key).and_then(Value::as_table);
+    let table = |key: &str| changes.get(key).and_then(Value::as_table);
     for (command, key) in table("keys").into_iter().flatten() {
         if let Some(key) = key.as_str().filter(|key| !key.is_empty()) {
             out.push(format!("{key} runs {command}"));

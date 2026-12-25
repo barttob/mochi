@@ -1,5 +1,6 @@
 //! Platform-free building blocks shared by every Mochi crate: events, config, commands, geometry and key handling.
 
+pub mod backup;
 pub mod command;
 pub mod config;
 pub mod desktops;

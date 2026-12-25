@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use mochi_bits::resolve::resolve;
 use mochi_bits::{KINDS, needs_setup};
+use mochi_core::backup::Backup;
 use mochi_core::command::{Action, Invocation};
 use mochi_core::config::{Config, GlazeConfig, TEMPLATE};
 use mochi_core::edit;
@@ -15,9 +16,9 @@ use mochi_core::flavour::{self, Flavour};
 use mochi_core::profile::{valid_name, value_text};
 use mochi_core::time::LocaleNames;
 use mochi_fresh::update::Manifest;
-use mochi_fresh::{crash, install, update};
+use mochi_fresh::{backup, crash, install, update};
 use mochi_glaze::{Palette, Rgba, TextSize, Theme, dominant, templates};
-use mochi_services::mods;
+use mochi_services::{mods, store};
 use mochi_ui::{Align, HitTarget, Laid, ListItem, Mark, Measure, Node, Tone, glyph};
 use mochi_windows::filewatch::FileWatch;
 use mochi_windows::fonts::{self, Family};
@@ -254,6 +255,10 @@ enum Done {
     Fonts(String, Result<Vec<Family>, String>),
     /// A Mod came, went or changed, or is doing better or worse.
     Mods,
+    /// The backup the user chose, or none.
+    Picked(Result<Option<Backup>, String>),
+    /// Where the files a restored backup replaced are kept.
+    Restored(Result<PathBuf, String>),
 }
 
 /// One saved change: mochi.toml before and after it, and what it was.
@@ -273,6 +278,15 @@ struct Review {
     page: usize,
     /// An imported flavour of the same name is there already.
     replaces: bool,
+}
+
+/// A backup opened to restore: waiting for the user to say yes, or `working`.
+struct Restoring {
+    backup: Backup,
+    /// Every command its settings would run and address they would reach.
+    runs: Vec<String>,
+    page: usize,
+    working: bool,
 }
 
 /// The colours of the theme a `[glaze]` table gives, with Windows' own colours, for the colour templates.
@@ -298,6 +312,12 @@ fn new_file(folder: &Path, stem: &str, extension: &str, text: &str) -> io::Resul
         }
     }
     unreachable!("some number is free")
+}
+
+/// The names of the sets of windows Snap keeps.
+fn saved_sets() -> Vec<String> {
+    let text = store::state_dir().and_then(|dir| std::fs::read_to_string(dir.join("snap.txt"))).unwrap_or_default();
+    mochi_core::snap::parse_workspaces(&text).into_iter().map(|set| set.name).collect()
 }
 
 /// Where Windows Terminal reads Mochi's colour scheme from: its fragments folder for other apps.
@@ -438,12 +458,17 @@ pub(crate) struct Settings {
     wallpaper: Option<Rgba>,
     sampling: bool,
     review: Option<Review>,
+    restoring: Option<Restoring>,
+    /// The backup made last, to show it in Explorer.
+    backed_up: Option<PathBuf>,
     /// The last file Tune wrote for the user (an export, a colour template), to show in Explorer.
     saved: Option<PathBuf>,
     /// What the last action did, when there is more to say than the window shows.
     notice: Option<String>,
     updating: Updating,
     reports: Vec<crash::Report>,
+    /// The names of the sets of windows saved with Snap.
+    sets: Vec<String>,
     /// The Mods there are, and how those on screen are doing.
     mods: Vec<mods::Found>,
     running: Vec<mods::Report>,
@@ -488,10 +513,13 @@ impl Settings {
             locale,
             palette,
             review: None,
+            restoring: None,
+            backed_up: None,
             saved: None,
             notice: None,
             updating: Updating::Idle,
             reports: Vec::new(),
+            sets: Vec::new(),
             mods: Vec::new(),
             running: Vec::new(),
             watches: Vec::new(),
@@ -520,6 +548,7 @@ impl Settings {
         }
         self.sign_in = install::installed_exe().map(|_| install::start_at_sign_in());
         self.reports = crash::reports();
+        self.sets = saved_sets();
         self.look_at_mods();
     }
 
@@ -772,6 +801,74 @@ impl Settings {
         if section == Section::General {
             crash::mark_seen();
             self.reports = crash::reports();
+        }
+    }
+
+    fn back_up(&mut self) {
+        if self.broken.is_some() {
+            self.message =
+                Some("Correct the mistake in mochi.toml first: a backup of it could not be restored.".into());
+            return;
+        }
+        match backup::make(&self.path) {
+            Ok(path) => {
+                self.notice = Some("Backed up. Take the file to the other PC and restore it there in Tune.".into());
+                self.backed_up = Some(path);
+                self.message = None;
+            }
+            Err(e) => self.message = Some(format!("Cannot back up: {e}")),
+        }
+    }
+
+    /// Runs `work` away from the window and hears what came of it in `woke`.
+    fn off_thread(&mut self, name: &str, work: impl FnOnce() -> Done + Send + 'static) -> bool {
+        let (Some(waker), tx) = (self.waker, self.tx.clone()) else { return false };
+        let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
+            let _ = tx.send(work());
+            waker.wake();
+        });
+        self.message = spawned.as_ref().err().map(|e| format!("Cannot do that now: {e}"));
+        spawned.is_ok()
+    }
+
+    fn pick_backup(&mut self) {
+        self.off_thread("mochi-tune-pick", || {
+            let picked = shell::pick_file("Restore a backup of Mochi", "Mochi backup", "*.toml");
+            Done::Picked(picked.map_err(|e| e.to_string()).and_then(|path| path.map(|p| backup::open(&p)).transpose()))
+        });
+    }
+
+    fn picked(&mut self, picked: Result<Option<Backup>, String>) {
+        self.notice = None;
+        match picked {
+            Ok(Some(backup)) => {
+                self.message = None;
+                self.restoring = Some(Restoring { runs: backup.runs(), backup, page: 0, working: false });
+                self.open_section(Section::General);
+            }
+            Ok(None) => {}
+            Err(e) => self.message = Some(format!("Cannot restore that file: {e}")),
+        }
+    }
+
+    fn restore_backup(&mut self) {
+        let Some(restoring) = self.restoring.as_mut().filter(|r| !r.working) else { return };
+        restoring.working = true;
+        let (config, chosen) = (self.path.clone(), restoring.backup.clone());
+        if !self.off_thread("mochi-tune-restore", move || Done::Restored(backup::restore(&config, &chosen))) {
+            self.restoring = None;
+        }
+    }
+
+    fn restored(&mut self, restored: Result<PathBuf, String>) {
+        self.restoring = None;
+        self.reload(false);
+        match restored {
+            Ok(before) => {
+                self.message = None;
+                self.notice = Some(format!("Restored. What you had is in {}", before.display()));
+            }
+            Err(e) => self.message = Some(format!("Cannot restore: {e}")),
         }
     }
 
@@ -1364,6 +1461,8 @@ impl App for Settings {
                 }
                 Done::Fonts(id, Ok(families)) => self.menu = self.font_menu(&id, families),
                 Done::Mods => self.look_at_mods(),
+                Done::Picked(picked) => self.picked(picked),
+                Done::Restored(restored) => self.restored(restored),
                 Done::Fonts(_, Err(e)) => self.message = Some(format!("Cannot list the fonts: {e}")),
                 Done::Checked(Ok(Some(manifest))) => self.updating = Updating::Found(manifest),
                 Done::Checked(Ok(None)) => self.updating = Updating::UpToDate,
@@ -1401,6 +1500,8 @@ impl App for Settings {
         } else if !self.query.is_empty() {
             self.query.clear();
             self.focus = Some(Focus::Field("search".into()));
+        } else if self.section == Section::General && self.restoring.as_ref().is_some_and(|r| !r.working) {
+            self.restoring = None;
         } else if self.section == Section::Flavours && self.review.is_some() {
             self.review = None;
             self.focus = Some(Focus::Field("draft:import".into()));
@@ -1591,6 +1692,20 @@ impl App for Settings {
                     self.message = shell::reveal(&path.to_string_lossy()).err().map(|e| format!("Cannot show it: {e}"));
                 }
             }
+            "backup" => self.back_up(),
+            "backup-show" => {
+                if let Some(path) = &self.backed_up {
+                    self.message = shell::reveal(&path.to_string_lossy()).err().map(|e| format!("Cannot show it: {e}"));
+                }
+            }
+            "restore" => self.pick_backup(),
+            "restore-next" => {
+                if let Some(restoring) = &mut self.restoring {
+                    restoring.page = (restoring.page + 1) % restoring.runs.len().div_ceil(RUNS_PAGE).max(1);
+                }
+            }
+            "restore-yes" => self.restore_backup(),
+            "restore-no" => self.restoring = None,
             "template-terminal" => self.template(true),
             "template-vscode" => self.template(false),
             "sign-in" => match install::set_start_at_sign_in(arg == "on") {

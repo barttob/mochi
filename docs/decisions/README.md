@@ -45,6 +45,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0038](0038-mods.md) | Mods: Bits in their own process, fenced in by an AppContainer and a window station of their own, sending looks as JSON | Accepted |
 | [0039](0039-keyboard-layouts.md) | The Keyboard Bit looks at the layout in use while it shows, and asks the window in front to switch | Accepted |
 | [0040](0040-text-and-money.md) | Text from the screen with Windows' own recognition and a picker of Mochi's; exchange rates from the European Central Bank | Accepted |
+| [0041](0041-profile-windows-and-backup.md) | Profiles put saved windows in place without starting programs; a backup is one TOML file, restored while the shell is stopped | Accepted |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.

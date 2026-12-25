@@ -243,6 +243,11 @@ impl Settings {
                 let own = self.config.snap.layouts.keys().map(String::as_str);
                 LAYOUTS.into_iter().chain(own).for_each(|name| offer(name, capital(name)));
             }
+            Source::WindowSet => {
+                offer("", "None".into());
+                self.sets.iter().for_each(|name| offer(name, name.clone()));
+                offer(now, now.into());
+            }
         }
         out
     }
@@ -336,6 +341,9 @@ impl Settings {
     }
 
     fn general(&self) -> Vec<Group> {
+        if let Some(restoring) = &self.restoring {
+            return vec![self.restore_group(restoring)];
+        }
         let sign_in = Row::new("Start Mochi when I sign in", "").words("startup login windows");
         let sign_in = match self.sign_in {
             Some(on) => sign_in.control(Node::Switch {
@@ -406,8 +414,52 @@ impl Settings {
                     .words("version changes changelog new")
                     .control(button("What's new", Action::command("release-notes"), false)),
             ]),
+            Group::new("Backup", self.backup_rows()),
             Group::new("Problems", crashes),
         ]
+    }
+
+    fn backup_rows(&self) -> Vec<Row> {
+        let mut make = Row::new(
+            "Back up Mochi",
+            "One file in Documents with your settings, snippets, pins, rules, window sets, reminders and to-dos. \
+             Notes, Pocket, the clipboard and the Mods you allowed stay on this PC.",
+        )
+        .words("export save move new pc computer copy")
+        .control(button("Back up", Action::command("backup"), false));
+        if let Some(path) = &self.backed_up {
+            make.below.push(Node::row([
+                Node::text(path.to_string_lossy()).tone(Tone::Muted).max_width(500.0).into(),
+                button("Show it", Action::command("backup-show"), false),
+            ]));
+        }
+        let restore = Row::new("Restore a backup", "Tune shows what is in it before you say yes")
+            .words("import load move new pc computer")
+            .control(button("Choose a file", Action::command("restore"), false));
+        vec![make, restore]
+    }
+
+    fn restore_group(&self, restoring: &super::Restoring) -> Group {
+        let backup = &restoring.backup;
+        if restoring.working {
+            return Group::new("", vec![Row::new("Restoring…", "Mochi stops for a moment and comes back.")]);
+        }
+        let of = if backup.made.is_empty() { String::new() } else { format!(" of {}", backup.made) };
+        let yes = button("Restore", Action::command("restore-yes"), true);
+        let mut holds = Row::new("It replaces", "What you have now is kept in a file first.");
+        holds.below = backup.holds().into_iter().map(|what| line(&capital(what))).collect();
+        Group::new(
+            "",
+            vec![
+                Row::new(
+                    format!("Restore the backup{of}?"),
+                    "Restore only a file you made: its pins, too, start programs.",
+                ),
+                holds,
+                runs_row(&restoring.runs, restoring.page, "restore-next"),
+                Row::new("", "").below(vec![Node::row([yes, button("Cancel", Action::command("restore-no"), false)])]),
+            ],
+        )
     }
 
     fn look(&self) -> Vec<Group> {
@@ -516,17 +568,7 @@ impl Settings {
         let f = &review.flavour;
         let tables: Vec<&str> = f.changes.keys().map(String::as_str).collect();
         let changes = if tables.is_empty() { "nothing".to_string() } else { tables.join(", ") };
-        let mut runs = Row::new("It runs no commands and reaches no addresses", "");
-        if !review.runs.is_empty() {
-            runs.title = format!("Everything it would run or reach ({})", review.runs.len());
-            let shown = review.runs.iter().skip(review.page * RUNS_PAGE).take(RUNS_PAGE);
-            runs.below = shown.map(|run| line(run)).collect();
-            let pages = review.runs.len().div_ceil(RUNS_PAGE);
-            if pages > 1 {
-                let text = format!("Page {} of {pages}: next", review.page + 1);
-                runs.control = Some(button(&text, Action::command("review-next"), false));
-            }
-        }
+        let runs = runs_row(&review.runs, review.page, "review-next");
         let mut rows = vec![
             Row::new(format!("Import the flavour {}?", capital(&f.name)), &f.description),
             Row::new("It changes", changes),
@@ -1051,6 +1093,20 @@ pub(super) fn shown(value: &Value) -> String {
         Value::String(text) => text.clone(),
         other => value_text(other).trim_end_matches(".0").to_string(),
     }
+}
+
+/// A page of everything a flavour or a backup would run or reach, with a button for the next one.
+fn runs_row(runs: &[String], page: usize, next: &str) -> Row {
+    if runs.is_empty() {
+        return Row::new("It runs no commands and reaches no addresses", "");
+    }
+    let mut row = Row::new(format!("Everything it would run or reach ({})", runs.len()), "");
+    row.below = runs.iter().skip(page * RUNS_PAGE).take(RUNS_PAGE).map(|run| line(run)).collect();
+    let pages = runs.len().div_ceil(RUNS_PAGE);
+    if pages > 1 {
+        row.control = Some(button(&format!("Page {} of {pages}: next", page + 1), Action::command(next), false));
+    }
+    row
 }
 
 pub(super) fn strings(value: Option<&Value>) -> Vec<String> {

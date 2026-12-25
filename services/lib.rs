@@ -16,7 +16,7 @@ mod clipboard;
 mod clock;
 mod commands;
 mod config;
-mod copies;
+pub mod copies;
 mod desktops;
 mod display;
 mod flip;

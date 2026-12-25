@@ -1,6 +1,7 @@
 //! Mochi Fresh: signed updates installed only after a click, the per-user installer and uninstaller, and crash
 //! reports kept on this PC until the user sends one.
 
+pub mod backup;
 pub mod crash;
 mod hex;
 pub mod identity;

@@ -13,7 +13,7 @@ const RESERVED: &str = r#"<>:"/\|?*"#;
 
 /// Saves `bytes` in `folder` (created if missing) under `name` made safe, adding ` (2)`, ` (3)`, ... before the
 /// extension while a file of that name exists. Returns the new file's path.
-pub(crate) fn save(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+pub fn save(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     fs::create_dir_all(folder)?;
     let name = safe_name(name, bytes);
     let (stem, extension) = split(&name);

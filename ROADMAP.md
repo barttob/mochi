@@ -287,6 +287,8 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] Search across all settings, undo, and reset per setting
 - [x] Profiles by screen setup, time or app (screens checked with two screens only, see `docs/decisions/0020-full-tune.md`)
 - [x] Settings written back without losing comments in `mochi.toml`
+- [x] Profiles that put saved windows back in place (docking a laptop not tried)
+- [x] Backup of the settings and lists in one file, restored after a review
 
 ### Flavours
 - [x] Five built-in looks

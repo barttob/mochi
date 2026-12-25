@@ -427,6 +427,14 @@ only when the setting is written in mochi.toml. **Undo** and **Redo** (Ctrl+Z, C
 last 50 changes, as long as mochi.toml has not been changed elsewhere since. In a field you are typing in, they take back
 the typing first.
 
+**Back up** (General) saves one file in Documents, for another PC or a fresh Windows: mochi.toml with its snippets,
+shortcuts, profiles and flavours, what is pinned to Box and the Bar, the rules for tray icons and notifications, saved
+sets of windows, what Pop has learned, reminders and to-dos. It is plain text. **Restore a backup** shows what the file
+replaces and every command and address in its settings, and asks first. Mochi then stops for a moment, saves what was
+there in `%APPDATA%\MochiShell\backups\` (a backup itself, so you can go back) and starts again. Lists the file does
+not hold stay as they are. Notes, Pocket, the clipboard, the notification history and the Mods you allowed are not in a
+backup: copy notes yourself, and switch Mods on again.
+
 Tune changes only the lines it needs in mochi.toml and keeps your comments (also those after a value and beside
 the items of a list written over several lines), the indentation and the line endings. It writes nothing the shell
 would reject; the shell applies each change at once.
@@ -602,7 +610,12 @@ front. Its name may hold letters, digits, `_` and `-`.
 | `time` | the time of day is in `"HH:MM-HH:MM"`, start included, end not; `"22:00-07:00"` crosses midnight |
 | `apps` | one of these apps is in front, by executable name, in any case, `.exe` optional: `["code", "Teams.exe"]` |
 
-A profile needs at least one condition. Its changes are the tables `bar`, `bit`, `blob`, `puff`, `pop`, `flip`, `box`,
+A profile needs at least one condition. `windows = "Work"` puts a set of windows you saved with Snap (`snap.save Work` or
+the [snap](#snap-1) Bit) back in place when the profile starts to apply, such as when you dock a laptop. Only windows that
+are open move; nothing starts by itself. It works beside `screens` and `time`, not `apps`, and not as Mochi itself
+starts.
+
+Its changes are the tables `bar`, `bit`, `blob`, `puff`, `pop`, `flip`, `box`,
 `spread`, `snap`, `glaze` and `keys` inside it, written as `[profile.<name>.<table>]`:
 
 ```toml
@@ -612,6 +625,10 @@ screens = 1
 edge = "bottom"
 [profile.laptop.glaze]
 colour = "dark"
+
+[profile.desk]
+screens = 2
+windows = "Work"
 
 [profile.meetings]
 apps = ["Teams.exe", "zoom"]
@@ -632,7 +649,8 @@ Mochi looks again when screens are connected or removed, when a profile's time s
 comes to the front (only while some profile has `apps`). Tune's Profiles section adds, edits and removes profiles.
 
 `mochi profile <name>` (the command `profile.use`) holds one profile on, alone and whatever its conditions, until
-`mochi profile --auto` (`profile.auto`), or until Mochi quits. It changes nothing in mochi.toml.
+`mochi profile --auto` (`profile.auto`), or until Mochi quits. It changes nothing in mochi.toml. As you asked for it, the
+apps missing from its `windows` start too.
 
 ## Commands and scripts
 

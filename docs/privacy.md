@@ -91,6 +91,8 @@ cookies of its own. Like any web request, it shows the server your IP address.
 | `%LOCALAPPDATA%\MochiShell\update\` | A downloaded update, until it is installed |
 | `%LOCALAPPDATA%\MochiShell\taskbar.state`, `bounce.log`, `fresh-check.txt` | How to put the taskbar back, a log of doing so, and when updates were last checked |
 | `%APPDATA%\MochiShell\flavours\` | Looks you exported from Tune's Flavours section, to share as you like |
+| `Mochi backup <date>.toml` in Documents, or where you move it | After Back up in Tune: your settings, pins, rules, saved windows, what Pop learned, reminders and to-dos as plain text, so also anything private in them. If Windows keeps Documents in OneDrive, OneDrive uploads it |
+| `%APPDATA%\MochiShell\backups\` | What a restored backup replaced, in the same form |
 | `%APPDATA%\MochiShell\templates\vscode-colours.json` | After VS Code in Tune's Flavours section: your colours as VS Code settings |
 | `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\MochiShell\mochi.json` | After Windows Terminal in Tune's Flavours section: the Mochi Shell colour scheme, which Terminal reads from there |
 

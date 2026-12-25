@@ -177,12 +177,12 @@ pub fn launch_shell() -> Result<(), String> {
 }
 
 /// Asks a running shell to quit; false when none answered.
-fn quit_shell() -> bool {
+pub(crate) fn quit_shell() -> bool {
     mochi_services::ask(&Request::Run(Invocation::new("mochi.quit"))).is_ok()
 }
 
 /// Waits until no other process runs `exe`: the shell, or Tune, which only the user closes.
-fn wait_until_closed(exe: &Path) -> Result<(), String> {
+pub(crate) fn wait_until_closed(exe: &Path) -> Result<(), String> {
     if process::wait_for_exit_of(exe, QUIT_TIMEOUT) {
         Ok(())
     } else {

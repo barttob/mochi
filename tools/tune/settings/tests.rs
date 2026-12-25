@@ -155,6 +155,7 @@ fn every_option_can_be_changed_and_reset() {
             Kind::Choose(fields::Source::Rest) => "line".into(),
             Kind::Choose(fields::Source::WebKeyword) => String::new(),
             Kind::Choose(fields::Source::SnapLayout) => "thirds".into(),
+            Kind::Choose(fields::Source::WindowSet) => "Work".into(),
             Kind::Font => "Arial".into(),
             Kind::Several(_) | Kind::Words(_) | Kind::Map(..) | Kind::Tiles => continue,
         };
@@ -165,6 +166,46 @@ fn every_option_can_be_changed_and_reset() {
         assert_eq!(s.message, None, "{at}");
         assert_eq!(s.shown(&table, field.key), before, "{at} after Reset");
     }
+}
+
+#[test]
+fn a_profile_gets_saved_windows() {
+    let mut s = on_file("windows", "[profile.desk]\nscreens = 2\n[profile.code]\napps = [\"code\"]\n");
+    s.sets = vec!["Work".into()];
+    s.section = Section::Profiles;
+    let texts = |s: &Test| format!("{:?}", s.lay().hits);
+    assert!(texts(&s).contains("Work"), "the saved sets are offered");
+    s.pick(&["profile", "desk"], "windows", "Work");
+    assert_eq!((s.message.clone(), s.shown(&["profile", "desk"], "windows").as_str()), (None, "Work"));
+    s.pick(&["profile", "desk"], "windows", "");
+    assert_eq!(s.message, None, "none can be chosen again");
+    let before = s.file();
+    s.pick(&["profile", "code"], "windows", "Work");
+    assert!(s.message.as_ref().is_some_and(|m| m.contains("windows cannot go with apps")), "{:?}", s.message);
+    assert_eq!(s.file(), before);
+}
+
+#[test]
+fn a_backup_is_reviewed_before_it_is_restored() {
+    let mut s = on_file("restore", "");
+    s.section = Section::General;
+    let settings: String = (0..30).map(|i| format!("[bit.b{i:02}]\non_click = \"tool{i}.exe\"\n")).collect();
+    let text = |settings: &str| format!("backup = 1\nmade = \"2026-07-14\"\n[files]\n\"mochi.toml\" = {settings:?}\n");
+    let backup = mochi_core::backup::Backup::read(&text(&settings)).unwrap();
+    s.picked(Ok(Some(backup)));
+    let shown = |s: &Test| format!("{:?}", s.lay().ops);
+    assert!(shown(&s).contains("Restore the backup of 2026-07-14?"));
+    assert!(shown(&s).contains("tool0.exe") && !shown(&s).contains("tool29.exe"));
+    let pages = 30usize.div_ceil(super::RUNS_PAGE);
+    (1..pages).for_each(|_| s.run("restore-next", &[]));
+    assert!(shown(&s).contains("tool29.exe"), "every command can be read");
+    s.run("restore-no", &[]);
+    assert!(s.restoring.is_none() && s.file().is_empty(), "Cancel changes nothing");
+
+    s.picked(Err("this is not a backup of Mochi".into()));
+    assert!(s.restoring.is_none() && s.message.is_some());
+    s.picked(Ok(None));
+    assert!(s.restoring.is_none(), "no file was chosen");
 }
 
 /// A first change shows the Reset icon; the controls must stay under the pointer for the next click.
@@ -675,7 +716,18 @@ fn every_section_fits_the_window() {
     s.review = Some(Review { runs: flavour::runs(&f), flavour: f, page: 0, replaces: true });
     s.section = Section::Flavours;
     check(&s, "a review");
-    s.review = None;
+    s.section = Section::General;
+    let files = mochi_core::backup::FILES.iter().map(|(name, _)| (name.to_string(), String::new())).collect();
+    let backup = mochi_core::backup::Backup { made: "2026-07-14".into(), version: "0.2.0".into(), files };
+    s.restoring =
+        Some(Restoring { backup, runs: flavour::runs(&s.review.take().unwrap().flavour), page: 0, working: false });
+    check(&s, "a backup to restore");
+    s.restoring.as_mut().unwrap().working = true;
+    check(&s, "restoring");
+    s.restoring = None;
+    s.backed_up = Some(PathBuf::from("C:\\Users\\someone\\OneDrive\\Documents\\Mochi backup 2026-07-14 (2).toml"));
+    check(&s, "General with a backup made");
+    s.section = Section::Flavours;
     s.saved = Some(PathBuf::from("C:\\Users\\someone\\AppData\\Roaming\\MochiShell\\flavours\\my-look.toml"));
     check(&s, "Flavours with a saved file");
     for query in ["e", "o", "s", "on", "effects", "border"] {

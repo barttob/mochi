@@ -42,6 +42,8 @@ pub enum Source {
     WebKeyword,
     /// Snap's layouts, the user's own included.
     SnapLayout,
+    /// The sets of windows saved with Snap, or none.
+    WindowSet,
 }
 
 #[derive(Debug, PartialEq)]
@@ -364,6 +366,13 @@ pub const PROFILE: &[Field] = &[
     field("screens", "Screens connected", "Exactly this many", number(1.0, 16.0, 1.0, ""), ""),
     field("time", "Time of day", "It may cross midnight", Kind::Text("09:00-17:00"), ""),
     field("apps", "App in front", "Any one of these, by the name of its program", Kind::Words("code"), ""),
+    field(
+        "windows",
+        "Windows",
+        "Saved with the Window sets Bit; open ones go in place as the profile starts. Not with an app in front",
+        Kind::Choose(Source::WindowSet),
+        "\"\"",
+    ),
 ];
 
 /// What every Bit takes besides its own options.
@@ -709,7 +718,7 @@ mod tests {
             }
         }
         for field in PROFILE {
-            assert!(has("profile.laptop", field.key), "[profile.laptop] {}", field.key);
+            assert!(["laptop", "desk"].iter().any(|p| has(&format!("profile.{p}"), field.key)), "{}", field.key);
         }
         for field in CLICKS {
             assert!(has("bit.power", field.key), "[bit.power] {}", field.key);

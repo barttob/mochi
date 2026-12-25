@@ -1,11 +1,15 @@
 //! Opening links, files and settings pages with the Windows shell, showing files in Explorer and running programs as
 //! administrator.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::Foundation::ERROR_CANCELLED;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW, ShellExecuteW,
+    FOLDERID_Documents, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, SEE_MASK_NOASYNC,
+    SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, SHParseDisplayName, SIGDN_FILESYSPATH, ShellExecuteExW,
+    ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -68,8 +72,36 @@ pub fn run_as_admin(target: &str) -> crate::Result<()> {
     })
 }
 
+/// The user's Documents folder, wherever Windows keeps it.
+pub fn documents() -> Option<PathBuf> {
+    crate::apps::known_folder(&FOLDERID_Documents)
+}
+
+/// Asks for a file with Windows' own window, offering those that match `pattern` (`*.toml`), described as `kind`.
+/// None when the user cancels. Blocks until then, so call it away from the interface thread.
+pub fn pick_file(title: &str, kind: &str, pattern: &str) -> crate::Result<Option<PathBuf>> {
+    let (title, kind, pattern) = (HSTRING::from(title), HSTRING::from(kind), HSTRING::from(pattern));
+    on_shell_thread(move || {
+        let dialog: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }?;
+        let filter = [COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: PCWSTR(pattern.as_ptr()) }];
+        unsafe { dialog.SetTitle(&title) }?;
+        unsafe { dialog.SetFileTypes(&filter) }?;
+        let options = unsafe { dialog.GetOptions() }?;
+        unsafe { dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST) }?;
+        hand_on_front();
+        match unsafe { dialog.Show(None) } {
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
+            shown => shown?,
+        }
+        let path = unsafe { dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH) }?;
+        let text = unsafe { path.to_string() };
+        unsafe { CoTaskMemFree(Some(path.0.cast_const().cast())) };
+        Ok(text.ok().map(PathBuf::from))
+    })
+}
+
 /// Runs `call` on a short-lived thread in a single-threaded apartment, which shell extensions expect, and waits.
-fn on_shell_thread(call: impl FnOnce() -> crate::Result<()> + Send + 'static) -> crate::Result<()> {
+fn on_shell_thread<T: Send + 'static>(call: impl FnOnce() -> crate::Result<T> + Send + 'static) -> crate::Result<T> {
     std::thread::Builder::new()
         .name("mochi-open".into())
         .spawn(move || {
