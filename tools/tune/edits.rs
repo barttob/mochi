@@ -32,7 +32,7 @@ pub const TABS: [&str; 14] = [
 
 /// The Bar's Bits in their usual order: those that go at the left, then those at the right.
 const LEFT_BITS: [&str; 4] = ["launcher", "tasks", "desktops", "window"];
-const RIGHT_BITS: [&str; 6] = ["tray", "system", "snap", "status", "clock", "power"];
+const RIGHT_BITS: [&str; 7] = ["tray", "system", "snap", "status", "keyboard", "clock", "power"];
 
 /// A Bar's zones, as mochi.toml names them, in order.
 pub const ZONES: [&str; 3] = ["left", "centre", "right"];

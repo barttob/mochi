@@ -28,6 +28,7 @@ pub mod icons;
 pub mod identity;
 pub mod jumplist;
 pub mod keyboard;
+pub mod layouts;
 pub mod locale;
 pub mod media;
 pub mod mixer;

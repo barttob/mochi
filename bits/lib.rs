@@ -15,6 +15,7 @@ pub mod clock;
 pub mod custom;
 pub mod desktops;
 pub mod home;
+pub mod keyboard;
 pub mod launcher;
 pub mod media;
 pub mod mirror;
@@ -98,6 +99,7 @@ pub const KINDS: &[Kind] = &[
     launcher::KIND,
     pings::KIND,
     desktops::KIND,
+    keyboard::KIND,
     snap::KIND,
 ];
 

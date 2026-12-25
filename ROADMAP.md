@@ -232,7 +232,7 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 
 ### Safety
 - [ ] Off switch for each unofficial feature
-- [ ] Status, Tray and Keyboard Bits for the Bar
+- [x] Status, Tray and Keyboard Bits for the Bar
 - [ ] Test sign-in, sleep, docking, remote desktop and Explorer restarts
 - [ ] Test on Windows Insider builds before each release
 

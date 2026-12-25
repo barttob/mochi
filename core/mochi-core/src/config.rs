@@ -1174,7 +1174,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # flavour = "mochi"             # mochi | matcha | sakura | kuro | yuzu | an imported one; your settings go over it
 
 # Bits for left, centre and right:
-#   window  clock  system  power  status  tasks  tray  pings  launcher  desktops  snap  ai
+#   window  clock  system  power  status  tasks  tray  pings  launcher  desktops  keyboard  snap  ai
 #   media  calendar  weather  todo  notes  timers  world  clipboard  pocket  capture  wallpapers  mirror
 #   (these are also the Blob's tabs; so is home, only there)
 #   and "blob", the Blob's place, in one zone. Add your own with type = "custom" (end of this file).
@@ -1336,7 +1336,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # on_middle_click = "power.lock"
 # on_wheel_up = "https://example.com"
 # on_wheel_down = "notepad"
-# window, tray, todo, pocket, power, desktops, snap and home have no options besides.
+# window, tray, todo, pocket, power, desktops, keyboard, snap and home have no options besides.
 
 # [bit.ai]                      # add "ai" to a Bar zone; open it to sign in or turn on Auto refresh
 # period = "5h"                 # 5h | week

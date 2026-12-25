@@ -24,6 +24,7 @@ use mochi_core::drag::{Carried, Effect};
 use mochi_core::events::{ConfigFile, Event, Need, PuffKind, PuffNews, ServiceCommand, SnapMove, TrayClick, TrayRule};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::hotkey::Hotkey;
+use mochi_core::layouts::{Layout, Layouts, parse_id};
 use mochi_core::pins::PinEdit;
 use mochi_core::poke::{self, Reply, Request};
 use mochi_core::profile::{self, Profile, Situation};
@@ -42,8 +43,8 @@ use mochi_windows::registry::KeyWatch;
 use mochi_windows::toplevel::{self, WindowId};
 use mochi_windows::window::{self, Waker, Window, WindowEvent, WindowKind, WindowSpec};
 use mochi_windows::{
-    clipboard, colours, desktops, hotkey, keyboard, locale, monitors, power, process, shell, system, taskbar, tasks,
-    wallpaper,
+    clipboard, colours, desktops, hotkey, keyboard, layouts, locale, monitors, power, process, shell, system, taskbar,
+    tasks, wallpaper,
 };
 
 use crate::args::ShellOptions;
@@ -824,6 +825,19 @@ impl Controller {
             "desktops.previous" => desktops::step(-1),
             "desktops.new" => desktops::add(),
             "desktops.close" => desktops::close(),
+            "keyboard.next" | "keyboard.previous" | "keyboard.use" => {
+                let id = if name == "keyboard.use" {
+                    text.and_then(parse_id).ok_or("needs a keyboard layout's handle, such as 04090409")?
+                } else {
+                    let list = layouts::list().into_iter().map(|id| Layout { id, ..Layout::default() }).collect();
+                    let state = Layouts { list, current: layouts::current().unwrap_or_default() };
+                    let other = state.neighbour(name == "keyboard.previous");
+                    other.ok_or("there is no other keyboard layout; Windows' language settings add one")?.id
+                };
+                layouts::switch(id).map_err(|error| error.message())?;
+                // The Bit need not wait for the next look.
+                self.services.command(&Need::Layouts, ServiceCommand::Refresh);
+            }
             _ if name.starts_with("snap.") => {
                 let command = snap_command(name, arg).ok_or("needs a name")?;
                 return self.to_service(|n| matches!(n, Need::Snap(_)), command);

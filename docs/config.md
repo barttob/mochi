@@ -725,16 +725,17 @@ Drag the timeline to preview the elapsed time. Release to seek or press Escape t
 
 A month with ‹ › and Today (`bit.<id>.previous_month`, `next_month`, `today`); days with events or reminders are
 marked with a dot. Clicking a day (`bit.<id>.day 2026-12-24`) lists its events and reminders. Events with a link get a Join
-(Teams, Zoom, Meet, Webex) or Open button. Under the list, type a reminder in plain words and press Enter
-(`reminders.add`); a line under the field shows what it understood. If no time is recognised, Enter leaves the
-draft in place to correct. The Bar shows the next event or reminder today.
+(Teams, Zoom, Meet, Webex) or Open button; an invitation's meeting comes before any other link in it. Under the list,
+type a reminder in plain words and press Enter (`reminders.add`); a line under the field shows what it understood. If no
+time is recognised, Enter leaves the draft in place to correct. The Bar shows the next event or reminder today.
 
 Plain words, in English: `in 20 min`, `in 2 hours`, `in 3 days at 5pm`, `at 5pm`, `5:30 pm`, `17:00`, `noon`,
 `tomorrow`, `tonight`, `morning`, `afternoon`, `evening`, `friday`, `on fri`, `next monday`, `24 dec`, `dec 24`,
 `2026-12-24`. A day without a time means 9:00; a time already past today means tomorrow. `remind me to …` is fine.
 
 When a reminder comes due it peeks and stays a Blob activity until removed; an event peeks 5 minutes before and is
-an activity for the 10 minutes before it starts. Reminders are kept in `%LOCALAPPDATA%\MochiShell\reminders.txt`.
+an activity for the 10 minutes before it starts. An online meeting has its Join button there too, and stays until 5
+minutes after it started. Reminders are kept in `%LOCALAPPDATA%\MochiShell\reminders.txt`.
 
 Limits: floating and `TZID` times are read as local time; UTC times use today's offset. Repeating events follow
 DAILY, WEEKLY (BYDAY), MONTHLY and YEARLY rules with INTERVAL, COUNT, UNTIL and EXDATE; other rule parts show only
@@ -1201,6 +1202,17 @@ opens = "box"
 
 A dot per virtual desktop, a longer one for the desktop shown. Click a dot to show its desktop, or the longer one to
 open Spread; a middle click adds a desktop, and the wheel goes to the next one. No options.
+
+### keyboard
+
+The language you type in, such as `ENG`; with the country (`ENG US`) when two of your layouts share a language. Click for
+the next layout, or turn the wheel. Right-click (`bit.keyboard.open`) for all of them and a way to Windows' language
+settings. No options. Not on by default: add `"keyboard"` to a Bar zone, or switch it on in Tune.
+
+`keyboard.next`, `keyboard.previous` and `keyboard.use 04090409` do the same from a shortcut or `mochi run`, whether or not
+the Bit is on the Bar. They switch the window in front, and with it the others, unless Windows is set to keep a
+layout per window. Windows does not let Mochi switch the layout of a program running as administrator. Several input
+methods of one language, such as two for Japanese, count as one here; Win+Space goes through each.
 
 ### snap
 

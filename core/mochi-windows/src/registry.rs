@@ -93,6 +93,11 @@ pub fn get_string(key: &str, name: &str) -> Option<String> {
     read_string(HKEY_CURRENT_USER, key, name, REG_ROUTINE_FLAGS(0))
 }
 
+/// The same for the whole machine (HKEY_LOCAL_MACHINE).
+pub fn machine_string(key: &str, name: &str) -> Option<String> {
+    read_string(HKEY_LOCAL_MACHINE, key, name, REG_ROUTINE_FLAGS(0))
+}
+
 /// A string value under `root`; `flags` add to the string-only type restriction. Expandable strings come expanded.
 fn read_string(root: HKEY, key: &str, name: &str, flags: REG_ROUTINE_FLAGS) -> Option<String> {
     let (key, name) = (HSTRING::from(key), HSTRING::from(name));

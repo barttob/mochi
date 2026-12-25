@@ -41,6 +41,7 @@ fn icon(kind: &str) -> char {
         "tray" => glyph::TRAY,
         "status" => glyph::SETTINGS,
         "launcher" => glyph::SEARCH,
+        "keyboard" => glyph::KEYBOARD,
         "custom" => glyph::TERMINAL,
         _ => glyph::APP,
     }

@@ -46,6 +46,7 @@ pub(super) fn bit_name(id: &str) -> String {
         "world" => "World clock".into(),
         "status" => "Quick settings".into(),
         "snap" => "Window sets".into(),
+        "keyboard" => "Keyboard language".into(),
         "window" => "Window in front".into(),
         BLOB => "Blob".into(),
         id => capital(id),
