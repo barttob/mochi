@@ -59,6 +59,13 @@ jobs:
           $size = (Get-Item target/release/mochi.exe).Length / 1MB
           "mochi.exe: {0:N2} MB" -f $size
           if ($size -gt 10) { throw "mochi.exe is over the 10 MB budget" }
+      - name: Runs on a new Windows
+        shell: pwsh
+        run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$PWD/target/release/mochi.exe"))
+          if ($text -match '(?i)(vcruntime|msvcp)\d+\w*\.dll') {
+            throw "mochi.exe needs $($Matches[0]), which Windows does not have"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: mochi-exe

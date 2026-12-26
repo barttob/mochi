@@ -14,6 +14,8 @@
 - **GitHub signs the update manifest.** The key is the secret `MOCHI_UPDATE_KEY` of the `release` environment, which must
   allow only the branch `main`. Only the signing step sees it. `mochi release copy-key` puts it on the clipboard, marked
   so that clipboard histories skip it. The original stays in `%USERPROFILE%\.mochi-release` (0014).
+- **The C runtime is in mochi.exe** (`.cargo/config.toml`). Up to 0.2.0 it needed `VCRUNTIME140.dll`, which comes with
+  other programs and not with Windows, so on a PC without it neither the setup nor Mochi started. CI looks for it.
 - **`mochi release sign` refuses a key other than the one built into Mochi**, since installed copies would refuse the
   update.
 
