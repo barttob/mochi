@@ -95,7 +95,7 @@ readings, [Codex and Claude Code usage](docs/config.md#ai), and
 [your own](docs/config.md#custom), fed by a command, a file or a web address. Or [make one](docs/create.md), such as a [Mod](docs/mods.md): a Bit from a
 program in any language, which runs fenced in and only once you have seen what it asks for.
 
-<sub>Pictures are drawn by Mochi itself with sample data.</sub>
+<sub>Pictures are drawn by Mochi itself with sample data. The apps' icons in them are made up; Mochi shows the real ones.</sub>
 
 ## Install
 
@@ -181,7 +181,7 @@ open instead.
 import one from a file, or make profiles that change settings by time, app or number of screens.
 
 <div align="center">
-<img src="docs/screenshots/tune.png" alt="Tune's Look section, with colour, material, shape and text settings" width="75%">
+<img src="docs/screenshots/tune.png" alt="Tune's Flavours section, with a small desktop for each of the five looks" width="75%">
 </div>
 
 Prefer a text file? Tune writes to `%APPDATA%\MochiShell\mochi.toml` and keeps your comments. Mochi applies the file each

@@ -87,11 +87,11 @@ def desktop(look):
     canvas = dusk(2400, 1100)
     top, gap = 12, 9
     x = 18
-    for bit in ["launcher", "window", "media"]:
+    for bit in ["launcher", "tasks"]:
         place(canvas, look(bit), x, top)
         x += look(bit).width + gap
     x = canvas.width - 18
-    for bit in ["calendar", "status", "system"]:
+    for bit in ["clock", "status", "system", "tray"]:
         x -= look(bit).width
         place(canvas, look(bit), x, top)
         x -= gap
@@ -128,7 +128,7 @@ def main():
         columns("panel", [[look("status-open-sound")], [look("pings-open")], [look("tray-open")]])
         columns("bits", [[look("notes-open"), look("mod-open")], [look("capture-open")], [look("wallpapers-open")]])
         columns("windows", [[look("flip-list")], [rounded(scaled("zones-main", 1060), 24)]])
-        columns("tune", [[rounded(look("tune-look"), 24)]])
+        columns("tune", [[rounded(look("tune-flavours"), 24)]])
         columns("puff", [
             [look("puff-volume"), look("puff-battery")],
             [look("puff-brightness"), look("puff-devices-3")],
