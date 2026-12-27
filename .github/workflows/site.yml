@@ -1,9 +1,9 @@
-# Publishes site/ to GitHub Pages when it changes on dev (docs/decisions/0035-website.md).
+# Publishes site/ to GitHub Pages (docs/decisions/0035-website.md on dev).
 name: site
 
 on:
   push:
-    branches: [dev]
+    branches: [website]
     paths: ["site/**", ".github/workflows/site.yml"]
 
 concurrency:
