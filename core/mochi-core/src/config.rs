@@ -660,6 +660,10 @@ impl EffectOverrides {
 pub struct GlazeConfig {
     /// `system`, `dark`, `light`, `accent`, `wallpaper`, or `#rrggbb`.
     pub colour: Spanned<String>,
+    /// Of switches, sliders and whatever is chosen: `auto` (goes with `colour`) or `#rrggbb`.
+    pub accent: Spanned<String>,
+    /// The light on panels: `auto` (goes with `colour`), `none` or `#rrggbb`.
+    pub glow: Spanned<String>,
     pub surface: Surface,
     /// Extra blur on the Windows host backdrop, in DIPs.
     pub blur: Spanned<f32>,
@@ -691,6 +695,8 @@ impl Default for GlazeConfig {
     fn default() -> Self {
         Self {
             colour: spanned("wallpaper".into()),
+            accent: spanned("auto".into()),
+            glow: spanned("auto".into()),
             surface: Surface::Glass,
             blur: spanned(18.0),
             tint_opacity: spanned(84.0),
@@ -837,6 +843,8 @@ impl Config {
             Ok(())
         };
         check_colour("colour", &glaze.colour, &["system", "dark", "light", "accent", "wallpaper"])?;
+        check_colour("accent", &glaze.accent, &["auto"])?;
+        check_colour("glow", &glaze.glow, &["auto", "none"])?;
         let targets = glaze.bar.values().chain(glaze.bit.values()).chain([&glaze.blob, &glaze.pop, &glaze.puff]);
         let check_effects = |blur, tint, width, opacity, colour| {
             for (value, key, max) in [
@@ -1278,6 +1286,8 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 
 # [glaze]
 # colour = "wallpaper"          # wallpaper | accent | system | dark | light | "#rrggbb"
+# accent = "auto"               # auto (goes with colour) | "#rrggbb": switches, sliders and whatever is chosen
+# glow = "auto"                 # auto (goes with colour) | none | "#rrggbb": the light on panels
 # surface = "glass"             # glass | solid | transparent
 # blur = 18                     # 0 to 60 DIPs of extra blur over Windows' backdrop
 # tint_opacity = 84             # 0 to 100 percent; 100 is opaque
@@ -1496,6 +1506,8 @@ radius = 14
             ("[bar.main]\nmax_width = 100\n", 2, "max_width"),
             ("[bar.main]\nradius = 49\n", 2, "radius must be from 0 to 48"),
             ("[glaze]\n\ncolour = \"pink\"\n", 3, "colour must be one of"),
+            ("[glaze]\naccent = 'none'", 2, "accent must be one of auto or #rrggbb"),
+            ("[glaze]\nglow = '#12345'", 2, "glow must be one of auto, none or #rrggbb"),
             ("[glaze]\nblur = 61", 2, "blur must be"),
             ("[glaze]\ntint_opacity = -1", 2, "tint_opacity must be"),
             ("[glaze]\nborder_width = 5", 2, "border_width must be"),

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mochi_core::config::{Config, GlazeConfig};
-use mochi_glaze::{Palette, Theme};
+use mochi_glaze::Theme;
 use mochi_windows::{colours, system};
 
 use crate::args::ReleaseCommand;
@@ -40,8 +40,9 @@ fn current_theme() -> Theme {
 pub fn tune() -> crate::Result {
     mochi_fresh::crash::install("tune");
     let system = system_colours();
-    let palette: Box<dyn Fn(&GlazeConfig) -> Palette> = Box::new(move |glaze| theme(glaze, &system, false).palette);
-    mochi_tune::run_tune(paths::config()?, current_theme(), palette)?;
+    let themes =
+        Box::new(move |glaze: &GlazeConfig, wallpaper| theme(glaze, &SystemColours { wallpaper, ..system }, false));
+    mochi_tune::run_tune(paths::config()?, current_theme(), themes)?;
     Ok(ExitCode::SUCCESS)
 }
 

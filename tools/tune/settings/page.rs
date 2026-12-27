@@ -3,7 +3,7 @@
 
 use mochi_core::command::Action;
 use mochi_core::config::{BarConfig, BlobStyle, BlobSurface, Config, Edge, Pills, Rail, Surface};
-use mochi_glaze::{Palette, Rgba, TextSize, Theme};
+use mochi_glaze::{Palette, Rgba, Scheme, TextSize, Theme};
 use mochi_ui::{DrawOp, Font, Hit, HitTarget, Laid, Measure, Node, RectF, Tone, glyph, layout};
 
 /// Between a panel's edge and what is in it, DIPs.
@@ -52,23 +52,40 @@ pub(super) struct Desk {
     gap: f32,
     surface: Surface,
     tint: f32,
-    /// Panels are lit by the wallpaper.
-    lit: bool,
+    border: f32,
+    /// The light on its panels.
+    wash: Option<[Rgba; 2]>,
+    /// The colours of the wallpaper behind it: the user's, or one that goes with a look's own colours.
+    backdrop: [Rgba; 2],
     bar: BarConfig,
     blob: BlobStyle,
     black: bool,
 }
 
 impl Desk {
-    pub fn new(config: &Config) -> Self {
+    pub fn new(config: &Config, theme: &Theme) -> Self {
         let glaze = &config.glaze;
+        let p = theme.palette;
+        let backdrop = if glaze.colour.get_ref().starts_with('#') {
+            let light = theme.wash.map_or(p.surface.with_alpha(255).mix(p.text, 0.3), |[light, _]| light);
+            match p.scheme {
+                Scheme::Dark => [light.mix(Rgba::rgb(0, 0, 0), 0.45), light],
+                Scheme::Light => [light, light.mix(Rgba::rgb(255, 255, 255), 0.6)],
+            }
+        } else {
+            let [first, second] = theme.wash.unwrap_or([p.accent; 2]);
+            let dark = Rgba::rgb(10, 12, 20);
+            [first.mix(dark, 0.35), second.mix(dark, 0.15)]
+        };
         let bar = config.bar.get("main").or_else(|| config.bar.values().next());
         Self {
             radius: *glaze.radius.get_ref(),
             gap: *glaze.gap.get_ref(),
             surface: glaze.surface,
             tint: *glaze.tint_opacity.get_ref(),
-            lit: matches!(glaze.colour.get_ref().as_str(), "wallpaper" | "accent"),
+            border: theme.border_width,
+            wash: theme.wash,
+            backdrop,
             bar: bar.cloned().unwrap_or_default(),
             blob: config.blob.style,
             black: config.blob.surface == BlobSurface::Black,
@@ -318,12 +335,10 @@ impl<'a> Page<'a> {
         let ops = &mut self.out.ops;
         let mut fill = |rect, radius: f32, colour| ops.push(DrawOp::Fill { rect, radius: radius * scale, colour });
 
-        // The same wallpaper under every flavour, so that only they differ.
-        let [first, second] = self.theme.wash.unwrap_or([self.theme.palette.accent; 2]);
-        let dark = Rgba::rgb(10, 12, 20);
-        fill(frame, 6.0 / scale, first.mix(dark, 0.35));
+        let [first, second] = desk.backdrop;
+        fill(frame, 6.0 / scale, first);
         let hill = RectF::new(frame.x + frame.w * 0.1, frame.y + frame.h * 0.2, frame.w * 1.5, frame.h * 1.8);
-        ops.push(DrawOp::Glow { rect: hill, colour: second.mix(dark, 0.15), within: Some((frame, 6.0)) });
+        ops.push(DrawOp::Glow { rect: hill, colour: second, within: Some((frame, 6.0)) });
         let mut fill = |rect, radius: f32, colour| ops.push(DrawOp::Fill { rect, radius: radius * scale, colour });
 
         let glass = palette.surface.with_alpha((desk.tint * 2.55).round() as u8);
@@ -396,9 +411,9 @@ impl<'a> Page<'a> {
         let (x, y, w, h) = (DESK - edge - 178.0, margin + thick + 8.0, 178.0, 150.0);
         let (panel, radius) = (at(x, y, w, h), desk.radius.min(24.0));
         fill(panel, radius, base.unwrap_or(glass));
-        if desk.lit {
-            ops.extend(DrawOp::wash(panel, radius * scale, &Theme { palette, ..self.theme.clone() }));
-        }
+        let look = Theme { palette, wash: desk.wash, border_width: desk.border, ..self.theme.clone() };
+        ops.extend(DrawOp::wash(panel, radius * scale, &look));
+        ops.extend(DrawOp::border(panel, radius * scale, &look));
         let mut fill = |rect, radius: f32, colour| ops.push(DrawOp::Fill { rect, radius: radius * scale, colour });
         let part = radius * 0.6;
         // From the panel's top, whichever edge the Bar is on.

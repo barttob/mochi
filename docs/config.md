@@ -467,6 +467,8 @@ that colour for contrast. This also applies to the colours exported from Tune.
 | Option | Default | Values |
 | --- | --- | --- |
 | `colour` | `"wallpaper"` | `wallpaper`, `accent`, `system` (Windows dark or light mode), `dark`, `light`, `"#rrggbb"`. Wallpaper and accent give nearly black surfaces (nearly white in Windows' light mode), lit in that colour, with controls in a clear version of it. A hex colour sets the shell background directly; Tune uses it as a tint. |
+| `accent` | `"auto"` | `auto` (goes with `colour`) or `"#rrggbb"`: switches, sliders and whatever is on or chosen |
+| `glow` | `"auto"` | `auto` (goes with `colour`), `none` or `"#rrggbb"`: the light on panels |
 | `surface` | `"glass"` | `glass`, `solid`, `transparent`: what pills and popovers are made of |
 | `blur` | `18` | 0 to 60 DIPs of extra blur over Windows' glass backdrop |
 | `tint_opacity` | `84` | 0 to 100 percent of the surface colour over glass; 100 is opaque |
@@ -488,7 +490,8 @@ Borders apply to the Bar rail and Bit groups, popovers, cards, text fields, the 
 Keyboard focus rings stay visible with borders off. The Blob uses the accent colour for hover and peeks.
 
 `wallpaper` and `accent` light every panel in that colour, from two corners. The wallpaper gives two colours when it
-has two that stand out. The Blob is lit too, except a closed notch.
+has two that stand out. `glow` gives another light, also to a surface with a hex colour, which has none by itself.
+The Blob is lit too, except a closed notch.
 
 Override `blur`, `tint_opacity`, `border_width`, `border_opacity` and `border_colour` independently.
 Each omitted value follows `[glaze]`, not the Bar underneath. Set `border_width = 0` to hide just one border.
@@ -552,10 +555,10 @@ flavour = "kuro"
 | Flavour | What it changes |
 | --- | --- |
 | `mochi` | nothing: nearly black glass lit by your wallpaper (the default) |
-| `matcha` | deep green `colour`, `solid` surface, radius 14; Bars get a `solid` rail |
-| `sakura` | pale pink `colour`, `glass` surface, radius 18, gap 10; Bars get margin 6 |
-| `kuro` | `dark` colour, `solid` surface, radius 4, gap 3; Bars get a `solid` rail and `joined` pills; the Blob's style is `notch` |
-| `yuzu` | warm yellow `colour`, `glass` surface; Bars get a `glass` rail; the Blob's style is `notch`; Puff at `top-right` |
+| `matcha` | nearly black green `colour`, fresh green `accent` and `glow`, `solid` surface, radius 14; Bars get a `solid` rail; the Blob's style is `notch` |
+| `sakura` | warm white `colour`, deep rose `accent`, pink `glow`, `glass` surface with a tint of 92, radius 22, gap 10; Bars get margin 6 |
+| `kuro` | black `colour`, vermilion `accent`, no `glow`, `solid` surface, thin borders, radius 2, gap 3; Bars get a `solid` rail and `joined` pills; the Blob's style is `notch` |
+| `yuzu` | dark, warm `colour`, bright yellow `accent`, amber `glow`, `glass` surface; Bars get margin 6; Puff at `top-right` |
 
 Settings are laid in this order, each over the one before: the defaults, the flavour, your own mochi.toml, then the
 profiles that apply. So anything you write yourself wins over the flavour: with `flavour = "kuro"` and

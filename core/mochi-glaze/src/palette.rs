@@ -138,6 +138,12 @@ impl Palette {
             danger: readable(danger, base),
         }
     }
+
+    /// The same surfaces with controls in `accent`, lighter or darker where it could not be read on them.
+    pub fn with_accent(self, accent: Rgba) -> Self {
+        let accent = self.on_surface(accent);
+        Self { accent, on_accent: foreground(accent), focus: accent, ..self }
+    }
 }
 
 /// The colour that best represents an image: the average of its most common vivid hue, or of all pixels when the

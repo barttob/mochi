@@ -17,7 +17,7 @@ use mochi_core::profile::{valid_name, value_text};
 use mochi_core::time::LocaleNames;
 use mochi_fresh::update::Manifest;
 use mochi_fresh::{backup, crash, install, update};
-use mochi_glaze::{Palette, Rgba, TextSize, Theme, dominant, templates};
+use mochi_glaze::{Palette, Rgba, TextSize, Theme, dominants, templates};
 use mochi_services::{mods, store};
 use mochi_ui::{Align, HitTarget, Laid, ListItem, Mark, Measure, Node, Tone, glyph};
 use mochi_windows::filewatch::FileWatch;
@@ -248,7 +248,7 @@ pub(crate) enum Updating {
 
 /// Results from background workers.
 enum Done {
-    Wallpaper(Option<Rgba>),
+    Wallpaper(Option<[Rgba; 2]>),
     Checked(Result<Option<Manifest>, String>),
     Downloaded(Result<PathBuf, String>),
     /// The installed fonts, for the option at this place.
@@ -289,8 +289,8 @@ struct Restoring {
     working: bool,
 }
 
-/// The colours of the theme a `[glaze]` table gives, with Windows' own colours, for the colour templates.
-pub type PaletteFor = Box<dyn Fn(&GlazeConfig) -> Palette>;
+/// The theme a `[glaze]` table gives with Windows' own colours and the wallpaper's, once known.
+pub type ThemeFor = Box<dyn Fn(&GlazeConfig, Option<[Rgba; 2]>) -> Theme>;
 
 /// Writes a new file, numbering it from 2 when the name is taken. Keep the exclusive handle until written.
 fn new_file(folder: &Path, stem: &str, extension: &str, text: &str) -> io::Result<PathBuf> {
@@ -454,9 +454,9 @@ pub(crate) struct Settings {
     /// Each Bit's look, with sample data.
     looks: BTreeMap<String, Node>,
     locale: LocaleNames,
-    palette: PaletteFor,
+    themes: ThemeFor,
     window: Palette,
-    wallpaper: Option<Rgba>,
+    wallpaper: Option<[Rgba; 2]>,
     sampling: bool,
     review: Option<Review>,
     restoring: Option<Restoring>,
@@ -481,13 +481,15 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    /// Settings for mochi.toml at `path`, nothing read yet; Bits' looks use `locale`, colour templates `palette`.
-    pub fn new(path: PathBuf, locale: LocaleNames, palette: PaletteFor) -> Self {
+    /// Settings for mochi.toml at `path`, nothing read yet; Bits' looks use `locale`, previews and colour templates
+    /// `themes`.
+    pub fn new(path: PathBuf, locale: LocaleNames, themes: ThemeFor) -> Self {
         let (tx, rx) = mpsc::channel();
-        let window = palette(&GlazeConfig::default());
+        let window = themes(&GlazeConfig::default(), None).palette;
         Self {
             path,
             window,
+            themes,
             wallpaper: None,
             sampling: false,
             text: String::new(),
@@ -512,7 +514,6 @@ impl Settings {
             selected: None,
             looks: BTreeMap::new(),
             locale,
-            palette,
             review: None,
             restoring: None,
             backed_up: None,
@@ -686,12 +687,12 @@ impl Settings {
     }
 
     fn palette_for(&self, glaze: &GlazeConfig) -> Palette {
-        if glaze.colour.get_ref() == "wallpaper"
-            && let Some(base) = self.wallpaper
-        {
-            return Palette::toned((self.palette)(&GlazeConfig::default()).scheme, base);
-        }
-        (self.palette)(glaze)
+        self.theme_for(glaze).palette
+    }
+
+    /// What the shell makes of `glaze`.
+    fn theme_for(&self, glaze: &GlazeConfig) -> Theme {
+        (self.themes)(glaze, self.wallpaper)
     }
 
     fn refresh_colours(&mut self) {
@@ -705,7 +706,7 @@ impl Settings {
             self.sampling = std::thread::Builder::new()
                 .name("mochi-tune-wallpaper".into())
                 .spawn(move || {
-                    let colour = mochi_windows::colours::wallpaper_pixels().as_deref().and_then(dominant);
+                    let colour = mochi_windows::colours::wallpaper_pixels().as_deref().and_then(dominants);
                     let _ = tx.send(Done::Wallpaper(colour));
                     waker.wake();
                 })
@@ -713,8 +714,9 @@ impl Settings {
         }
         let shell = self.palette_for(&self.config.glaze);
         self.window = if mode.starts_with('#') {
-            let system = (self.palette)(&GlazeConfig::default());
-            Palette::toned(system.scheme, shell.surface.with_alpha(255))
+            let system = self.palette_for(&GlazeConfig::default());
+            let window = Palette::toned(system.scheme, shell.surface.with_alpha(255));
+            if self.config.glaze.accent.get_ref() == "auto" { window } else { window.with_accent(shell.accent) }
         } else {
             shell
         };
@@ -1287,8 +1289,8 @@ impl Settings {
 
 /// Settings with something in every section, laid out as the window shows them, for `mochi render tune`: the size of
 /// the window's content with its margins, and each section's name and look.
-pub fn samples(palette: PaletteFor, theme: &Theme, measure: &dyn Measure) -> (f32, Vec<(String, Laid)>) {
-    let mut settings = Settings::new(PathBuf::from("mochi.toml"), LocaleNames::english(), palette);
+pub fn samples(themes: ThemeFor, theme: &Theme, measure: &dyn Measure) -> (f32, Vec<(String, Laid)>) {
+    let mut settings = Settings::new(PathBuf::from("mochi.toml"), LocaleNames::english(), themes);
     settings.sign_in = Some(true);
     settings.take(SAMPLE.into());
     settings.selected = Some(Spot::Bar(2, 1));

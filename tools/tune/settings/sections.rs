@@ -468,11 +468,10 @@ impl Settings {
         let rows = |fields: &'static [Field]| {
             fields.iter().map(|field| self.field_row(Place::new(&["glaze"], field.key), field, 400.0)).collect()
         };
-        vec![
-            Group::new("", rows(&fields::LOOK[..2])),
-            Group::new("Shape", rows(&fields::LOOK[2..4])),
-            Group::new("Text and motion", rows(&fields::LOOK[4..])),
-        ]
+        let at = |key| fields::LOOK.iter().position(|field| field.key == key).unwrap_or(fields::LOOK.len());
+        let (colours, rest) = fields::LOOK.split_at(at("radius"));
+        let (shape, text) = rest.split_at(at("font") - colours.len());
+        vec![Group::new("", rows(colours)), Group::new("Shape", rows(shape)), Group::new("Text and motion", rows(text))]
     }
 
     fn effects(&self) -> Vec<Group> {
@@ -513,13 +512,14 @@ impl Settings {
             let name = capital(&f.name);
             // Mochi reads no mochi.toml with a flavour that does not work.
             let config = f.alone().unwrap_or_default();
+            let theme = self.theme_for(&config.glaze);
             Preview {
-                palette: self.palette_for(&config.glaze),
+                palette: theme.palette,
                 label: format!("Flavour: {name}"),
                 name,
                 action: command("flavour", &f.name),
                 selected: f.name == current,
-                desk: Some(Desk::new(&config)),
+                desk: Some(Desk::new(&config, &theme)),
             }
         });
         let about = all.iter().find(|f| f.name == current).map(|f| f.description.clone()).unwrap_or_default();

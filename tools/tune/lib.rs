@@ -7,7 +7,7 @@ mod kit;
 mod settings;
 mod setup;
 
-pub use settings::{PaletteFor, samples};
+pub use settings::{ThemeFor, samples};
 
 use std::path::PathBuf;
 
@@ -30,7 +30,7 @@ pub fn choose_flavour(text: &str, name: &str) -> Result<String, String> {
 
 /// Runs the settings window for `config` (mochi.toml) until it is closed. A second Tune brings the first to the
 /// front instead.
-pub fn run_tune(config: PathBuf, mut theme: Theme, palette: PaletteFor) -> Result<(), String> {
+pub fn run_tune(config: PathBuf, mut theme: Theme, themes: ThemeFor) -> Result<(), String> {
     if let Some(open) = toplevel::find_by_title(TUNE.title) {
         toplevel::bring_to_front(open);
         return Ok(());
@@ -38,7 +38,7 @@ pub fn run_tune(config: PathBuf, mut theme: Theme, palette: PaletteFor) -> Resul
     // Keep Tune's fixed sidebar and rows usable even at the shell's largest text and gaps.
     theme.font_size = theme.font_size.min(13.0);
     theme.gap = theme.gap.min(6.0);
-    kit::run(&TUNE, theme, settings::Settings::new(config, mochi_windows::locale::names(), palette))
+    kit::run(&TUNE, theme, settings::Settings::new(config, mochi_windows::locale::names(), themes))
 }
 
 /// Runs the setup window: Install (with "Start Mochi when I sign in"), then Start Mochi. With `update`, installs at

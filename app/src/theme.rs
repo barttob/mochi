@@ -17,6 +17,7 @@ pub fn theme(glaze: &GlazeConfig, system: &SystemColours, animations: bool) -> T
     let accent = system.accent;
     let scheme = if system.dark { Scheme::Dark } else { Scheme::Light };
     let name = glaze.colour.get_ref().as_str();
+    let own = |name: &str| parse_hex(name).map(|[r, g, b]| Rgba::rgb(r, g, b));
     let wash = match name {
         "accent" => Some([accent; 2]),
         "wallpaper" => Some(system.wallpaper.unwrap_or([accent; 2])),
@@ -26,10 +27,18 @@ pub fn theme(glaze: &GlazeConfig, system: &SystemColours, animations: bool) -> T
         "dark" => Palette::new(Scheme::Dark, accent),
         "light" => Palette::new(Scheme::Light, accent),
         "accent" | "wallpaper" => Palette::toned(scheme, wash.map_or(accent, |[main, _]| main)),
-        hex => match parse_hex(hex) {
-            Some([r, g, b]) => Palette::tinted(Rgba::rgb(r, g, b), Rgba::rgb(r, g, b)),
+        hex => match own(hex) {
+            Some(colour) => Palette::tinted(colour, colour),
             None => Palette::new(scheme, accent),
         },
+    };
+    if let Some(accent) = own(glaze.accent.get_ref()) {
+        palette = palette.with_accent(accent);
+    }
+    let wash = match glaze.glow.get_ref().as_str() {
+        "auto" => wash,
+        // `none` is no colour either.
+        glow => own(glow).map(|colour| [colour; 2]),
     };
     let border = palette.border_colour(glaze.border_colour.get_ref());
     palette.border = border.with_alpha((glaze.border_opacity.get_ref() * 255.0 / 100.0).round() as u8);
@@ -127,6 +136,37 @@ mod tests {
         }
         let config = Config::default();
         assert_eq!(blob(&theme(&config.glaze, &known, true), &config).wash, Some(colours), "the black Blob too");
+    }
+
+    #[test]
+    fn accent_and_glow_can_differ_from_the_surface() {
+        let dark = SystemColours { dark: true, wallpaper: Some([Rgba::rgb(40, 60, 90); 2]), ..LIGHT_SYSTEM };
+        let of = |text: &str| theme(&glaze(&format!("[glaze]\n{text}")), &dark, true);
+        let t = of("colour = '#111a14'\naccent = '#b4d66f'\nglow = '#6f9a4a'\nborder_colour = 'accent'");
+        let green = Rgba::rgb(0xb4, 0xd6, 0x6f);
+        assert_eq!((t.palette.accent, t.palette.focus, t.palette.border.with_alpha(255)), (green, green, green));
+        assert_eq!(t.wash, Some([Rgba::rgb(0x6f, 0x9a, 0x4a); 2]));
+
+        let (plain, changed) = (of(""), of("accent = '#ff4d36'\nglow = 'none'"));
+        assert_eq!(changed.palette.surface, plain.palette.surface, "the wallpaper's panels stay");
+        assert_eq!((changed.palette.accent, changed.wash), (Rgba::rgb(0xff, 0x4d, 0x36), None));
+
+        let dim = of("colour = '#111a14'\naccent = '#141c18'").palette;
+        assert!(dim.accent.contrast(dim.surface) >= 4.5 && dim.on_accent.contrast(dim.accent) >= 4.5);
+    }
+
+    #[test]
+    fn every_flavour_has_colours_of_its_own_that_can_be_read() {
+        for name in mochi_core::flavour::BUILT_IN.into_iter().filter(|name| *name != "mochi") {
+            let config = mochi_core::flavour::built_in(name).unwrap().alone().unwrap();
+            let p = theme(&config.glaze, &LIGHT_SYSTEM, true).palette;
+            let wanted = parse_hex(config.glaze.accent.get_ref()).map(|[r, g, b]| Rgba::rgb(r, g, b));
+            assert_eq!(Some(p.accent), wanted, "{name}: its accent needs no correction");
+            assert!(p.on_accent.contrast(p.accent) >= 4.5, "{name}");
+            for colour in [p.text, p.text_muted, p.warning, p.success, p.danger] {
+                assert!(colour.contrast(p.surface) >= 4.5, "{name}: {colour:?}");
+            }
+        }
     }
 
     #[test]

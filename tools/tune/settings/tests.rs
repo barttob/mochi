@@ -45,8 +45,13 @@ fn on_file(name: &str, text: &str) -> Test {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("mochi.toml");
     std::fs::write(&path, text).unwrap();
-    let palette = Palette::new(mochi_glaze::Scheme::Dark, Rgba::rgb(76, 194, 255));
-    let mut s = Settings::new(path, LocaleNames::english(), Box::new(move |_| palette));
+    let dark = mochi_glaze::Scheme::Dark;
+    let themes = move |_: &GlazeConfig, wallpaper: Option<[Rgba; 2]>| {
+        let plain = Palette::new(dark, Rgba::rgb(76, 194, 255));
+        let palette = wallpaper.map_or(plain, |[main, _]| Palette::toned(dark, main));
+        Theme { palette, wash: wallpaper, ..Theme::default() }
+    };
+    let mut s = Settings::new(path, LocaleNames::english(), Box::new(themes));
     s.take(text.to_string());
     Test(s)
 }
@@ -143,7 +148,7 @@ fn every_option_can_be_changed_and_reset() {
         let value = match field.kind {
             Kind::Switch => (before != "true").to_string(),
             Kind::Pick(options) | Kind::Colour(options) => {
-                options.iter().rev().find(|(value, _)| *value != before).unwrap().0.to_string()
+                options.iter().rev().find(|(value, _)| *value != before).map_or("#3366cc", |(value, _)| value).into()
             }
             Kind::Number { min, max, .. } => if before == max.to_string() { min } else { max }.to_string(),
             Kind::Text(hint) if hint != before => hint.to_string(),
@@ -614,7 +619,7 @@ fn exports_and_templates_never_write_over_a_file() {
 #[test]
 fn wallpaper_preview_matches_the_window() {
     let mut s = on_file("wallpaper", "[glaze]\ncolour = \"wallpaper\"");
-    s.wallpaper = Some(Rgba::rgb(234, 65, 24));
+    s.wallpaper = Some([Rgba::rgb(234, 65, 24); 2]);
     s.refresh_colours();
     assert_eq!(s.window, s.palette_named("wallpaper"));
     assert!(s.window.accent.r > s.window.accent.b);

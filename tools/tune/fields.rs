@@ -83,6 +83,20 @@ pub const LOOK: &[Field] = &[
         "\"wallpaper\"",
     ),
     field(
+        "accent",
+        "Accent",
+        "Switches, sliders and whatever is chosen. Automatic goes with the colour; or type any #rrggbb.",
+        Kind::Colour(&[("auto", "Automatic")]),
+        "\"auto\"",
+    ),
+    field(
+        "glow",
+        "Glow",
+        "The light on panels. Automatic goes with the colour; or type any #rrggbb.",
+        Kind::Colour(&[("auto", "Automatic"), ("none", "None")]),
+        "\"auto\"",
+    ),
+    field(
         "surface",
         "Material",
         "What pills and panels are made of",

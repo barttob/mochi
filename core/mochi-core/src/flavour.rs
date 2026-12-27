@@ -37,43 +37,54 @@ pub const BUILT_IN: [&str; 5] = ["mochi", "matcha", "sakura", "kuro", "yuzu"];
 /// The built-in flavours as TOML: a description, then their changes.
 const BUILT_IN_TEXT: [&str; 5] = [
     r#"description = "Mochi's own look: nearly black glass, lit by your wallpaper.""#,
-    r##"description = "Deep green: solid pills on a solid rail, with softer corners."
+    r##"description = "Fresh green on nearly black: a solid Bar from edge to edge, with the Blob as a notch."
 [glaze]
-colour = "#24553a"
+colour = "#111a14"
+accent = "#b4d66f"
+glow = "#6f9a4a"
 surface = "solid"
 radius = 14
 [bar]
 rail = "solid"
+[blob]
+style = "notch"
 "##,
-    r##"description = "Pale pink glass: round pills with room between them, the Bar a little off the edge."
+    r##"description = "Warm white and deep rose: very round pills with room between them, a little off the edge."
 [glaze]
-colour = "#f6d3de"
+colour = "#fff4f6"
+accent = "#c7366b"
+glow = "#f3a3b8"
 surface = "glass"
-radius = 18
+tint_opacity = 92
+radius = 22
 gap = 10
 [bar]
 margin = 6
 "##,
-    r#"description = "Black and sharp: dark solid pills, small corners on a solid rail, and the Blob as a notch."
+    r##"description = "Black, sharp and outlined, with vermilion for what is on. The Blob is a notch."
 [glaze]
-colour = "dark"
+colour = "#0a0a0b"
+accent = "#ff4d36"
+glow = "none"
 surface = "solid"
-radius = 4
+border_width = 1
+border_opacity = 22
+radius = 2
 gap = 3
 [bar]
 rail = "solid"
 pills = "joined"
 [blob]
 style = "notch"
-"#,
-    r##"description = "Warm yellow glass on a glass rail, the Blob as a notch and Puff at the top right."
+"##,
+    r##"description = "Bright yellow on warm, dark glass: pills a little off the edge, and Puff at the top right."
 [glaze]
-colour = "#f2c14e"
+colour = "#1a150b"
+accent = "#ffd035"
+glow = "#e39a1c"
 surface = "glass"
 [bar]
-rail = "glass"
-[blob]
-style = "notch"
+margin = 6
 [puff]
 position = "top-right"
 "##,
@@ -549,7 +560,7 @@ colour = "light"
     #[test]
     fn user_values_win_over_the_flavour() {
         let config = effective("flavour = \"kuro\"\n[glaze]\nradius = 20\n[blob]\nstyle = \"pill\"\n");
-        assert_eq!(config.glaze.colour.get_ref(), "dark");
+        assert_eq!(config.glaze.colour.get_ref(), "#0a0a0b");
         assert_eq!(config.glaze.surface, Surface::Solid);
         assert_eq!(*config.glaze.radius.get_ref(), 20.0);
         assert_eq!(config.blob.style, BlobStyle::Pill);
@@ -711,7 +722,7 @@ gh = "https://github.com/search?q={query}"
         assert!(text.contains("[flavours.night-owl]\ndescription = "), "{text}");
         let config = Config::parse(&text).unwrap_or_else(|error| panic!("{error}\n{text}"));
         assert_eq!(config.flavours().last(), Some(&flavour));
-        assert_eq!(effective(&text).glaze.colour.get_ref(), "dark");
+        assert_eq!(effective(&text).glaze.colour.get_ref(), "#0a0a0b");
         let second = Flavour { name: "other".into(), ..empty };
         Config::parse(&format!("{text}{}", config_text(&second))).unwrap();
 
@@ -791,7 +802,7 @@ colour = \"light\"
         assert_eq!(keys, ["bar", "bit", "glaze"]);
         let glaze = flavour.changes["glaze"].as_table().unwrap();
         assert_eq!(glaze["radius"].as_integer(), Some(4));
-        assert_eq!(glaze["colour"].as_str(), Some("#f6d3de"), "sakura's colour kept");
+        assert_eq!(glaze["colour"].as_str(), Some("#fff4f6"), "sakura's colour kept");
         let bar = flavour.changes["bar"].as_table().unwrap();
         assert_eq!((bar["edge"].as_str(), bar["margin"].as_integer()), (Some("bottom"), Some(6)));
         assert_eq!(read_file(&file_text(&flavour)).unwrap(), flavour);
