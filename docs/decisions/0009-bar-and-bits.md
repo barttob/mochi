@@ -28,7 +28,10 @@ config watch, command pipe ─▶ channel ─┤  wake
 - **Fullscreen apps:** a Bar hides while one covers its screen. Explorer's `ABN_FULLSCREENAPP` was used at first, but
   it can stay away altogether (seen on the desktop: no app bar heard anything), so `mochi_windows::fullscreen` follows
   the window in front and the covering ones through WinEvents, without polling. A screen stays covered while an app on
-  another screen is used, or a dialog of the fullscreen app or one of Mochi's own windows is in front.
+  another screen is used, or a dialog of the fullscreen app or one of Mochi's own windows is in front. Chromium takes a
+  pixel off its fullscreen window behind such a dialog, so there one may be missing. Twice in some 60 tries with Edge
+  the Bar stayed on top for a whole session of a new window, for a reason not found; the shell therefore looks again
+  each time it wakes for something else.
 - **App bars:** every Bar registers with `SHAppBarMessage`. A reserving Bar takes its strip after the Windows
   taskbar's, so the two stack. A floating Bar with a transparent rail sets its window region to its pills, so clicks between pills reach
   the windows below. This is phase 0's open point (0002) solved for the Bar.

@@ -333,6 +333,8 @@ impl Controller {
 
     /// Handles everything that has come in, then starts or stops services to match what is on screen.
     fn wake(&mut self) {
+        // The Bar once stayed on top of a fullscreen app as if no event had come. This mends that at the next news.
+        self.fullscreen.check();
         self.host.set_covered(self.fullscreen.covered());
         loop {
             let mut busy = false;

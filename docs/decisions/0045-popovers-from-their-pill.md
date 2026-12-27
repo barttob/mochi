@@ -20,5 +20,6 @@ changed size. The Blob already grew; the Bar's popovers now do the same, with th
 ## Checked
 
 On the desktop at 100%, with a small test Bar and sample data, frame by frame: opening on the top and bottom edges, the
-left edge without motion, changing to a smaller page, clicks inside and beside the panel. Not checked: other scales,
-live previews in a popover, and dragging over it.
+left edge without motion, changing to a smaller page, clicks inside and beside the panel. In 0.2.2 itself: seven live
+previews, which show once the panel is in its place and are cut at its edges while it scrolls. Not checked: other
+scales, and dragging over it.
