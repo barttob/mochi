@@ -215,7 +215,7 @@ pub struct BarConfig {
     pub reserve: bool,
     /// Height of a horizontal Bar or width of a vertical one, in DIPs.
     pub thickness: Spanned<f32>,
-    /// Maximum width of a horizontal Bar in DIPs; zero uses all available space.
+    /// The most the Bits of a horizontal Bar take of its width, in DIPs; zero for all of it. A rail is always full.
     pub max_width: Spanned<f32>,
     /// Space between the screen edge and the Bar, in DIPs.
     pub margin: Spanned<f32>,
@@ -1192,7 +1192,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # pills = "separate"            # separate | joined: a pill for each Bit, or one for all Bits of a zone
 # reserve = true                # keep maximised windows out of the Bar's space
 # thickness = 36                # height on top/bottom, width on left/right (24 to 96 DIPs)
-# max_width = 0                 # top/bottom: 0 for full width, or 320 to 32768 to centre a narrower Bar
+# max_width = 0                 # top/bottom: 0 for full width, or 320 to 32768 to keep the Bits in the middle
 # margin = 0                    # 0 to 48, between the Bar and the screen edge
 # radius = 12                   # 0 to 48: corners of this Bar only; left out, as [glaze] radius
 # [bar.second]                  # more Bars, each with a name of its own and the same options. Once any [bar.…] is

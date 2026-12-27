@@ -50,6 +50,13 @@ pub fn bar_rect(strip: Rect, edge: Edge, margin: i32, max_width: i32) -> Rect {
     }
 }
 
+/// Where the pills of a Bar `length` long go: its start and length. They take `max_width` at most when it is nonzero,
+/// in the middle; the rail behind them goes on to the ends.
+pub fn content(length: f32, max_width: f32) -> (f32, f32) {
+    let taken = if max_width > 0.0 { length.min(max_width) } else { length };
+    ((length - taken) / 2.0, taken)
+}
+
 /// Start and length of each pill along a Bar `length` long. Left pills run from the start, right pills end at
 /// the end, and centre pills sit in the middle, pushed aside rather than overlapping the other zones.
 pub fn place_pills(zones: [&[f32]; 3], length: f32, gap: f32) -> Vec<(f32, f32)> {
@@ -254,6 +261,13 @@ mod tests {
         }
         let side = strip(screen, Edge::Right, 48);
         assert_eq!(bar_rect(side, Edge::Right, 0, 960), side);
+    }
+
+    #[test]
+    fn a_width_limit_keeps_the_pills_in_the_middle_of_a_longer_rail() {
+        assert_eq!(content(3440.0, 0.0), (0.0, 3440.0));
+        assert_eq!(content(3440.0, 1920.0), (760.0, 1920.0));
+        assert_eq!(content(1280.0, 1920.0), (0.0, 1280.0), "a screen narrower than the limit");
     }
 
     #[test]

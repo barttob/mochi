@@ -132,7 +132,7 @@ pub const BAR: &[Field] = &[
     field(
         "max_width",
         "Widest",
-        "A narrower Bar sits in the middle of the screen",
+        "How much of the width the Bits take, in the middle; a background goes from end to end",
         Kind::Number { min: 320.0, max: 32768.0, step: 40.0, unit: "px", zero: Some("Full width") },
         "0",
     ),

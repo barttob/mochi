@@ -454,7 +454,10 @@ impl Bar {
             self.strip = None;
             geometry::strip(self.monitor.work, edge, thickness + margin)
         };
-        let max_width = (self.config.max_width.get_ref() * scale).round() as i32;
+        // A rail goes from end to end and only the pills on it keep to `max_width` (`layout`). Without one the window
+        // is no wider than they are.
+        let limit = if self.config.rail == Rail::Transparent { *self.config.max_width.get_ref() } else { 0.0 };
+        let max_width = (limit * scale).round() as i32;
         self.window.set_rect(geometry::bar_rect(strip, edge, margin, max_width))
     }
 
@@ -679,6 +682,8 @@ impl Bar {
             pill.laid = laid;
             pill.dirty = false;
         }
+        let limit = if horizontal { *self.config.max_width.get_ref() } else { 0.0 };
+        let (from, length) = geometry::content(length, limit);
         let (lengths, gap) = fit_pills(&mut self.pills, horizontal, inner, length, theme.gap);
         // Pill storage and placement are both in zone order, including the notice.
         let centre = self.pills.partition_point(|p| p.zone == 0);
@@ -686,7 +691,7 @@ impl Bar {
         let zones = [&lengths[..centre], &lengths[centre..right], &lengths[right..]];
         for (pill, (start, len)) in self.pills.iter_mut().zip(geometry::place_pills(zones, length, gap)) {
             pill.rect = if horizontal {
-                RectF::new(start, PILL_INSET, len, inner)
+                RectF::new(from + start, PILL_INSET, len, inner)
             } else {
                 RectF::new(PILL_INSET, start, inner, len)
             };

@@ -20,13 +20,13 @@ One table per Bar. Without any, there is one Bar called `main` with the defaults
 | `pills` | `"separate"` | `separate` gives each Bit a pill of its own; `joined` puts the Bits of a zone in one pill with fine dividers |
 | `reserve` | `true` | `true` keeps maximised windows out of the Bar's space; `false` lets them go under it |
 | `thickness` | `36` | Height on top and bottom Bars, width on side Bars, in DIPs (24 to 96) |
-| `max_width` | `0` | Top and bottom Bars: `0` for full width, or 320 to 32768 DIPs |
+| `max_width` | `0` | Top and bottom Bars: how much of the width the Bits take, in the middle. `0` for all of it, or 320 to 32768 DIPs. A `solid` or `glass` rail always goes from end to end. |
 | `margin` | `0` | 0 to 48 DIPs between the Bar and the screen edge |
 | `radius` | Automatic | 0 to 48 DIPs for the rail and Bit groups. `0` makes corners square. Omit to use `glaze.radius` and keep a rail with no margin square. |
 
-For example, set `max_width = 1440` and `thickness = 44` under `[bar.main]` for a taller Bar centred on wide
-screens. On narrower screens it uses the space between the margins. Oversized icons and labels shrink to fit
-the Bar's thickness. If the zones would overlap, Bits and gaps shrink together, keeping the Blob's width.
+For example, set `max_width = 1440` and `thickness = 44` under `[bar.main]` for a taller Bar with its Bits in the
+middle of a wide screen. On narrower screens they use the space between the margins. Oversized icons and labels shrink
+to fit the Bar's thickness. If the zones would overlap, Bits and gaps shrink together, keeping the Blob's width.
 With `reserve = true`, Windows still reserves a strip across the whole screen.
 
 With `pills = "joined"`, or with `gap = 0` under `[glaze]`, Bits in the same zone share a background with fine
