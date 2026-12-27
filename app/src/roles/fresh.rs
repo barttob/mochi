@@ -13,9 +13,11 @@ use crate::paths;
 use crate::theme::{SystemColours, theme};
 
 /// Whether an executable with this file name (without extension) is the setup program: `MochiShellSetup`,
-/// `mochi-setup` and the like install when started without arguments.
+/// `mochi-setup` and the like install when started without arguments. Browsers add ` (1)` when there is one already;
+/// taken for the shell, it would run from the downloads and install nothing.
 pub fn is_setup_name(stem: &str) -> bool {
-    stem.to_ascii_lowercase().ends_with("setup")
+    let number = |c: char| c.is_ascii_digit() || matches!(c, ' ' | '(' | ')');
+    stem.trim_end_matches(number).to_ascii_lowercase().ends_with("setup")
 }
 
 /// Windows' colours as Mochi's own windows use them; the wallpaper's is not looked for.
@@ -72,10 +74,10 @@ mod tests {
 
     #[test]
     fn setup_names() {
-        for name in ["MochiShellSetup", "mochi-setup", "SETUP"] {
+        for name in ["MochiShellSetup", "mochi-setup", "SETUP", "MochiShellSetup (1)", "MochiShellSetup(12)"] {
             assert!(is_setup_name(name), "{name}");
         }
-        for name in ["mochi", "setup-mochi", "MochiShellSetup (1)"] {
+        for name in ["mochi", "setup-mochi", "mochi (1)"] {
             assert!(!is_setup_name(name), "{name}");
         }
     }
