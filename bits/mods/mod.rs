@@ -169,6 +169,7 @@ impl Bit for ModBit {
                     note: tile.note.clone(),
                     line: tile.line.clone(),
                     idle: tile.idle,
+                    art: bit::Art::None,
                 })
             })
             .collect()

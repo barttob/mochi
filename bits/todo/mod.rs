@@ -93,10 +93,11 @@ impl Bit for List {
 
     fn glance(&self) -> Vec<Glance> {
         let tile = Tile::new(glyph::CHECKLIST, "To-do");
-        vec![Glance::Tile(match self.todos.first().filter(|todo| !todo.done) {
+        let tile = match self.todos.first().filter(|todo| !todo.done) {
             Some(next) => Tile { note: self.left().to_string(), line: next.text.clone(), ..tile },
             None => Tile { line: "Nothing to do".into(), idle: true, ..tile },
-        })]
+        };
+        vec![Glance::Tall(view::glance(&self.id, &self.todos, self.left()), tile)]
     }
 }
 
@@ -137,13 +138,33 @@ mod tests {
         for (name, id) in [("todo.done", "1"), ("todo.undo", "2"), ("todo.remove", "3")] {
             assert!(actions.contains(&Action::Command(Invocation::with_arg(name, id))), "{name}");
         }
-        let [Glance::Tile(tile)] = &bit.glance()[..] else { panic!("one card") };
+        let card = |bit: &dyn Bit| match bit.glance().remove(0) {
+            Glance::Tall(node, tile) => (node, tile),
+            other => panic!("{other:?}"),
+        };
+        let (home, tile) = card(bit.as_ref());
         assert_eq!((tile.note.as_str(), tile.line.as_str()), ("3", "Book the train to Gdansk"));
+        assert_eq!(
+            home.texts(),
+            ["To-do", "3", "Book the train to Gdansk", "Send Ana the photos", "Buy wrapping paper"]
+        );
+        let tick = |id: &str| Action::Command(Invocation::with_arg("todo.done", id));
+        let open = Action::Command(Invocation::with_arg("blob.tab", "todo"));
+        assert_eq!(
+            home.actions(),
+            [open.clone(), tick("1"), tick("3"), tick("4")],
+            "ticked off without opening the tab"
+        );
 
-        bit.update(&Event::Todos(vec![Todo { id: 1, text: "Done".into(), done: true }]));
+        // What was just ticked off stays in sight, to put back.
+        bit.update(&Event::Todos(vec![Todo { id: 1, text: "Sweep".into(), done: true }]));
         assert!(bit.closed().texts().is_empty());
-        let [Glance::Tile(tile)] = &bit.glance()[..] else { panic!("one card") };
+        let (home, tile) = card(bit.as_ref());
         assert!(tile.idle);
+        assert_eq!(home.texts(), ["To-do", "Sweep"]);
+        assert_eq!(home.actions()[1], Action::Command(Invocation::with_arg("todo.undo", "1")));
+        bit.update(&Event::Todos(Vec::new()));
+        assert_eq!(card(bit.as_ref()).0.texts(), ["To-do", "Nothing to do"]);
     }
 
     #[test]

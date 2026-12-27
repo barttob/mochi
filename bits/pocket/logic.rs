@@ -102,7 +102,7 @@ mod tests {
     use super::*;
 
     fn item(kind: PocketKind, value: &str) -> PocketItem {
-        PocketItem { id: 1, kind, value: value.into(), missing: false, saved: false }
+        PocketItem { id: 1, kind, value: value.into(), missing: false, saved: false, picture: None }
     }
 
     #[test]

@@ -24,6 +24,13 @@ pub struct Flavour {
     pub changes: Table,
 }
 
+impl Flavour {
+    /// The default settings with only this flavour laid under them.
+    pub fn alone(&self) -> Result<Config, ConfigError> {
+        Config::parse(&layer(Table::new(), Some(&self.changes), &[]))
+    }
+}
+
 /// The flavours that come with Mochi, `mochi` (no changes) first.
 pub const BUILT_IN: [&str; 5] = ["mochi", "matcha", "sakura", "kuro", "yuzu"];
 

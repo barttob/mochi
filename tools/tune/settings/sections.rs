@@ -16,7 +16,7 @@ use mochi_services::mods::{Found, Report};
 use mochi_ui::{ItemState, Node, Tone, glyph};
 use toml::Value;
 
-use super::page::{Group, Preview, Row};
+use super::page::{Desk, Group, Preview, Row};
 use super::{SEP, Section, Settings, Spot, Target, Updating, args, button, capital, chip, command, icon_button, line};
 use crate::edits::{self, Place, Scope, ZONES};
 use crate::fields::{self, Field, Kind, Source};
@@ -136,9 +136,11 @@ impl Settings {
                         .iter()
                         .map(|(value, name)| Preview {
                             palette: self.palette_named(value),
-                            name,
+                            name: name.to_string(),
+                            label: format!("Colour: {name}"),
                             action: pick(value),
                             selected: text == *value,
+                            desk: None,
                         })
                         .collect();
                     row.control = Some(custom);
@@ -507,15 +509,23 @@ impl Settings {
         let base = &self.base;
         let current = base.flavour_name();
         let all = base.flavours();
-        let chips = all.iter().map(|f| {
+        let previews = all.iter().map(|f| {
             let name = capital(&f.name);
-            chip(&name, format!("Flavour: {name}"), command("flavour", &f.name), f.name == current)
+            // Mochi reads no mochi.toml with a flavour that does not work.
+            let config = f.alone().unwrap_or_default();
+            Preview {
+                palette: self.palette_for(&config.glaze),
+                label: format!("Flavour: {name}"),
+                name,
+                action: command("flavour", &f.name),
+                selected: f.name == current,
+                desk: Some(Desk::new(&config)),
+            }
         });
         let about = all.iter().find(|f| f.name == current).map(|f| f.description.clone()).unwrap_or_default();
         let names: Vec<&str> = all.iter().map(|f| f.name.as_str()).collect();
-        let mut chosen = Row::new("Flavour", about)
-            .words(format!("theme look {}", names.join(" ")))
-            .below(vec![Node::Wrap { children: chips.collect(), gap: Some(4.0) }]);
+        let mut chosen = Row::new("Flavour", about).words(format!("theme look {}", names.join(" ")));
+        chosen.previews = previews.collect();
         if !flavour::BUILT_IN.contains(&current) {
             chosen.control = Some(button("Remove", command("unflavour", current), false));
         }

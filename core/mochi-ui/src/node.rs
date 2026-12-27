@@ -16,6 +16,10 @@ pub enum Tone {
     Muted,
     Accent,
     Warning,
+    /// Done or well.
+    Success,
+    /// Ends or loses something.
+    Danger,
 }
 
 /// How an item's background looks.
@@ -158,6 +162,13 @@ pub enum Node {
         children: Vec<Node>,
         gap: Option<f32>,
     },
+    /// `row` with `buttons` after it (under it when there is no room), which show only while the pointer or the
+    /// keyboard is on either. Their room is kept, and those that are on always show.
+    Quiet {
+        row: Box<Node>,
+        buttons: Box<Node>,
+        gap: f32,
+    },
     /// `content`, kept `room` DIPs narrower than what is free: for what comes after it in a row.
     LeaveRoom {
         content: Box<Node>,
@@ -226,6 +237,14 @@ pub enum Node {
         value: f32,
         width: f32,
         tone: Tone,
+    },
+    /// A ring `size` DIPs wide, filled clockwise from the top to `value` (0 to 1) in the colour of `tone` (`Normal`
+    /// takes the accent), with `content` in its middle.
+    Ring {
+        value: f32,
+        size: f32,
+        tone: Tone,
+        content: Box<Node>,
     },
     /// A part of a look that answers on its own, such as a task button or a tray icon: clicks, the pointer resting
     /// on it, and dragging it along go to its Bit's `item_*` methods with `key`. `state` tints its background.
@@ -318,6 +337,11 @@ impl Node {
         Self::Item { content: Box::new(content), key: key.into(), label: label.into(), state }
     }
 
+    /// `row` with `buttons` that show only while it is pointed at.
+    pub fn quiet(row: Node, buttons: Node, gap: f32) -> Self {
+        Self::Quiet { row: Box::new(row), buttons: Box::new(buttons), gap }
+    }
+
     /// Lets this button be dragged out, carrying `drag`.
     pub fn draggable(self, drag: Drag) -> Self {
         Self::Drag { content: Box::new(self), drag }
@@ -358,6 +382,10 @@ impl Node {
             ),
             Node::Glow { content, colour, centre, reach } => {
                 Node::Glow { content: Box::new(content.inert()), colour, centre, reach }
+            }
+            Node::Quiet { row, buttons, gap } => Node::quiet(row.inert(), buttons.inert(), gap),
+            Node::Ring { value, size, tone, content } => {
+                Node::Ring { value, size, tone, content: Box::new(content.inert()) }
             }
             Node::Badged { base, badge } => {
                 Node::Badged { base: Box::new(base.inert()), badge: Box::new(badge.inert()) }
@@ -401,13 +429,18 @@ impl Node {
             | Node::Wrap { children, .. }
             | Node::Column { children, .. }
             | Node::Grid { cells: children, .. } => children.iter().for_each(|c| c.visit(f)),
-            Node::Group { content, .. } | Node::Glow { content, .. } | Node::LeaveRoom { content, .. } => {
-                content.visit(f);
-            }
+            Node::Group { content, .. }
+            | Node::Glow { content, .. }
+            | Node::Ring { content, .. }
+            | Node::LeaveRoom { content, .. } => content.visit(f),
             Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.visit(f),
             Node::Badged { base, badge } => {
                 base.visit(f);
                 badge.visit(f);
+            }
+            Node::Quiet { row, buttons, .. } => {
+                row.visit(f);
+                buttons.visit(f);
             }
             Node::List(items) => items.iter().for_each(|i| i.content.visit(f)),
             _ => {}

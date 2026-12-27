@@ -159,6 +159,9 @@ impl Scroll {
         }
         self.top = top;
         for op in &mut laid.ops[self.first_op..self.end_op] {
+            if let DrawOp::Glow { within: Some((inside, _)), .. } = op {
+                inside.y += delta;
+            }
             let rect = match op {
                 DrawOp::Text { rect, .. }
                 | DrawOp::Fill { rect, .. }
@@ -167,6 +170,7 @@ impl Scroll {
                 | DrawOp::Mark { rect, .. }
                 | DrawOp::Thumbnail { rect, .. }
                 | DrawOp::Picture { rect, .. }
+                | DrawOp::Ring { rect, .. }
                 | DrawOp::Glow { rect, .. }
                 | DrawOp::Bars { rect, .. } => rect,
             };
@@ -471,7 +475,7 @@ impl<A: App> Kit<A> {
         }
         let radius = (self.theme.radius * 0.6).round();
         let palette = &self.theme.palette;
-        let mut ops = controls::draw(&self.laid, self.hover, self.focus, (PAD, TOP), radius, &self.theme);
+        let mut ops = controls::draw(&self.laid, self.hover, None, self.focus, (PAD, TOP), radius, &self.theme);
         self.field.draw(&self.laid, self.focus, &mut ops, (PAD, TOP), &self.theme, self.painter.measurer());
         let width = w as f32 / s;
         if self.scroll.top > 0.0 {

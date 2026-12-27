@@ -81,7 +81,7 @@ mod tests {
     use mochi_ui::glyph;
 
     use super::*;
-    use crate::bit::{Glance, Tile};
+    use crate::bit::{Art, Glance, Tile};
 
     fn bit() -> Box<dyn Bit> {
         create(&Options::new(), &BitContext { id: "home", locale: &LocaleNames::english() }).unwrap()
@@ -107,5 +107,20 @@ mod tests {
         let node = with_cards(Node::text("hi").into(), cards);
         assert_eq!(node.texts(), ["hi", "Timer", "4:32"]);
         assert_eq!(node.actions(), [Action::Command(Invocation::with_arg("blob.tab", "mine"))]);
+    }
+
+    #[test]
+    fn rings_show_only_where_a_card_has_room() {
+        let ring = |n: usize| {
+            let tile = Tile { line: "4:32".into(), art: Art::Ring(0.5), ..Tile::new(glyph::CLOCK, "Timer") };
+            (n.to_string(), Glance::Tile(tile))
+        };
+        // Of seven, the last has a row to itself.
+        for (cards, rings) in [(2, 2), (7, 1), (9, 0)] {
+            let mut found = 0;
+            with_cards(Node::text("hi").into(), (0..cards).map(ring))
+                .visit(&mut |node| found += usize::from(matches!(node, Node::Ring { .. })));
+            assert_eq!(found, rings, "{cards} cards");
+        }
     }
 }

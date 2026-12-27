@@ -242,11 +242,8 @@ fn header(group: &logic::Group) -> Node {
     } else {
         (format!("Stop peeks for {app}"), PingRule::Quiet)
     };
-    actions(vec![
-        name,
-        bell(quiet, label, rule(next)),
-        Node::icon_button(glyph::HIDE, format!("Hide {app}"), rule(PingRule::Hide)),
-    ])
+    let hide = Node::icon_button(glyph::HIDE, format!("Hide {app}"), rule(PingRule::Hide));
+    Node::quiet(name, actions(vec![bell(quiet, label, rule(next)), hide]), 4.0)
 }
 
 /// Keep the title readable even when the sender or the date is long.
@@ -287,7 +284,7 @@ fn row(look: &Look, ping: &Ping, past: bool) -> Node {
         format!("{verb} {app}: {title}"),
         command(action, ping.id.to_string()),
     );
-    let message = Node::Wrap { children: vec![content, dismiss], gap: Some(4.0) };
+    let message = Node::quiet(content, dismiss, 4.0);
     // A code gets its own target, outside the button that launches the sender.
     match &ping.code {
         Some(code) => Node::Column { children: vec![message, copy_code(code)], gap: Some(0.0), align: Align::Start },

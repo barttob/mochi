@@ -574,6 +574,7 @@ mod tests {
         let mut bit = linked();
         let card = |bit: &dyn Bit| match bit.glance().remove(0) {
             Glance::Wide(node) => node,
+            Glance::Tall(..) => panic!("the calendar's card is wide"),
             other => panic!("{other:?}"),
         };
         let today = card(bit.as_ref());

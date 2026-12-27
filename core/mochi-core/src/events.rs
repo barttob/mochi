@@ -597,6 +597,8 @@ pub struct PocketItem {
     /// A copy Pocket saved itself (something dropped or pasted as data, such as a picture from a browser); taking
     /// the item out deletes it.
     pub saved: bool,
+    /// What a picture file shows, for the newest few.
+    pub picture: Option<Picture>,
 }
 
 /// The pockets, and what the one shown holds.

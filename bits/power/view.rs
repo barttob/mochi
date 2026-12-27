@@ -59,7 +59,7 @@ pub fn open(state: &PowerState) -> Node {
     let (&(gear, label, command), session) = logic::ENTRIES.split_last().expect("settings follows the session actions");
     for group in session.chunks(3) {
         let buttons = group.iter().map(|&(icon, label, command)| {
-            let tone = if icon == glyph::POWER { Tone::Warning } else { Tone::Accent };
+            let tone = if icon == glyph::POWER { Tone::Danger } else { Tone::Accent };
             let tile = Node::Group {
                 style: GroupStyle::Tile(tone),
                 content: Box::new(Node::icon_sized(icon, TextSize::Subtitle, tone)),

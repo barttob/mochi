@@ -43,15 +43,12 @@ fn row(set: &WorkspaceSummary) -> Node {
         gap: Some(0.0),
         align: Align::Start,
     };
-    let buttons = Node::Row {
-        children: vec![
-            Node::button(Node::text("Open").into(), format!("Open {}", set.name), run("snap.open")),
-            Node::icon_button(glyph::CLOSE, format!("Forget {}", set.name), run("snap.forget")),
-        ],
-        gap: Some(4.0),
-    };
-    Node::Row {
-        children: vec![lane(inner - BUTTONS, words, Align::Start), lane(BUTTONS, buttons, Align::End)],
+    // An icon button with a body-sized glyph is 35 DIPs wide.
+    let forget = 35.0 + 4.0;
+    let open = Node::button(Node::text("Open").into(), format!("Open {}", set.name), run("snap.open"));
+    let row = Node::Row {
+        children: vec![lane(inner - BUTTONS, words, Align::Start), lane(BUTTONS - forget, open, Align::End)],
         gap: Some(0.0),
-    }
+    };
+    Node::quiet(row, Node::icon_button(glyph::CLOSE, format!("Forget {}", set.name), run("snap.forget")), 4.0)
 }

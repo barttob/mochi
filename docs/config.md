@@ -68,6 +68,9 @@ a popover has keyboard focus: typing goes to the focused field, or else the firs
 submits, and Escape empties a field before it closes anything. `mochi run blob.open` cannot take keyboard focus from
 another program; the shortcut and a click can.
 
+In lists, the buttons that act on one row (remove, pin, dismiss, move) show while the pointer or the keyboard is on it.
+On a PC with a touch screen they always show.
+
 Everywhere Mochi takes text, the usual keys edit it: Left and Right (with Ctrl by words), Home and End move the caret,
 with Shift they select; Ctrl+A selects all; Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste; Ctrl+Z and Ctrl+Y undo and
 redo; Backspace and Delete erase, with Ctrl a word. In an empty field the arrows move between controls. Where typing
@@ -403,7 +406,7 @@ settings window in its own process. Every option on this page can be changed the
 - **Effects:** blur, tint and borders. Choose what to change first: everything, a Bar, a Bit on a Bar, the Blob, Pop or
   Puff. **Reset** makes a part follow everything else again. Choose **Look → Material → Glass**, or a glass background
   for the Bar, to see blur and tint.
-- **Flavours:** choose one of the five looks or an imported one (and, when your own settings hide some of its
+- **Flavours:** each look is drawn as a small desktop; choose one of the five or an imported one (and, when your own settings hide some of its
   values, **Use <flavour>'s** takes yours away); **Export** writes the current look to
   `%APPDATA%\MochiShell\flavours\<name>.toml` (never over an existing file); **Open** reads a flavour file and shows
   everything it would change, run and reach before **Import and use**; **Windows Terminal** adds a colour scheme
@@ -735,10 +738,10 @@ state and offers Minimise, Maximise or Restore, Keep on top or Unpin, and Close.
 | `lyrics` | `false` | `true` shows synced lyrics: the line being sung in the closed Blob, and the previous, current and next line in the open look |
 
 Shows what is playing with its cover, when the player gives Windows one; left click opens playback controls lit in the
-cover's colour, a seek slider with elapsed time on the left and
-duration on the right, and the audio
-output devices (the default one filled; a click makes another the default for every use, as Windows' sound settings
-do, `media.output <id>`); middle click plays or pauses. In the Blob, a playing song is an activity.
+cover's colour, and a seek slider with elapsed time on the left and duration on the right. Under them is the audio
+output in use; click it (`bit.media.outputs`) to list the others, and one of those to make it the default for
+every use, as Windows' sound settings do (`media.output <id>`). Middle click plays or pauses. In the Blob, a playing
+song is an activity.
 Drag the timeline to preview the elapsed time. Release to seek or press Escape to cancel.
 
 **Online:** with `lyrics = true`, the artist, title, album and length of each track are sent to
@@ -896,14 +899,16 @@ No options. The Blob's first tab: a greeting, the date and the time, over a card
 
 - **media**: the song with its cover, transport buttons and how far it is, while there is one;
 - **calendar**: this week, the chosen day's first three events and reminders, and the reminder field;
-- **timers**: the timer (or the stopwatch, while it has time on it and no timer is set) and the focus session;
-- **clipboard**, **pocket** and **pings**: the newest entry, and how many Pocket and Pings hold;
+- **timers**: the timer (or the stopwatch, while it has time on it and no timer is set) and the focus session, each in a
+  ring that shows how much is left;
+- **clipboard**, **pocket** and **pings**: the newest entry, and how many Pocket and Pings hold. Pocket shows its two
+  newest picture files instead of a name;
 - **weather**: the weather now, and the day's lowest and highest temperature;
-- **todo**: the next thing to do, and how many there are;
+- **todo**: how many things there are to do, and the first three to tick off; only the next one from six small cards on;
 - **world**: the first two places' times.
 
 Click a card to open its tab. The cards are in the order of the tabs, and a tab you switch off takes its card with it.
-With more than six small cards, three share a row and leave out their counts.
+With more than six small cards, three share a row and leave out their counts, rings and pictures.
 At rest home shows the date and time. It works only in the Blob; on a Bar, use `clock`.
 
 ### timers
@@ -980,7 +985,7 @@ the answer is kept in Settings › Privacy & security › Notifications. Rules a
 
 No options. A stash for files, folders, text, links and pictures, in named pockets. Drag things onto the Blob: it
 opens on the Pocket tab, and a drop puts them in the pocket shown. Drag an item (or `All files`) out of the tab into
-a folder or an app. Drag from the name or its detail; the × on the right removes the item from Pocket.
+a folder or an app. Drag from the name or its detail; the × that shows at the right while the pointer is on an item removes it from Pocket.
 Use the arrows below the list to browse ten items at a time.
 The Copy / Move switch decides what dragging files out does; text and links are always copied,
 and with Move they leave the pocket once dropped. Click an item to open it (text is copied instead).

@@ -4,7 +4,7 @@
 use mochi_core::command::{Action, Invocation};
 use mochi_core::events::{AudioState, MediaState};
 use mochi_glaze::{Rgba, TextSize};
-use mochi_ui::node::GroupStyle;
+use mochi_ui::node::{GroupStyle, ListItem};
 use mochi_ui::{Align, Node, Tone, glyph};
 
 use super::logic;
@@ -62,6 +62,12 @@ pub fn closed(state: Option<&MediaState>, moving: bool) -> Node {
     }
 }
 
+/// A transport button; play and pause stand out.
+fn transport(glyph: char, label: &str, action: Action, face: Node) -> Node {
+    let filled = matches!(glyph, glyph::PLAY | glyph::PAUSE);
+    Node::Button { content: Box::new(face), label: label.into(), action, filled, on: None }
+}
+
 /// What the Blob shows while something plays: the line being sung, if known, else the song.
 pub fn live(state: &MediaState, line: Option<&str>, moving: bool) -> Node {
     let words = match line {
@@ -78,9 +84,11 @@ pub fn live(state: &MediaState, line: Option<&str>, moving: bool) -> Node {
 
 /// The home tab's card: the cover, title and artist, the transport buttons, and how far the track is.
 pub fn glance(id: &str, state: &MediaState, position: Option<u64>) -> Node {
-    const SMALL: f32 = 44.0;
-    let buttons: Vec<Node> =
-        logic::buttons(state).into_iter().map(|(g, label, action)| Node::icon_button(g, label, action)).collect();
+    const SMALL: f32 = 48.0;
+    let buttons: Vec<Node> = logic::buttons(state)
+        .into_iter()
+        .map(|(g, label, action)| transport(g, label, action, Node::icon(g)))
+        .collect();
     // An icon button with a body-sized glyph is 35 DIPs wide.
     let room = CARD - 16.0 - SMALL - 10.0 - 35.0 * buttons.len() as f32;
     let (title, artist) = (state.title.trim(), state.artist.trim());
@@ -143,12 +151,20 @@ fn card(children: Vec<Node>, align: Align) -> Node {
     Node::card(lane(LINE, stack, align))
 }
 
-/// Track details at `position`, with bars when `moving`, transport buttons, the lyrics (None: off or not fetched yet) and output devices.
+/// The output devices, and whether the open look lists them.
+pub struct Outputs<'a> {
+    pub id: &'a str,
+    pub audio: &'a AudioState,
+    pub open: bool,
+}
+
+/// Track details at `position`, with bars when `moving`, transport buttons, the lyrics (None: off or not fetched yet)
+/// and output devices.
 pub fn open(
     state: Option<&MediaState>,
     position: Option<u64>,
     lyrics: Option<&Lyrics>,
-    audio: &AudioState,
+    devices: &Outputs,
     moving: bool,
 ) -> Node {
     let player = match state {
@@ -169,8 +185,8 @@ pub fn open(
     if let Some(lyrics) = lyrics {
         children.push(card(lyric_lines(lyrics, position.unwrap_or(0)), Align::Centre));
     }
-    if !audio.devices.is_empty() {
-        children.push(outputs(audio));
+    if !devices.audio.devices.is_empty() {
+        children.push(outputs(devices));
     }
     let content = Node::Column { children, gap: Some(10.0), align: Align::Centre };
     match state.and_then(colour) {
@@ -221,10 +237,10 @@ fn track(state: &MediaState, position: Option<u64>, moving: bool) -> Node {
         None
     } else {
         let buttons = buttons.into_iter().map(|(g, label, action)| {
-            let filled = matches!(g, glyph::PLAY | glyph::PAUSE);
-            let size = if filled { TextSize::Title } else { TextSize::Subtitle };
-            let face = lane(if filled { 42.0 } else { 28.0 }, Node::icon_sized(g, size, Tone::Normal), Align::Centre);
-            Node::Button { content: Box::new(face), label: label.into(), action, filled, on: None }
+            let main = matches!(g, glyph::PLAY | glyph::PAUSE);
+            let size = if main { TextSize::Title } else { TextSize::Subtitle };
+            let face = lane(if main { 42.0 } else { 28.0 }, Node::icon_sized(g, size, Tone::Normal), Align::Centre);
+            transport(g, label, action, face)
         });
         Some(Node::Row { children: buttons.collect(), gap: Some(10.0) })
     };
@@ -281,27 +297,38 @@ fn lyric_lines(lyrics: &Lyrics, position: u64) -> Vec<Node> {
     }
 }
 
-/// The output devices as buttons, the default one filled; one device is just its name.
-fn outputs(audio: &AudioState) -> Node {
-    let heading = Node::row([
-        Node::icon_sized(glyph::SPEAKERS, TextSize::Body, Tone::Accent),
-        Node::text("Audio output").size(TextSize::Subtitle).heading().into(),
-    ]);
-    if let [only] = audio.devices.as_slice() {
-        return card(vec![heading, Node::text(&only.name).tone(Tone::Muted).max_width(LINE).into()], Align::Start);
+/// The output in use in one row, which lists them all when clicked; the only one is just its name.
+fn outputs(Outputs { id, audio, open }: &Outputs) -> Node {
+    const ROOM: f32 = LINE - 16.0;
+    let chosen = |id: &String| audio.default.as_ref() == Some(id);
+    let several = audio.devices.len() > 1;
+    let in_use = audio.devices.iter().find(|device| !several || chosen(&device.id));
+    let name = in_use.map_or("Audio output", |device| device.name.as_str());
+    let words = ROOM - 2.0 * 28.0;
+    let mut row = vec![
+        lane(28.0, Node::icon_sized(glyph::SPEAKERS, TextSize::Body, Tone::Muted), Align::Start),
+        lane(words, Node::text(name).max_width(words).into(), Align::Start),
+    ];
+    if !several {
+        return card(vec![Node::Row { children: row, gap: Some(0.0) }], Align::Centre);
     }
-    let buttons = audio.devices.iter().map(|device| {
-        let selected = audio.default.as_ref() == Some(&device.id);
-        let name = Node::text(&device.name).max_width(LINE - 16.0);
-        let name = if selected { name.bold() } else { name };
-        Node::Button {
-            content: Box::new(lane(LINE - 16.0, name.into(), Align::Start)),
-            action: Action::Command(Invocation::with_arg("media.output", &device.id)),
+    let arrow = if *open { glyph::CHEVRON_UP } else { glyph::CHEVRON_DOWN };
+    row.push(lane(28.0, Node::icon_sized(arrow, TextSize::Caption, Tone::Muted), Align::End));
+    let mut children = vec![Node::Button {
+        content: Box::new(Node::Row { children: row, gap: Some(0.0) }),
+        action: Action::command(format!("bit.{id}.outputs")),
+        label: format!("Audio output: {name}"),
+        filled: false,
+        on: Some(*open),
+    }];
+    if *open {
+        let items = audio.devices.iter().map(|device| ListItem {
+            content: lane(ROOM, Node::text(&device.name).max_width(ROOM).into(), Align::Start),
+            action: Some(Action::Command(Invocation::with_arg("media.output", &device.id))),
             label: device.name.clone(),
-            filled: selected,
-            on: Some(selected),
-        }
-    });
-    let list = Node::Column { children: buttons.collect(), gap: Some(2.0), align: Align::Start };
-    card(vec![heading, list], Align::Start)
+            selected: chosen(&device.id),
+        });
+        children.push(Node::List(items.collect()));
+    }
+    card(children, Align::Centre)
 }

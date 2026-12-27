@@ -120,7 +120,7 @@ pub fn windows(app: &TaskApp) -> Node {
             format!("Close {title}"),
             logic::close_window(window.id),
         );
-        Node::card(Node::row([preview(app, window, 260.0, 146.0), close]))
+        Node::card(Node::quiet(preview(app, window, 260.0, 146.0), close, 6.0))
     }));
     Node::Column { children: rows, gap: Some(8.0), align: Align::Start }
 }

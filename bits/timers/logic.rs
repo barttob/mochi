@@ -67,6 +67,14 @@ pub enum Timer {
 }
 
 impl Timer {
+    /// The length it was set to, while set.
+    pub fn total(&self) -> Option<i64> {
+        match self {
+            Timer::Set { total, .. } => Some(*total),
+            _ => None,
+        }
+    }
+
     /// Seconds left while set.
     pub fn left(&self, now: i64) -> Option<i64> {
         match self {

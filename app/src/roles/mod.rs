@@ -11,5 +11,6 @@ pub mod move_window;
 pub mod previews;
 pub mod render;
 pub mod run;
+mod sample_icons;
 pub mod shell;
 pub mod taskbar;

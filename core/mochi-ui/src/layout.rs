@@ -5,7 +5,7 @@
 
 use mochi_glaze::{Rgba, Scheme, TextSize, Theme};
 
-use crate::draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, RectF};
+use crate::draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, Quiet, RectF};
 use crate::mark::Mark;
 use crate::node::{Align, GroupStyle, ItemState, ListItem, Node, Text, Tone};
 
@@ -55,7 +55,14 @@ impl Ctx<'_> {
             Tone::Muted => p.text_muted,
             Tone::Accent => p.accent,
             Tone::Warning => p.warning,
+            Tone::Success => p.success,
+            Tone::Danger => p.danger,
         }
+    }
+
+    /// The colour of a bar or ring as far as it is filled.
+    fn level_colour(&self, tone: Tone) -> Rgba {
+        if tone == Tone::Normal { self.theme.palette.accent } else { self.colour(tone) }
     }
 
     fn text_font(&self, size: TextSize, bold: bool) -> Font {
@@ -100,6 +107,22 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let op = DrawOp::Picture { rect, radius: *radius, picture: picture.clone() };
             Laid { width: side, height: side, ops: vec![op], hits: Vec::new() }
         }
+        Node::Ring { value, size, tone, content } => {
+            let side = size.min(max_width);
+            let width = (side / 10.0).round().max(2.0);
+            let ring = DrawOp::Ring {
+                rect: RectF::new(0.0, 0.0, side, side),
+                width,
+                value: value.clamp(0.0, 1.0),
+                colour: ctx.level_colour(*tone),
+                track: ctx.theme.palette.text_muted.with_alpha(70),
+            };
+            let mut out = Laid { width: side, height: side, ops: vec![ring], hits: Vec::new() };
+            let inner = lay(content, (side - 4.0 * width).max(0.0), ctx);
+            let (dx, dy) = ((side - inner.width) / 2.0, (side - inner.height) / 2.0);
+            place(&mut out, inner, dx, dy);
+            out
+        }
         Node::Bars { size, playing, colour } => {
             let side = size.min(max_width);
             let rect = RectF::new(0.0, 0.0, side, side);
@@ -118,13 +141,17 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
         }
         Node::Row { children, gap } => lay_row(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
         Node::Wrap { children, gap } => lay_wrap(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
+        Node::Quiet { row, buttons, gap } => lay_quiet(row, buttons, *gap, max_width, ctx),
         Node::LeaveRoom { content, room } => lay(content, (max_width - room).max(0.0), ctx),
         Node::Column { children, gap, align } => {
             lay_column(children, gap.unwrap_or(ctx.theme.gap), *align, max_width, ctx)
         }
         Node::Group { content, style } => {
             let pad = group_pad(*style, max_width);
-            let on_fill = (*style == GroupStyle::Filled).then_some(ctx.theme.palette.on_accent).or(ctx.on_fill);
+            let on_fill = match style {
+                GroupStyle::Filled => Some(ctx.theme.palette.on_accent),
+                _ => ctx.on_fill,
+            };
             let inner = lay(content, max_width - 2.0 * pad, &Ctx { on_fill, ..*ctx });
             let width = inner.width + 2.0 * pad;
             let height = inner.height + 2.0 * pad;
@@ -153,6 +180,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
                 label: label.clone(),
                 on: *on,
                 drag: None,
+                quiet: None,
             }];
             hits.extend(inner.hits.into_iter().map(|h| offset_hit(h, dx, dy)));
             Laid { width, height, ops, hits }
@@ -165,7 +193,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let knob = DrawOp::Fill { rect: RectF::new(x, 3.0, 14.0, 14.0), radius: 7.0, colour: knob };
             let ops = vec![DrawOp::Fill { rect, radius: 10.0, colour: track }, knob];
             let target = HitTarget::Action(action.clone());
-            let hits = vec![Hit { rect, target, label: label.clone(), on: Some(*on), drag: None }];
+            let hits = vec![Hit { rect, target, label: label.clone(), on: Some(*on), drag: None, quiet: None }];
             Laid { width: rect.w, height: rect.h, ops, hits }
         }
         Node::Slider { value, command, label, width, duration_ms } => {
@@ -180,7 +208,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
                 width,
                 height: SLIDER_HEIGHT,
                 ops,
-                hits: vec![Hit { rect, target, label: label.clone(), on: None, drag: None }],
+                hits: vec![Hit { rect, target, label: label.clone(), on: None, drag: None, quiet: None }],
             }
         }
         Node::Input { value, placeholder, on_change, on_submit, label, width } => {
@@ -210,7 +238,8 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             });
             let target =
                 HitTarget::Input { value: value.clone(), on_change: on_change.clone(), on_submit: on_submit.clone() };
-            Laid { width, height, ops, hits: vec![Hit { rect, target, label: label.clone(), on: None, drag: None }] }
+            let hit = Hit { rect, target, label: label.clone(), on: None, drag: None, quiet: None };
+            Laid { width, height, ops, hits: vec![hit] }
         }
         Node::List(items) => lay_list(items, max_width, ctx),
         Node::Grid { columns, cells } => lay_grid(usize::from((*columns).max(1)), cells, max_width, ctx),
@@ -226,10 +255,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let p = &ctx.theme.palette;
             let width = width.min(max_width);
             let track = RectF::new(0.0, 0.0, width, PROGRESS_HEIGHT);
-            let colour = match tone {
-                Tone::Normal => p.accent,
-                other => ctx.colour(*other),
-            };
+            let colour = ctx.level_colour(*tone);
             let ops = vec![
                 DrawOp::Fill { rect: track, radius: 2.0, colour: p.text_muted.with_alpha(70) },
                 DrawOp::Fill { rect: RectF { w: width * value.clamp(0.0, 1.0), ..track }, radius: 2.0, colour },
@@ -262,6 +288,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
                 label: label.clone(),
                 on: None,
                 drag: None,
+                quiet: None,
             }];
             hits.extend(inner.hits.into_iter().map(|h| offset_hit(h, dx, ITEM_PAD)));
             Laid { width, height, ops, hits }
@@ -343,7 +370,8 @@ fn offset_hit(hit: Hit, dx: f32, dy: f32) -> Hit {
         }
         other => other,
     };
-    Hit { rect: hit.rect.offset(dx, dy), target, label: hit.label, on: hit.on, drag: hit.drag }
+    let quiet = hit.quiet.map(|quiet| quiet.offset(dx, dy));
+    Hit { rect: hit.rect.offset(dx, dy), target, label: hit.label, on: hit.on, drag: hit.drag, quiet }
 }
 
 fn place(out: &mut Laid, child: Laid, dx: f32, dy: f32) {
@@ -406,6 +434,30 @@ fn lay_wrap(children: &[Node], gap: f32, max_width: f32, ctx: &Ctx) -> Laid {
         y += height;
     }
     out.height = y;
+    out
+}
+
+fn lay_quiet(row: &Node, buttons: &Node, gap: f32, max_width: f32, ctx: &Ctx) -> Laid {
+    let (row, mut buttons) = (lay(row, max_width, ctx), lay(buttons, max_width, ctx));
+    let (width, height, at) = if row.width + gap + buttons.width <= max_width {
+        let height = row.height.max(buttons.height);
+        let y = ((height - buttons.height) / 2.0).round();
+        (row.width + gap + buttons.width, height, (row.width + gap, y))
+    } else {
+        (row.width.max(buttons.width), row.height + gap + buttons.height, (0.0, row.height + gap))
+    };
+    let quiet = Quiet {
+        row: RectF::new(0.0, 0.0, width, height),
+        buttons: RectF::new(at.0, at.1, buttons.width, buttons.height),
+    };
+    for hit in &mut buttons.hits {
+        // `place` moves it with the hit.
+        hit.quiet = Some(quiet.offset(-at.0, -at.1));
+    }
+    let mut out = Laid { width, height, ..Laid::default() };
+    let y = if at.0 > 0.0 { ((height - row.height) / 2.0).round() } else { 0.0 };
+    place(&mut out, row, 0.0, y);
+    place(&mut out, buttons, at.0, at.1);
     out
 }
 
@@ -492,6 +544,7 @@ fn lay_list(items: &[ListItem], max_width: f32, ctx: &Ctx) -> Laid {
                 label: item.label.clone(),
                 on: Some(item.selected),
                 drag: None,
+                quiet: None,
             });
         }
         let dy = y + (height - child.height) / 2.0;
@@ -558,6 +611,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_ring_goes_around_its_content_and_never_past_full() {
+        let ring = |value| Node::Ring {
+            value,
+            size: 40.0,
+            tone: Tone::Normal,
+            content: Box::new(Node::icon_sized('x', TextSize::Caption, Tone::Muted)),
+        };
+        for (value, shown) in [(-1.0, 0.0), (0.25, 0.25), (7.0, 1.0)] {
+            let laid = run(&ring(value), 300.0);
+            let DrawOp::Ring { rect, value, .. } = laid.ops[0] else { panic!("{:?}", laid.ops[0]) };
+            assert_eq!((rect.w, laid.height, value), (40.0, 40.0, shown));
+            let icon = text_rects(&laid)[0];
+            assert_eq!((icon.x + icon.w / 2.0, icon.y + icon.h / 2.0), (20.0, 20.0));
+        }
+    }
+
+    #[test]
     fn the_wash_stays_in_its_panel_and_is_as_bright_from_a_dark_wallpaper() {
         let panel = RectF::new(4.0, 4.0, 200.0, 28.0);
         let light = |wash| DrawOp::wash(panel, 14.0, &Theme { wash, ..Theme::default() });
@@ -592,7 +662,7 @@ pub(crate) mod tests {
         let plain = draw(&theme);
         assert_eq!(plain.hits, bordered.hits);
         assert!(!plain.ops.iter().any(|op| matches!(op, DrawOp::Stroke { .. })));
-        let focused = crate::controls::draw(&plain, None, Some(0), (0.0, 0.0), 5.0, &theme);
+        let focused = crate::controls::draw(&plain, None, None, Some(0), (0.0, 0.0), 5.0, &theme);
         assert!(focused.iter().any(|op| matches!(op, DrawOp::Stroke { colour, .. } if *colour == theme.palette.focus)));
         theme.border_width = 1.0;
         theme.palette.border.a = 0;

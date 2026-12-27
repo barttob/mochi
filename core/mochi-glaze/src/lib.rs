@@ -95,6 +95,8 @@ pub enum TextSize {
     Body,
     Subtitle,
     Title,
+    /// The one thing a panel is about, such as the time on the home tab.
+    Display,
 }
 
 /// Everything an element needs to know about the current look.
@@ -122,6 +124,8 @@ pub struct Theme {
     pub font_size: f32,
     /// False when animations are off, in mochi.toml or in Windows.
     pub motion: bool,
+    /// The PC has a touch screen, where nothing hovers: buttons that wait for the pointer always show.
+    pub touch: bool,
     pub springs: Motion,
 }
 
@@ -164,6 +168,7 @@ impl Theme {
             TextSize::Body => 1.0,
             TextSize::Subtitle => 1.15,
             TextSize::Title => 1.55,
+            TextSize::Display => 2.6,
         };
         (self.font_size * factor).round()
     }
@@ -185,6 +190,7 @@ impl Default for Theme {
             icon_font: "Segoe Fluent Icons".into(),
             font_size: 13.0,
             motion: true,
+            touch: false,
             springs: Motion::MOCHI,
         }
     }

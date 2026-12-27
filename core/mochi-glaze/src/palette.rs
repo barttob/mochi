@@ -24,6 +24,10 @@ pub struct Palette {
     /// Keyboard focus ring.
     pub focus: Rgba,
     pub warning: Rgba,
+    /// Something is done or well.
+    pub success: Rgba,
+    /// Something ends or gets lost, such as closing a window or shutting down.
+    pub danger: Rgba,
 }
 
 const WHITE: Rgba = Rgba::rgb(255, 255, 255);
@@ -112,10 +116,10 @@ impl Palette {
     pub fn tinted(base: Rgba, accent: Rgba) -> Self {
         let base = base.with_alpha(255);
         let text = foreground(base);
-        let (scheme, overlay, warning) = if text == WHITE {
-            (Scheme::Dark, WHITE, Rgba::rgb(252, 185, 0))
+        let (scheme, overlay, [warning, success, danger]) = if text == WHITE {
+            (Scheme::Dark, WHITE, [Rgba::rgb(252, 185, 0), Rgba::rgb(108, 203, 95), Rgba::rgb(255, 120, 117)])
         } else {
-            (Scheme::Light, BLACK, Rgba::rgb(157, 93, 0))
+            (Scheme::Light, BLACK, [Rgba::rgb(157, 93, 0), Rgba::rgb(15, 123, 15), Rgba::rgb(196, 43, 28)])
         };
         // Wallpaper and flavour colours are both the surface and the starting hue for controls.
         let accent = readable(accent.with_alpha(255), base);
@@ -130,6 +134,8 @@ impl Palette {
             border: overlay.with_alpha(46),
             focus: accent,
             warning: readable(warning, base),
+            success: readable(success, base),
+            danger: readable(danger, base),
         }
     }
 }
@@ -236,7 +242,7 @@ mod tests {
         for grey in 0..=255 {
             let base = Rgba::rgb(grey, grey, grey);
             let p = Palette::tinted(base, base);
-            for colour in [p.text, p.text_muted, p.accent, p.focus, p.warning] {
+            for colour in [p.text, p.text_muted, p.accent, p.focus, p.warning, p.success, p.danger] {
                 assert!(colour.contrast(base) >= 4.5, "{colour:?} on {base:?}");
             }
             assert!(p.on_accent.contrast(p.accent) >= 4.5);

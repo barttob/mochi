@@ -121,7 +121,6 @@ fn row(entry: &ClipEntry, locale: &LocaleNames) -> Node {
         ],
         gap: Some(8.0),
     };
-    // Keep the actions together if a narrow popover has to wrap the row.
     let actions = Node::Row {
         children: vec![
             Node::button(
@@ -137,5 +136,5 @@ fn row(entry: &ClipEntry, locale: &LocaleNames) -> Node {
         ],
         gap: Some(2.0),
     };
-    Node::Wrap { children: vec![Node::button(content, label, command("clipboard.copy")), actions], gap: Some(4.0) }
+    Node::quiet(Node::button(content, label, command("clipboard.copy")), actions, 4.0)
 }

@@ -51,7 +51,7 @@ use mochi_windows::{
 use crate::args::ShellOptions;
 use crate::paths;
 use crate::taskbar_guard::TaskbarGuard;
-use crate::theme::{SystemColours, theme};
+use crate::theme::SystemColours;
 
 const EXIT_TIMER: usize = 1;
 /// Screens settle for a moment after a change; place the Bars once they have.
@@ -606,7 +606,7 @@ impl Controller {
 
     fn show(&mut self, config: Config, specs: BTreeMap<String, Spec>) {
         self.follow_wallpaper(config.glaze.colour.get_ref() == "wallpaper");
-        self.theme = theme(&config.glaze, &self.system, system::animations_enabled());
+        self.theme = crate::theme::current(&config.glaze, &self.system);
         self.register_hotkeys(&config);
         self.blob.apply(&config, &specs, crate::theme::blob(&self.theme, &config), self.locale.clone());
         self.puff.apply(&config, self.theme.with_effects(&config.glaze.puff));
@@ -699,7 +699,7 @@ impl Controller {
                 self.read_wallpaper();
             }
         }
-        let theme = theme(&config.glaze, &self.system, system::animations_enabled());
+        let theme = crate::theme::current(&config.glaze, &self.system);
         if theme != self.theme {
             self.theme = theme;
             self.host.set_theme(self.theme.clone());

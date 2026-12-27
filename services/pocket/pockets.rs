@@ -154,6 +154,7 @@ impl Pockets {
                 value: i.value.clone(),
                 missing: i.missing,
                 saved: i.owned && i.is_path(),
+                picture: None,
             })
             .collect();
         PocketState {

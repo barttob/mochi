@@ -37,7 +37,7 @@ pub mod window;
 pub mod workspaces;
 pub mod world;
 
-pub use bit::{Activity, Bit, BitContext, Click, Glance, Kind, Level, Response, Tile, catch_up};
+pub use bit::{Activity, Art, Bit, BitContext, Click, Glance, Kind, Level, Response, Tile, catch_up};
 
 /// Reserve a column without adding height or stretching the content's own hit targets.
 fn lane(width: f32, content: mochi_ui::Node, align: mochi_ui::Align) -> mochi_ui::Node {

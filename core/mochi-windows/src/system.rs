@@ -14,7 +14,8 @@ use windows::Win32::System::Console::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    GetSystemMetrics, SM_MAXIMUMTOUCHES, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SystemParametersInfoW,
 };
 use windows::core::{BOOL, HSTRING, w};
 
@@ -40,6 +41,11 @@ pub fn animations_enabled() -> bool {
         )
     };
     read.is_err() || enabled.as_bool()
+}
+
+/// Whether a touch screen is connected.
+pub fn touch_screen() -> bool {
+    unsafe { GetSystemMetrics(SM_MAXIMUMTOUCHES) > 0 }
 }
 
 /// What Explorer calls drive `letter`: its label and letter, e.g. `USB DISK (E:)`, or `Drive (E:)` without a label.

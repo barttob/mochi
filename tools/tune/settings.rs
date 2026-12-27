@@ -696,7 +696,7 @@ impl Settings {
 
     fn refresh_colours(&mut self) {
         let mode = self.config.glaze.colour.get_ref().as_str();
-        if (mode == "wallpaper" || self.section == Section::Look)
+        if (mode == "wallpaper" || matches!(self.section, Section::Look | Section::Flavours))
             && self.wallpaper.is_none()
             && !self.sampling
             && let Some(waker) = self.waker

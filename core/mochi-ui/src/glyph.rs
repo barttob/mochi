@@ -65,6 +65,7 @@ pub const HEADPHONES: char = '\u{E7F6}';
 pub const SPEAKERS: char = '\u{E7F5}';
 pub const USB: char = '\u{E88E}';
 pub const CHEVRON_DOWN: char = '\u{E70D}';
+pub const CHEVRON_UP: char = '\u{E70E}';
 pub const ARROW_UP: char = '\u{E74A}';
 pub const ARROW_DOWN: char = '\u{E74B}';
 pub const HIDE: char = '\u{ED1A}';

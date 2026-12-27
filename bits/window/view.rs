@@ -68,7 +68,7 @@ pub fn open(window: &WindowSummary) -> Node {
         (glyph::CLOSE, "Close", "close"),
     ];
     let buttons = controls.into_iter().map(|(icon, label, verb)| {
-        let tone = if icon == glyph::CLOSE { Tone::Warning } else { Tone::Accent };
+        let tone = if icon == glyph::CLOSE { Tone::Danger } else { Tone::Accent };
         let face = Node::Column {
             children: vec![
                 Node::icon_sized(icon, TextSize::Subtitle, tone),

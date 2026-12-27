@@ -18,16 +18,19 @@ use windows::UI::Composition::{
 };
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, E_POINTER, GENERIC_WRITE, HMODULE, POINT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
-    D2D1_FIGURE_END_CLOSED, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F,
+    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
+    D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_PROPERTIES, D2D1_BRUSH_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
+    D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_BRUSH_PROPERTIES,
+    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_MULTI_THREADED, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory,
-    ID2D1Bitmap, ID2D1Device, ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1PathGeometry, ID2D1RenderTarget,
+    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Bitmap, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
+    ID2D1Factory1, ID2D1PathGeometry, ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
@@ -483,6 +486,43 @@ fn draw_ops(
                     let picture = unsafe { target.CreateBitmapBrush(&bitmap, Some(&look), Some(&place))? };
                     unsafe { target.FillRoundedRectangle(&rounded(*rect, *radius), &picture) };
                 }
+            }
+            DrawOp::Ring { rect, width, value, colour: ink, track } => {
+                if rect.bottom() <= 0.0 || rect.y >= height {
+                    continue;
+                }
+                let line = rect.inset(width / 2.0);
+                let radius = line.w / 2.0;
+                let whole = rounded(line, radius);
+                unsafe { brush.SetColor(&colour(if *value >= 1.0 { *ink } else { *track })) };
+                unsafe { target.DrawRoundedRectangle(&whole, &brush, *width, None) };
+                if *value <= 0.0 || *value >= 1.0 {
+                    continue;
+                }
+                let factory = unsafe { target.GetFactory()? };
+                let shape = unsafe { factory.CreatePathGeometry()? };
+                let sink = unsafe { shape.Open()? };
+                let (sin, cos) = (value * std::f32::consts::TAU).sin_cos();
+                let middle = Vector2 { X: line.x + radius, Y: line.y + radius };
+                let arc = D2D1_ARC_SEGMENT {
+                    point: Vector2 { X: middle.X + radius * sin, Y: middle.Y - radius * cos },
+                    size: D2D_SIZE_F { width: radius, height: radius },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: if *value > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                };
+                unsafe { sink.BeginFigure(Vector2 { X: middle.X, Y: line.y }, D2D1_FIGURE_BEGIN_HOLLOW) };
+                unsafe { sink.AddArc(&arc) };
+                unsafe { sink.EndFigure(D2D1_FIGURE_END_OPEN) };
+                unsafe { sink.Close()? };
+                let ends = D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    ..Default::default()
+                };
+                let ends = unsafe { factory.CreateStrokeStyle(&ends, None)? };
+                unsafe { brush.SetColor(&colour(*ink)) };
+                unsafe { target.DrawGeometry(&shape, &brush, *width, &ends) };
             }
             DrawOp::Glow { rect, colour: light, within } => {
                 // Falls off quickly at first and slowly at the end, so no edge shows.

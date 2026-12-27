@@ -12,19 +12,21 @@ use mochi_blob::view;
 use mochi_core::geometry::Rect;
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Palette, Rgba, Scheme, Theme};
-use mochi_ui::{DrawOp, Laid, Measure, Node, RectF, layout};
+use mochi_ui::{DrawOp, Laid, Measure, Node, RectF, controls, layout};
 use mochi_windows::paint::{TextMeasurer, render_png};
 
+use super::sample_icons::dress;
 use crate::args::RenderOptions;
+use crate::theme::SystemColours;
 
 /// Padding around a pill and a popover's content, as on the Bar.
 const PILL_PAD: f32 = mochi_bar::geometry::PILL_PAD;
 const POPOVER_PAD: f32 = 14.0;
 const MAX_WIDTH: f32 = 420.0;
-/// The Blob as it sits in the default Bar's gap: a pill 28 DIPs tall and 160 wide, in its 560 by 620 window.
+/// The Blob as it sits in the default Bar's gap: a pill 28 DIPs tall and 160 wide, in its 560 by 680 window.
 const BLOB_BASE: f32 = 28.0;
 const BLOB_REST_WIDTH: f32 = 160.0;
-const BLOB_ROOM: (f32, f32) = (560.0, 584.0);
+const BLOB_ROOM: (f32, f32) = (560.0, 644.0);
 
 pub fn run(options: RenderOptions) -> crate::Result {
     let out = PathBuf::from(&options.out);
@@ -104,10 +106,11 @@ pub fn run(options: RenderOptions) -> crate::Result {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The colours of a sunset over water, as a wallpaper gives them.
+const WALLPAPER: [Rgba; 2] = [Rgba::rgb(62, 92, 168), Rgba::rgb(214, 122, 74)];
+
 pub fn sample_theme(scheme: Scheme) -> Theme {
-    // The colours of a sunset over water, as a wallpaper gives them.
-    let wallpaper = [Rgba::rgb(62, 92, 168), Rgba::rgb(214, 122, 74)];
-    Theme { palette: Palette::toned(scheme, wallpaper[0]), wash: Some(wallpaper), ..Theme::default() }
+    Theme { palette: Palette::toned(scheme, WALLPAPER[0]), wash: Some(WALLPAPER), ..Theme::default() }
 }
 
 /// A Bit of `kind` with `options` and its sample events applied.
@@ -279,7 +282,7 @@ fn render_blob(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         let mut ops =
             vec![DrawOp::Fill { rect: bounds, radius: boxed.radius, colour: theme.palette.surface.with_alpha(255) }];
         ops.extend(DrawOp::wash(bounds, boxed.radius, theme));
-        ops.extend(laid.ops.into_iter().map(|op| match op.offset(boxed.offset.0, boxed.offset.1) {
+        ops.extend(controls::draw(&laid, None, None, None, boxed.offset, 0.0, theme).into_iter().map(|op| match op {
             // On screen the Blob's shape clips it.
             DrawOp::Glow { rect, colour, .. } => DrawOp::Glow { rect, colour, within: Some((bounds, boxed.radius)) },
             op => op,
@@ -350,7 +353,7 @@ fn render_pop(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> c
         let p = &theme.palette;
         let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
         ops.extend(DrawOp::wash(bounds, theme.radius, theme));
-        ops.extend(look.ops);
+        ops.extend(dress(look.ops, &[], theme));
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("pop-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, width, look.height, scale, None, &path)?;
@@ -389,7 +392,7 @@ fn render_flip(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> 
         let p = &theme.palette;
         let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
         ops.extend(DrawOp::wash(bounds, theme.radius, theme));
-        ops.extend(stand_ins(look.ops, p.text_muted.with_alpha(60)));
+        ops.extend(stand_ins(dress(look.ops, &[], theme), p.text_muted.with_alpha(60)));
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("flip-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, look.width, look.height, scale, None, &path)?;
@@ -415,11 +418,8 @@ pub fn box_looks(
 /// Tune's sections, one picture each, as tall as what they hold.
 fn render_tune(measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
     let theme = Theme { gap: 6.0, ..sample_theme(Scheme::Dark) };
-    let palette = theme.palette;
-    let palettes: mochi_tune::PaletteFor = Box::new(move |glaze| match glaze.colour.get_ref().as_str() {
-        "light" => sample_theme(Scheme::Light).palette,
-        _ => palette,
-    });
+    let system = SystemColours { dark: true, accent: Rgba::rgb(0, 120, 212), wallpaper: Some(WALLPAPER) };
+    let palettes: mochi_tune::PaletteFor = Box::new(move |glaze| crate::theme::theme(glaze, &system, false).palette);
     let (margin, sections) = mochi_tune::samples(palettes, &theme, measure);
     let mut paths = Vec::new();
     for (name, laid) in sections {
@@ -442,7 +442,7 @@ fn render_box(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> c
         let p = &theme.palette;
         let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
         ops.extend(DrawOp::wash(bounds, theme.radius, theme));
-        ops.extend(look.ops);
+        ops.extend(dress(look.ops, &[], theme));
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("box-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, w, h, scale, None, &path)?;
@@ -502,7 +502,8 @@ fn render(
     scale: f32,
     out: &Path,
 ) -> crate::Result<Option<PathBuf>> {
-    let Some(laid) = sample_look(kind, open, page, theme, measure) else { return Ok(None) };
+    let Some(mut laid) = sample_look(kind, open, page, theme, measure) else { return Ok(None) };
+    laid.ops = dress(laid.ops, &laid.hits, theme);
     let pad = if open { POPOVER_PAD } else { PILL_PAD };
     let (w, h) = (laid.width + 2.0 * pad, if open { laid.height + 2.0 * pad } else { BLOB_BASE });
     let bounds = RectF::new(0.0, 0.0, w, h);
@@ -510,7 +511,7 @@ fn render(
     let mut ops = vec![DrawOp::Fill { rect: bounds, radius, colour: theme.palette.surface.with_alpha(255) }];
     ops.extend(DrawOp::wash(bounds, radius, theme));
     let dy = if open { pad } else { ((h - laid.height) / 2.0).round() };
-    ops.extend(laid.ops.into_iter().map(|op| op.offset(pad, dy)));
+    ops.extend(controls::draw(&laid, None, None, None, (pad, dy), 0.0, theme));
     ops.extend(DrawOp::border(bounds, radius, theme));
     let suffix = match (open, page) {
         (true, Some(page)) => format!("-open-{}", page.replace('_', "-")),
@@ -585,7 +586,7 @@ mod tests {
 
     #[test]
     fn dragging_updates_the_matching_readout_without_moving_other_controls() {
-        use mochi_ui::{HitTarget, controls};
+        use mochi_ui::HitTarget;
         let measure = TextMeasurer::new().unwrap();
         let theme = sample_theme(Scheme::Dark);
         for name in ["media", "status"] {
@@ -593,7 +594,7 @@ mod tests {
             for page in std::iter::once(None).chain(pages(kind).iter().map(|&p| Some(p))) {
                 let laid = sample_look(kind, true, page, &theme, &measure).unwrap();
                 let offset = (14.0, 14.0);
-                let original = controls::draw(&laid, None, None, offset, 5.0, &theme);
+                let original = controls::draw(&laid, None, None, None, offset, 5.0, &theme);
                 for (i, hit) in laid.hits.iter().enumerate() {
                     let HitTarget::Slider { track, .. } = hit.target else { continue };
                     let mut drag = controls::SliderDrag::begin(&laid, i, track.x).unwrap();
@@ -651,6 +652,7 @@ mod tests {
                 value: format!(r"C:\Long folder name\Long filename for the preview {id}.txt"),
                 missing: false,
                 saved: false,
+                picture: None,
             })
             .collect();
         bit.update(&Event::Pocket(PocketState {

@@ -79,6 +79,7 @@ fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionErr
         elapsed: 0,
         seek: None,
         audio: AudioState::default(),
+        outputs_open: false,
         lyrics_url: None,
         lyrics: None,
     }))
@@ -106,6 +107,8 @@ struct Media {
     elapsed: u64,
     seek: Option<PendingSeek>,
     audio: AudioState,
+    /// The open look lists the output devices instead of just naming the one in use.
+    outputs_open: bool,
     /// Where the current track's lyrics come from; None with lyrics off or no track known.
     lyrics_url: Option<String>,
     /// The current track's lyrics, once fetched.
@@ -261,6 +264,7 @@ impl Bit for Media {
                     self.audio.devices.clone_from(&audio.devices);
                 }
                 if default {
+                    self.outputs_open = false;
                     self.audio.default.clone_from(&audio.default);
                 }
                 devices || default
@@ -275,6 +279,13 @@ impl Bit for Media {
         }
     }
 
+    fn command(&mut self, name: &str, _: Option<&str>) -> bool {
+        if name == "outputs" {
+            self.outputs_open = !self.outputs_open;
+        }
+        name == "outputs"
+    }
+
     fn closed(&self) -> Node {
         view::closed(self.state.as_ref(), self.bars)
     }
@@ -284,7 +295,8 @@ impl Bit for Media {
             return None;
         }
         let lyrics = self.lyrics.as_ref().filter(|_| self.state.is_some());
-        Some(view::open(self.state.as_ref(), self.position(), lyrics, &self.audio, self.bars))
+        let outputs = view::Outputs { id: &self.id, audio: &self.audio, open: self.outputs_open };
+        Some(view::open(self.state.as_ref(), self.position(), lyrics, &outputs, self.bars))
     }
 
     fn tooltip(&self) -> Option<String> {
@@ -552,24 +564,29 @@ mod tests {
         assert!(!bit.update(&audio));
         let Event::Audio(mut other) = audio else { unreachable!() };
         other.default_input = Some("microphone".into());
-        assert!(!bit.update(&Event::Audio(other)));
+        assert!(!bit.update(&Event::Audio(other.clone())));
         // Nothing playing, yet the outputs can be switched.
         assert_eq!(bit.click(Click::Left), Response::ToggleOpen);
+        let list = Action::command("bit.media.outputs");
         let open = bit.open().unwrap();
-        assert_eq!(
-            open.actions(),
-            [
-                Action::Command(Invocation::with_arg("media.output", "{speakers}")),
-                Action::Command(Invocation::with_arg("media.output", "{headphones}")),
-            ]
-        );
-        let mut filled = Vec::new();
+        assert_eq!(open.actions(), std::slice::from_ref(&list), "one row until asked for the rest");
+        assert!(open.texts().contains(&"Speakers (Realtek(R) Audio)"));
+        assert!(bit.command("outputs", None));
+        let open = bit.open().unwrap();
+        let to = |id: &str| Action::Command(Invocation::with_arg("media.output", id));
+        assert_eq!(open.actions(), [list.clone(), to("{speakers}"), to("{headphones}")]);
+        let mut chosen = Vec::new();
         open.visit(&mut |node| {
-            if let Node::Button { filled: selected, .. } = node {
-                filled.push(*selected);
+            if let Node::List(items) = node {
+                chosen.extend(items.iter().map(|item| item.selected));
             }
         });
-        assert_eq!(filled, [true, false], "the default is filled");
+        assert_eq!(chosen, [true, false], "the default is marked");
+        other.default = Some("{headphones}".into());
+        assert!(bit.update(&Event::Audio(other)));
+        let open = bit.open().unwrap();
+        assert_eq!(open.actions(), [list], "choosing one closes the list");
+        assert!(open.texts().contains(&"Headphones (WH-1000XM4)"));
 
         let one = AudioState {
             devices: vec![AudioDevice { id: "{a}".into(), name: "Speakers".into() }],

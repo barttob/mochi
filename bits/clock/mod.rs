@@ -20,7 +20,7 @@ pub const KIND: Kind = Kind {
 };
 
 const SAMPLE_TIME: LocalTime =
-    LocalTime { year: 2026, month: 2, day: 5, weekday: 4, hour: 9, minute: 41, second: 0, utc_offset_minutes: 60 };
+    LocalTime { year: 2026, month: 12, day: 16, weekday: 3, hour: 9, minute: 41, second: 0, utc_offset_minutes: 60 };
 
 fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionError> {
     Ok(Box::new(Clock::new(Config::read(options, ctx.locale)?, ctx)))

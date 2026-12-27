@@ -75,6 +75,9 @@ pub enum DrawOp {
     Thumbnail { rect: RectF, window: isize },
     /// A picture filling `rect`, with rounded corners.
     Picture { rect: RectF, radius: f32, picture: Picture },
+    /// A ring inside the square `rect`, `width` thick: `track` all around, and `colour` clockwise from the top as far
+    /// as `value` (0 to 1).
+    Ring { rect: RectF, width: f32, value: f32, colour: Rgba, track: Rgba },
     /// Light of one colour, brightest in the middle of `rect` and gone at its edges. `within`, a rounded rectangle
     /// and its radius, keeps it inside a panel that does not clip what is drawn on it.
     Glow { rect: RectF, colour: Rgba, within: Option<(RectF, f32)> },
@@ -151,6 +154,9 @@ impl DrawOp {
             Self::AppIcon { rect, icon } => Self::AppIcon { rect: rect.offset(dx, dy), icon },
             Self::Thumbnail { rect, window } => Self::Thumbnail { rect: rect.offset(dx, dy), window },
             Self::Picture { rect, radius, picture } => Self::Picture { rect: rect.offset(dx, dy), radius, picture },
+            Self::Ring { rect, width, value, colour, track } => {
+                Self::Ring { rect: rect.offset(dx, dy), width, value, colour, track }
+            }
             Self::Glow { rect, colour, within } => {
                 let within = within.map(|(inside, radius)| (inside.offset(dx, dy), radius));
                 Self::Glow { rect: rect.offset(dx, dy), colour, within }
@@ -169,6 +175,7 @@ impl DrawOp {
             | Self::AppIcon { rect, .. }
             | Self::Thumbnail { rect, .. }
             | Self::Picture { rect, .. }
+            | Self::Ring { rect, .. }
             | Self::Glow { rect, .. }
             | Self::Bars { rect, .. } => *rect,
         }
@@ -213,6 +220,21 @@ pub struct Hit {
     pub on: Option<bool>,
     /// What pressing and moving the pointer on it drags out, if it can be dragged.
     pub drag: Option<Drag>,
+    /// For a button that shows only while its row is pointed at (`Node::Quiet`).
+    pub quiet: Option<Quiet>,
+}
+
+/// Where a row with quiet buttons is, the buttons included, and the part with the buttons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quiet {
+    pub row: RectF,
+    pub buttons: RectF,
+}
+
+impl Quiet {
+    pub fn offset(self, dx: f32, dy: f32) -> Self {
+        Self { row: self.row.offset(dx, dy), buttons: self.buttons.offset(dx, dy) }
+    }
 }
 
 /// A laid-out element: its size, what to draw, and where clicks go. All in DIPs from the element's top left.
@@ -229,5 +251,15 @@ impl Laid {
     /// the peek) takes its own clicks. A control's hits follow its container's.
     pub fn hit_at(&self, x: f32, y: f32) -> Option<(usize, &Hit)> {
         self.hits.iter().enumerate().rev().find(|(_, h)| h.rect.contains(x, y))
+    }
+
+    /// The row with quiet buttons under a point, if any.
+    pub fn row_at(&self, x: f32, y: f32) -> Option<RectF> {
+        self.rows().find(|row| row.contains(x, y))
+    }
+
+    /// Every row with quiet buttons, once for each button.
+    pub fn rows(&self) -> impl Iterator<Item = RectF> {
+        self.hits.iter().filter_map(|hit| Some(hit.quiet?.row))
     }
 }

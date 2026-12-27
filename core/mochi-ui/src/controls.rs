@@ -131,10 +131,12 @@ pub fn remap_focus(old: &Laid, new: &Laid, focus: Option<usize>) -> Option<usize
 }
 
 /// `laid` drawn at (`dx`, `dy`), with a fill under the hovered or focused button's content and a ring around the
-/// focused control.
+/// focused control. `row` is the row with quiet buttons under the pointer (`Laid::row_at`); those of other rows are
+/// left out, unless the focus is there.
 pub fn draw(
     laid: &Laid,
     hover: Option<usize>,
+    row: Option<RectF>,
     focus: Option<usize>,
     (dx, dy): (f32, f32),
     radius: f32,
@@ -143,6 +145,9 @@ pub fn draw(
     let palette = &theme.palette;
     let mut ops = Vec::with_capacity(laid.ops.len() + 4);
     ops.extend(laid.ops.iter().cloned().map(|op| op.offset(dx, dy)));
+    if !theme.touch {
+        hide_quiet(laid, row, focus, (dx, dy), &mut ops);
+    }
     let hovered = hover.and_then(|i| laid.hits.get(i));
     for hit in [hovered, focus.filter(|&i| Some(i) != hover).and_then(|i| laid.hits.get(i))].into_iter().flatten() {
         if matches!(hit.target, HitTarget::Action(_) | HitTarget::Item { .. }) {
@@ -169,6 +174,48 @@ pub fn draw(
         ops.push(DrawOp::Stroke { rect: rect.inset(-1.0), radius, colour: palette.focus, width: 2.0 });
     }
     ops
+}
+
+/// Makes the quiet buttons of rows without the pointer or the focus invisible, except those that are on. Nothing is
+/// taken out of `ops`, whose order others count on.
+fn hide_quiet(laid: &Laid, row: Option<RectF>, focus: Option<usize>, (dx, dy): (f32, f32), ops: &mut [DrawOp]) {
+    let inside = |outer: RectF, r: RectF| {
+        r.x >= outer.x - 0.5
+            && r.y >= outer.y - 0.5
+            && r.right() <= outer.right() + 0.5
+            && r.bottom() <= outer.bottom() + 0.5
+    };
+    let focused = focus.and_then(|i| laid.hits.get(i)).map(|hit| hit.rect);
+    let mut last = None;
+    for quiet in laid.hits.iter().filter_map(|hit| hit.quiet) {
+        // The buttons of a row follow each other.
+        if last.replace(quiet) == Some(quiet)
+            || row == Some(quiet.row)
+            || focused.is_some_and(|rect| inside(quiet.row, rect))
+        {
+            continue;
+        }
+        let on: Vec<RectF> = laid
+            .hits
+            .iter()
+            .filter(|hit| hit.quiet == Some(quiet) && hit.on == Some(true))
+            .map(|hit| hit.rect.offset(dx, dy))
+            .collect();
+        let buttons = quiet.buttons.offset(dx, dy);
+        for op in ops.iter_mut() {
+            let rect = op.rect();
+            if !inside(buttons, rect) || on.iter().any(|on| inside(*on, rect)) {
+                continue;
+            }
+            if let DrawOp::Text { colour, .. }
+            | DrawOp::Fill { colour, .. }
+            | DrawOp::Stroke { colour, .. }
+            | DrawOp::Mark { colour, .. } = op
+            {
+                colour.a = 0;
+            }
+        }
+    }
 }
 
 /// What clicking or pressing Enter on a control does: a button's action, or a slider's command with the value
@@ -460,7 +507,7 @@ mod tests {
         };
         for (filled, at) in [(false, 0), (true, 1)] {
             let laid = layout(&button(filled), 200.0, &theme, &FixedMeasure);
-            let ops = draw(&laid, Some(0), None, (3.0, 4.0), 5.0, &theme);
+            let ops = draw(&laid, Some(0), None, None, (3.0, 4.0), 5.0, &theme);
             assert_eq!(ops.len(), laid.ops.len() + 1);
             let DrawOp::Fill { rect, colour, .. } = ops[at] else { panic!("{ops:?}") };
             assert_eq!(rect, laid.hits[0].rect.offset(3.0, 4.0));
@@ -515,6 +562,7 @@ mod tests {
     fn sliders_follow_the_pointer_or_step() {
         let hit = Hit {
             drag: None,
+            quiet: None,
             rect: RectF::new(10.0, 0.0, 100.0, 20.0),
             target: HitTarget::Slider {
                 track: RectF::new(10.0, 8.0, 100.0, 4.0),
@@ -529,6 +577,50 @@ mod tests {
         assert_eq!(action(&hit, Some(35.0), 0.0), seek("0.250"));
         assert_eq!(action(&hit, None, SLIDER_STEP), seek("0.550"));
         assert_eq!(action(&hit, None, 1.0), seek("1.000"));
+    }
+
+    #[test]
+    fn quiet_buttons_show_with_the_pointer_or_focus_in_their_row_or_while_on() {
+        use crate::{Node, layout, layout::tests::FixedMeasure};
+        let button = |name: &str, on| Node::Button {
+            content: Box::new(Node::text(name).into()),
+            action: Action::command(name),
+            label: name.into(),
+            filled: false,
+            on,
+        };
+        let row = |n: usize, on| {
+            let buttons = Node::Row {
+                children: vec![button(&format!("mute{n}"), on), button(&format!("drop{n}"), None)],
+                gap: Some(0.0),
+            };
+            Node::quiet(button(&format!("open{n}"), None), buttons, 4.0)
+        };
+        let theme = Theme::default();
+        let node = Node::column([row(1, Some(false)), row(2, Some(true))]);
+        for width in [300.0, 90.0] {
+            let laid = layout(&node, width, &theme, &FixedMeasure);
+            let shown = |row, focus, theme: &Theme| -> Vec<String> {
+                let ops = draw(&laid, None, row, focus, (14.0, -5.0), 4.0, theme);
+                let seen = ops.into_iter().filter_map(|op| match op {
+                    DrawOp::Text { text, colour, .. } if colour.a > 0 => Some(text),
+                    _ => None,
+                });
+                seen.collect()
+            };
+            let rows: Vec<RectF> = laid.rows().collect();
+            assert_eq!(rows.len(), 4, "every quiet button knows its row");
+            assert_eq!(shown(None, None, &theme), ["open1", "open2", "mute2"], "{width}");
+            // Between the row and its buttons there is no control, and still the row.
+            let (open, first) = (laid.hits[0].rect, laid.hits[1].rect);
+            let (x, y) = if first.y > open.y { (1.0, open.bottom() + 2.0) } else { (open.right() + 2.0, 1.0) };
+            assert!(laid.hit_at(x, y).is_none());
+            assert_eq!(laid.row_at(x, y), Some(rows[0]));
+            assert_eq!(shown(laid.row_at(x, y), None, &theme), ["open1", "mute1", "drop1", "open2", "mute2"]);
+            assert_eq!(shown(None, Some(5), &theme), ["open1", "open2", "mute2", "drop2"], "with the keyboard");
+            let touch = Theme { touch: true, ..theme.clone() };
+            assert_eq!(shown(None, None, &touch).len(), 6, "nothing hovers on a touch screen");
+        }
     }
 
     #[test]
@@ -551,7 +643,7 @@ mod tests {
         assert!(drag.move_to(82.0));
         assert!(drag.remap(&first, &tick));
         let offset = (14.0, -21.0);
-        let mut ops = draw(&tick, None, None, offset, 4.0, &theme);
+        let mut ops = draw(&tick, None, None, None, offset, 4.0, &theme);
         drag.preview(&tick, &mut ops, offset, &theme);
         assert!(matches!(&ops[1], DrawOp::Fill { rect, .. } if rect.w == 75.0));
         assert!(matches!(&ops[5], DrawOp::Text { text, .. } if text == "1:30"));
@@ -572,6 +664,7 @@ mod tests {
         const VK_Z: u16 = 0x5A;
         let field = |value: &str, submit: Option<&str>| Hit {
             drag: None,
+            quiet: None,
             rect: RectF::new(0.0, 0.0, 200.0, 28.0),
             target: HitTarget::Input {
                 value: value.into(),
@@ -673,7 +766,7 @@ mod tests {
             let mut field = Field::default();
             let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
             field.key(&mut laid, &mut Some(0), 0x41, ctrl, &std::cell::RefCell::default());
-            let mut ops = draw(&laid, None, Some(0), (3.3, 7.7), 5.0, &theme);
+            let mut ops = draw(&laid, None, None, Some(0), (3.3, 7.7), 5.0, &theme);
             let before = ops.len();
             field.draw(&laid, Some(0), &mut ops, (3.3, 7.7), &theme, &FixedMeasure);
             let texts = ops.iter().filter(|op| matches!(op, DrawOp::Text { .. })).count();

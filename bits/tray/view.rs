@@ -199,5 +199,5 @@ fn row(icon: &TrayIcon, index: usize, count: usize) -> Node {
         ],
         gap: Some(2.0),
     };
-    Node::Wrap { children: vec![app, Node::segments(rules), moves], gap: Some(6.0) }
+    Node::quiet(app, Node::Wrap { children: vec![Node::segments(rules), moves], gap: Some(6.0) }, 6.0)
 }

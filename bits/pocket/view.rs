@@ -177,7 +177,7 @@ fn row(id: &str, item: &PocketItem, moves: bool) -> Node {
         });
     }
     let close = Node::icon_sized(glyph::CLOSE, TextSize::Caption, Tone::Muted);
-    Node::Wrap { children: vec![button, Node::button(close, format!("Remove {name}"), remove)], gap: Some(2.0) }
+    Node::quiet(button, Node::button(close, format!("Remove {name}"), remove), 2.0)
 }
 
 fn labelled(icon: char, text: &str, label: &str, action: Action, filled: bool) -> Node {

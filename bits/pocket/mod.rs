@@ -7,7 +7,7 @@ mod view;
 use mochi_core::events::{Event, Need, PocketItem, PocketKind, PocketState};
 use mochi_ui::{Node, glyph};
 
-use crate::bit::{Bit, BitContext, Glance, Kind, Tile};
+use crate::bit::{Art, Bit, BitContext, Glance, Kind, Tile};
 use crate::options::{OptionError, Options};
 
 pub const KIND: Kind = Kind {
@@ -15,7 +15,14 @@ pub const KIND: Kind = Kind {
     summary: "Named pockets for files, text and links dragged or pasted in, to drag or copy out again",
     create,
     sample: || {
-        let item = |id, kind, value: &str, missing| PocketItem { id, kind, value: value.into(), missing, saved: false };
+        let item = |id, kind, value: &str, missing| PocketItem {
+            id,
+            kind,
+            value: value.into(),
+            missing,
+            saved: false,
+            picture: (id == 6).then(|| crate::capture::sample_picture(3, [[70, 110, 200], [30, 40, 80]])),
+        };
         vec![Event::Pocket(PocketState {
             pockets: vec![("Desk".into(), 6), ("Trip".into(), 2)],
             current: 0,
@@ -106,6 +113,11 @@ impl Bit for Pocket {
             1 => "1 item".into(),
             n => format!("{n} items"),
         };
+        let pictures: Vec<_> = self.state.items.iter().filter_map(|item| item.picture.clone()).collect();
+        if !pictures.is_empty() {
+            let art = Art::Pictures(pictures);
+            return vec![Glance::Tile(Tile { line: note, art, ..Tile::new(glyph::POCKET, "Pocket") })];
+        }
         vec![Glance::Tile(Tile {
             note,
             line: newest.unwrap_or("Drop things here").into(),
@@ -324,6 +336,7 @@ mod tests {
                 value: format!("note {id}"),
                 missing: false,
                 saved: false,
+                picture: None,
             })
             .collect();
         let mut bit = with(PocketState { pockets: vec![("Pocket".into(), 13)], items, ..PocketState::default() });

@@ -87,6 +87,8 @@ pub(crate) struct Popover {
     field: controls::Field,
     focus: Option<usize>,
     hover: Option<usize>,
+    /// The row with quiet buttons under the pointer.
+    row: Option<RectF>,
     /// Pointer in screen pixels, so a moving or scrolling popover can hit-test again.
     pointer: Option<(i32, i32)>,
     scroll: f32,
@@ -134,6 +136,7 @@ impl Popover {
             field: controls::Field::default(),
             focus: None,
             hover: None,
+            row: None,
             pointer: None,
             scroll: 0.0,
             anchor,
@@ -221,9 +224,10 @@ impl Popover {
         if sync {
             let origin = self.rect();
             self.hover = self.pointer.and_then(|(x, y)| self.hit_at(x - origin.x, y - origin.y));
+            self.row = self.pointer.and_then(|(x, y)| self.row_at(x - origin.x, y - origin.y));
         }
         let offset = (PAD, PAD - scroll);
-        let mut ops = controls::draw(&self.laid, self.hover, self.focus, offset, radius, theme);
+        let mut ops = controls::draw(&self.laid, self.hover, self.row, self.focus, offset, radius, theme);
         self.field.draw(&self.laid, self.focus, &mut ops, offset, theme, env.painter.measurer());
         if let Some(drag) = &self.slider {
             drag.preview(&self.laid, &mut ops, offset, theme);
@@ -292,6 +296,11 @@ impl Popover {
     fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
         let s = self.scale();
         self.laid.hit_at(x as f32 / s - PAD, y as f32 / s - PAD + self.scroll).map(|(i, _)| i)
+    }
+
+    fn row_at(&self, x: i32, y: i32) -> Option<RectF> {
+        let s = self.scale();
+        self.laid.row_at(x as f32 / s - PAD, y as f32 / s - PAD + self.scroll)
     }
 
     /// The key of control `index` and where it is on screen, when it is an item.
@@ -405,11 +414,11 @@ impl Popover {
                     }
                     return Request::Nothing;
                 }
-                let hover = self.hit_at(x, y);
+                let (hover, row) = (self.hit_at(x, y), self.row_at(x, y));
                 self.window.set_text_cursor(hover.is_some_and(|i| controls::is_input(&self.laid.hits[i])));
-                if hover != self.hover {
+                if hover != self.hover || row != self.row {
                     let before = self.item(self.hover).map(|(key, _)| key);
-                    self.hover = hover;
+                    (self.hover, self.row) = (hover, row);
                     let _ = self.paint(env, theme);
                     let after = self.item(hover);
                     if after.as_ref().map(|(key, _)| key) != before.as_ref() {
@@ -420,7 +429,7 @@ impl Popover {
             }
             WindowEvent::MouseLeave => {
                 self.pointer = None;
-                if self.hover.take().is_some() {
+                if self.hover.take().is_some() | self.row.take().is_some() {
                     let _ = self.paint(env, theme);
                 }
                 Request::Pointer(None)

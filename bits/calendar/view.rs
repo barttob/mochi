@@ -145,7 +145,7 @@ pub fn glance(
 ) -> Node {
     let title = Node::Row {
         children: vec![
-            Node::icon_sized(glyph::CALENDAR, TextSize::Caption, Tone::Accent),
+            Node::icon_sized(glyph::CALENDAR, TextSize::Caption, Tone::Muted),
             lane(
                 CARD - 16.0 - 44.0,
                 Node::text(heading).size(TextSize::Caption).tone(Tone::Muted).bold().max_width(CARD - 60.0).into(),
@@ -238,19 +238,20 @@ fn entry(entry: Entry) -> Node {
         lane(50.0, time, Align::Start),
         lane(place, Node::text(entry.text).max_width(place).into(), Align::Start),
     ];
-    row.extend(entry.button.map(|button| match button {
-        EntryButton::Link(label, url) => Node::Button {
+    match entry.button {
+        Some(EntryButton::Remove(id)) => {
+            let remove = Action::Command(Invocation::with_arg("reminders.remove", id.to_string()));
+            let remove = Node::icon_button(glyph::CLOSE, "Remove reminder", remove);
+            return Node::quiet(Node::Wrap { children: row, gap: Some(8.0) }, remove, 8.0);
+        }
+        Some(EntryButton::Link(label, url)) => row.push(Node::Button {
             content: Box::new(Node::text(label).bold().into()),
             label: label.into(),
             action: Action::Open(url),
             filled: true,
             on: None,
-        },
-        EntryButton::Remove(id) => Node::icon_button(
-            glyph::CLOSE,
-            "Remove reminder",
-            Action::Command(Invocation::with_arg("reminders.remove", id.to_string())),
-        ),
-    }));
+        }),
+        None => {}
+    }
     Node::Wrap { children: row, gap: Some(8.0) }
 }

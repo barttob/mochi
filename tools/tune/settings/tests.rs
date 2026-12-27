@@ -1,6 +1,6 @@
 //! Tune's window, tested without one: changes on files in a temporary folder, and every section laid out.
 
-use mochi_ui::Font;
+use mochi_ui::{DrawOp, Font, RectF};
 
 use super::*;
 use crate::TUNE;
@@ -632,6 +632,34 @@ fn a_colour_can_be_pressed_on_its_picture_and_its_name() {
             assert_eq!(laid.hit_at(rect.x + rect.w / 2.0, y).unwrap().0, i);
         }
     }
+}
+
+#[test]
+fn each_flavour_shows_a_desktop_with_what_it_changes() {
+    let text = "[flavours.dusk]\n[flavours.dusk.glaze]\ncolour = \"#402060\"\n[flavours.dusk.bar]\nedge = \"bottom\"\n";
+    let mut s = on_file("desks", text);
+    s.section = Section::Flavours;
+    let laid = s.lay();
+    let picture = |name: &str| {
+        let i = find(&laid, &format!("Flavour: {name}")).unwrap();
+        assert_eq!(laid.hits[i].on, Some(name == "Mochi"));
+        let card = laid.hits[i].rect;
+        let inside =
+            |r: RectF| r.x >= card.x && r.y >= card.y && r.right() <= card.right() && r.bottom() <= card.bottom();
+        let fills = laid.ops.iter().filter_map(|op| match op {
+            DrawOp::Fill { rect, colour, .. } if inside(*rect) => Some((rect.offset(-card.x, -card.y), *colour)),
+            _ => None,
+        });
+        (card, fills.collect::<Vec<_>>())
+    };
+    let (mochi, kuro, dusk) = (picture("Mochi"), picture("Kuro"), picture("Dusk"));
+    assert_eq!((mochi.0.w, mochi.0.h), (kuro.0.w, kuro.0.h));
+    let black = |(card, fills): &(RectF, Vec<(RectF, Rgba)>)| {
+        let blob = fills.iter().find(|(rect, colour)| *colour == Rgba::rgb(0, 0, 0) && rect.w < card.w / 2.0);
+        blob.expect("the Blob").0
+    };
+    assert!(black(&mochi).y > black(&kuro).y, "a pill floats, a notch hangs from the edge");
+    assert!(black(&dusk).y > dusk.0.h / 3.0, "the Bar and the Blob are at the bottom");
 }
 
 /// Settings with something in every list, for the longest look of each section.

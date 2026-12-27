@@ -137,6 +137,8 @@ struct Inner {
     pointer_inside: bool,
     viewport: Viewport,
     hover: Option<usize>,
+    /// The row with quiet buttons under the pointer.
+    row: Option<RectF>,
     focus: Option<usize>,
     drawn: Option<Drawn>,
     start: Instant,
@@ -185,6 +187,7 @@ impl Blob {
                 pointer_inside: false,
                 viewport: Viewport::default(),
                 hover: None,
+                row: None,
                 focus: None,
                 drawn: None,
                 start: Instant::now(),
@@ -437,7 +440,7 @@ impl Inner {
 
     /// A drag out has ended: the pointer has left for the drop, so a Blob opened by hover closes.
     fn dragged(&mut self) {
-        self.hover = None;
+        (self.hover, self.row) = (None, None);
         if self.open && self.by_hover {
             self.close(false);
         } else {
@@ -874,6 +877,7 @@ impl Inner {
         self.hover = self
             .hover
             .filter(|&i| !fade && self.laid.hits.get(i).zip(laid.hits.get(i)).is_some_and(|(a, b)| a.rect == b.rect));
+        self.row = self.row.filter(|row| !fade && laid.rows().any(|new| new == *row));
         self.press = self.press.filter(|&(i, ..)| {
             !fade && self.laid.hits.get(i).zip(laid.hits.get(i)).is_some_and(|(a, b)| a.drag == b.drag)
         });
@@ -972,7 +976,7 @@ impl Inner {
     fn ops(&self, mode: Mode) -> Vec<DrawOp> {
         let offset = (self.offset.0, self.offset.1 - self.viewport.top);
         let radius = (self.theme.radius * 0.6).round();
-        let mut ops = controls::draw(&self.laid, self.hover, self.focus, offset, radius, &self.theme);
+        let mut ops = controls::draw(&self.laid, self.hover, self.row, self.focus, offset, radius, &self.theme);
         self.field.draw(&self.laid, self.focus, &mut ops, offset, &self.theme, self.painter.measurer());
         if let Some(drag) = &self.slider {
             drag.preview(&self.laid, &mut ops, offset, &self.theme);
@@ -1010,6 +1014,7 @@ impl Inner {
         if self.viewport.scroll(by) {
             self.press = None;
             self.hover = pointer.and_then(|(x, y)| self.hit_at(x, y));
+            self.row = pointer.and_then(|(x, y)| self.row_at(x, y));
             self.focus = self.focus.filter(|&i| {
                 let rect = self.laid.hits[i].rect;
                 rect.y >= self.viewport.top && rect.bottom() <= self.viewport.top + self.viewport.height
@@ -1035,6 +1040,17 @@ impl Inner {
     }
 
     fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
+        let (x, y) = self.in_content(x, y)?;
+        self.laid.hit_at(x, y).map(|(i, _)| i)
+    }
+
+    fn row_at(&self, x: i32, y: i32) -> Option<RectF> {
+        let (x, y) = self.in_content(x, y)?;
+        self.laid.row_at(x, y)
+    }
+
+    /// Window pixels (`x`, `y`) in the content's DIPs; None beside the Blob.
+    fn in_content(&self, x: i32, y: i32) -> Option<(f32, f32)> {
         let island = self.island.as_ref()?;
         let s = island.placement.scale;
         let rect = island.boxed;
@@ -1043,7 +1059,7 @@ impl Inner {
         }
         let x = (x - rect.x) as f32 / s - self.offset.0;
         let y = (y - rect.y) as f32 / s - self.offset.1 + self.viewport.top;
-        self.laid.hit_at(x, y).map(|(i, _)| i)
+        Some((x, y))
     }
 
     /// The entry whose look shows the items: the open tab's Bit, or the Bit shown at rest, also beside activities.
@@ -1194,7 +1210,7 @@ impl Inner {
             }
             WindowEvent::MouseMove { x, y } => {
                 window.kill_timer(LEAVE_TIMER);
-                let hover = self.hit_at(x, y);
+                let (hover, row) = (self.hit_at(x, y), self.row_at(x, y));
                 window.set_text_cursor(self.open && hover.is_some_and(|i| controls::is_input(&self.laid.hits[i])));
                 let over = self.is_over(x, y);
                 let crossed = std::mem::replace(&mut self.pointer_inside, over) != over;
@@ -1202,15 +1218,16 @@ impl Inner {
                 self.revealed |= hidden_style;
                 if reveal {
                     self.refresh();
-                } else if hover != self.hover || (crossed && !self.open) {
-                    self.hover = hover;
+                } else if hover != self.hover || row != self.row || (crossed && !self.open) {
+                    (self.hover, self.row) = (hover, row);
                     self.refresh();
                     self.repaint();
                 }
             }
             WindowEvent::Hover { .. } if open_on_hover && !self.open && self.pointer_inside => self.open_at(None, true),
             WindowEvent::MouseLeave => {
-                let hovered = self.hover.take().is_some() || (self.pointer_inside && !self.open);
+                let pointed = self.hover.take().is_some() | self.row.take().is_some();
+                let hovered = pointed || (self.pointer_inside && !self.open);
                 self.pointer_inside = false;
                 self.press = None;
                 if self.open && self.by_hover {

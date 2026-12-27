@@ -9,7 +9,7 @@ use mochi_core::events::{Event, Need};
 use mochi_core::time::{FOCUS_LENGTHS, LocalTime};
 use mochi_ui::{Node, glyph};
 
-use crate::bit::{Activity, Bit, BitContext, Glance, Kind, Level, Tile};
+use crate::bit::{Activity, Art, Bit, BitContext, Glance, Kind, Level, Tile};
 use crate::options::{OptionError, Options};
 use logic::{Focus, Lengths, Phase, Stopwatch, Timer};
 
@@ -201,23 +201,32 @@ impl Bit for Timers {
     }
 
     fn glance(&self) -> Vec<Glance> {
-        let tile = |icon, title: &str, line: Option<String>, otherwise: &str| {
+        let tile = |icon, title: &str, line: Option<String>, otherwise: &str, left: f32| {
             let idle = line.is_none();
-            Glance::Tile(Tile { line: line.unwrap_or_else(|| otherwise.into()), idle, ..Tile::new(icon, title) })
+            let line = line.unwrap_or_else(|| otherwise.into());
+            Glance::Tile(Tile { line, idle, art: Art::Ring(left), ..Tile::new(icon, title) })
         };
+        let share = |left: i64, whole: i64| left as f32 / whole.max(1) as f32;
         let now = self.now();
+        let timer_left = self.timer.left(now).zip(self.timer.total()).map_or(0.0, |(left, total)| share(left, total));
         let timer = self.timer.left(now).map(|left| {
             let paused = if self.timer.paused() { " · paused" } else { "" };
             format!("{}{paused}", logic::clock(left))
         });
-        let focus = self.focus.as_ref().map(|focus| self.focus_labels(focus).0);
+        let focus = self.focus.as_ref().map(|focus| {
+            let label = self.focus_labels(focus).0;
+            // The card's name says it already.
+            label.strip_prefix("Focus ").map(str::to_owned).unwrap_or(label)
+        });
+        let focus_left =
+            self.focus.map_or(0.0, |focus| share(focus.left(now, &self.series), focus.phase.length(&self.series)));
         // The stopwatch takes the place of a timer that is not set, so there are always two.
         let first = if timer.is_none() && !self.stopwatch.idle() {
-            tile(glyph::STOPWATCH, "Stopwatch", Some(logic::clock(self.stopwatch.elapsed(now))), "")
+            tile(glyph::STOPWATCH, "Stopwatch", Some(logic::clock(self.stopwatch.elapsed(now))), "", 0.0)
         } else {
-            tile(glyph::CLOCK, "Timer", timer, "Start one")
+            tile(glyph::CLOCK, "Timer", timer, "Start one", timer_left)
         };
-        vec![first, tile(glyph::BELL_OFF, "Focus", focus, "Start a session")]
+        vec![first, tile(glyph::BELL_OFF, "Focus", focus, "Start a session", focus_left)]
     }
 
     fn focusing(&self) -> bool {

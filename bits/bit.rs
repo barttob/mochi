@@ -2,7 +2,7 @@
 //! it shows in the Blob while something runs or happens.
 
 use mochi_core::command::Action;
-use mochi_core::events::{Event, Need};
+use mochi_core::events::{Event, Need, Picture};
 use mochi_core::time::LocaleNames;
 use mochi_ui::Node;
 
@@ -64,6 +64,8 @@ pub enum Glance {
     Tile(Tile),
     /// A card of the Bit's own, as wide as the tab.
     Wide(Node),
+    /// Such a card while there are few small ones, else the tile: for one that takes much of the tab's height.
+    Tall(Node, Tile),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,11 +77,23 @@ pub struct Tile {
     pub line: String,
     /// `line` says that nothing is going on.
     pub idle: bool,
+    pub art: Art,
+}
+
+/// What a tile shows beside its words, where there is room.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Art {
+    #[default]
+    None,
+    /// The tile's icon in a ring filled this far (0 to 1).
+    Ring(f32),
+    /// The first two of these.
+    Pictures(Vec<Picture>),
 }
 
 impl Tile {
     pub fn new(icon: char, title: &str) -> Self {
-        Self { icon, title: title.into(), note: String::new(), line: String::new(), idle: false }
+        Self { icon, title: title.into(), note: String::new(), line: String::new(), idle: false, art: Art::None }
     }
 }
 

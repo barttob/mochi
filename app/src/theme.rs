@@ -2,6 +2,7 @@
 
 use mochi_core::config::{BlobSurface, Config, GlazeConfig, Surface, parse_hex};
 use mochi_glaze::{Material, Palette, Rgba, Scheme, Theme};
+use mochi_windows::system;
 
 /// The colours Windows offers, read on the interface thread (dark mode, accent) or a helper thread (wallpaper).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +52,11 @@ pub fn theme(glaze: &GlazeConfig, system: &SystemColours, animations: bool) -> T
         motion: glaze.motion && animations,
         ..Theme::default()
     }
+}
+
+/// `theme` with what Windows says now about animations and touch.
+pub fn current(glaze: &GlazeConfig, colours: &SystemColours) -> Theme {
+    Theme { touch: system::touch_screen(), ..theme(glaze, colours, system::animations_enabled()) }
 }
 
 /// The Blob's theme: plain black or the shell's own, then `[glaze.blob]` over it.

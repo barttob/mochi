@@ -66,6 +66,8 @@ pub(crate) struct Peek {
     panel: Option<(Panel, Fill)>,
     laid: Laid,
     hover: Option<usize>,
+    /// The row with quiet buttons under the pointer.
+    row: Option<RectF>,
     previews: Previews,
     scale: f32,
     /// Last pointer position in screen pixels while over the peek.
@@ -87,6 +89,7 @@ impl Peek {
             panel: None,
             laid: Laid::default(),
             hover: None,
+            row: None,
             previews: Previews::default(),
             scale: 1.0,
             pointer: None,
@@ -124,6 +127,7 @@ impl Peek {
             self.window.set_rect(rect)?;
         }
         self.hover = self.pointer.and_then(|(x, y)| self.hit_at(x - rect.x, y - rect.y));
+        self.row = self.pointer.and_then(|(x, y)| self.row_at(x - rect.x, y - rect.y));
         // Moving straight to another Bit can change glass without changing the peek's size.
         let fill = Fill::panel(theme, monitor.scale());
         if resized || self.panel.as_ref().is_none_or(|(_, old)| *old != fill) {
@@ -157,7 +161,7 @@ impl Peek {
         let bounds = RectF::new(0.0, 0.0, w as f32 / s, h as f32 / s);
         let radius = (theme.radius * 0.6).round();
         let mut ops = DrawOp::wash(bounds, (theme.radius * 0.8).round(), theme);
-        ops.extend(controls::draw(&self.laid, self.hover, None, (PAD, PAD), radius, theme));
+        ops.extend(controls::draw(&self.laid, self.hover, self.row, None, (PAD, PAD), radius, theme));
         ops.extend(DrawOp::border(bounds, (theme.radius * 0.8).round(), theme));
         env.painter.draw(&self.surface, &ops, s)?;
         if sync_previews {
@@ -184,21 +188,26 @@ impl Peek {
         self.laid.hit_at(x as f32 / s - PAD, y as f32 / s - PAD).map(|(i, _)| i)
     }
 
+    fn row_at(&self, x: i32, y: i32) -> Option<RectF> {
+        let s = self.scale;
+        self.laid.row_at(x as f32 / s - PAD, y as f32 / s - PAD)
+    }
+
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
         match event {
             WindowEvent::MouseMove { x, y } => {
                 let origin = self.window.rect();
                 let entered = self.pointer.replace((origin.x + x, origin.y + y)).is_none();
-                let hover = self.hit_at(x, y);
-                if hover != self.hover {
-                    self.hover = hover;
+                let (hover, row) = (self.hit_at(x, y), self.row_at(x, y));
+                if hover != self.hover || row != self.row {
+                    (self.hover, self.row) = (hover, row);
                     let _ = self.paint(env, theme, false);
                 }
                 if entered { Request::Inside } else { Request::Nothing }
             }
             WindowEvent::MouseLeave => {
                 self.pointer = None;
-                if self.hover.take().is_some() {
+                if self.hover.take().is_some() | self.row.take().is_some() {
                     let _ = self.paint(env, theme, false);
                 }
                 Request::Left

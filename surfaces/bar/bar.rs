@@ -1345,6 +1345,10 @@ fn fit_op(mut op: DrawOp, factor: f32) -> DrawOp {
             *radius *= factor;
             rect
         }
+        DrawOp::Ring { rect, width, .. } => {
+            *width *= factor;
+            rect
+        }
         DrawOp::AppIcon { rect, .. }
         | DrawOp::Mark { rect, .. }
         | DrawOp::Thumbnail { rect, .. }
