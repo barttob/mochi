@@ -110,6 +110,10 @@ program in any language, which runs fenced in and only once you have seen what i
 
 Mochi installs for your user only and needs no administrator rights.
 
+**Want Mochi Files and Mochi Tiles too?** The [Mochi Suite installer](https://github.com/barttob/mochi-suite#install) installs
+whichever of the three you choose, all at once:
+[`MochiSuiteSetup.exe`](https://github.com/barttob/mochi-suite/releases/latest/download/MochiSuiteSetup.exe).
+
 **Update:** open **Tune → General** and click **Check for updates**. Updates are signed with Mochi's own key, and install
 only after you click.
 
