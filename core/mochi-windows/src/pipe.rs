@@ -97,6 +97,9 @@ pub fn send(line: &str, timeout: Duration) -> Result<String, String> {
     send_to(&name(), line, timeout)
 }
 
+/// What `send` and `send_to` say when nobody serves the pipe.
+pub const NOT_RUNNING: &str = "Mochi is not running";
+
 /// Sends `line` to the server of pipe `name` and returns its reply line, giving up after `timeout`.
 pub fn send_to(name: &str, line: &str, timeout: Duration) -> Result<String, String> {
     let deadline = Instant::now() + timeout;
@@ -110,7 +113,7 @@ pub fn send_to(name: &str, line: &str, timeout: Duration) -> Result<String, Stri
         match opened {
             // SAFETY: CreateFileW succeeded, so the handle is open and owned by nobody else.
             Ok(handle) => break unsafe { OwnedHandle::from_raw_handle(handle.0) },
-            Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => return Err("Mochi is not running".into()),
+            Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => return Err(NOT_RUNNING.into()),
             // Busy with another client: wait for it to finish.
             Err(e) if e.code() == ERROR_PIPE_BUSY.to_hresult() => {
                 if left() == 0 || !unsafe { WaitNamedPipeW(&wide, left().max(1)) }.as_bool() {

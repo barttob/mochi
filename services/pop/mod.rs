@@ -290,18 +290,18 @@ impl State {
         self.sink.send(Event::Pop(PopResults { seq: last.seq, items, searching: last.searching }));
     }
 
-    /// The open windows, front to back, without Mochi's own, and the processes.
+    /// The open windows, front to back, without Mochi's own, and the processes. Those that Mochi Tiles hides are open too.
     fn refresh_windows(&mut self) {
         self.index.processes = process::list();
         self.index.processes.sort_by_key(|p| p.name.to_lowercase());
         let programs: HashMap<u32, &str> = self.index.processes.iter().map(|p| (p.pid, p.name.as_str())).collect();
-        self.index.windows = toplevel::app_windows()
+        self.index.windows = tasks::switch_windows(None)
             .into_iter()
-            .filter(|window| !tasks::is_mochi(window.id))
             .map(|window| OpenWindow {
                 id: window.id.raw(),
-                program: programs.get(&window.pid).copied().unwrap_or_default().to_string(),
+                program: programs.get(&toplevel::pid_of(window.id)).copied().unwrap_or_default().to_string(),
                 title: window.title,
+                workspace: window.workspace,
             })
             .collect();
     }

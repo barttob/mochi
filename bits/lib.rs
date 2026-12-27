@@ -34,6 +34,7 @@ pub mod tray;
 pub mod wallpapers;
 pub mod weather;
 pub mod window;
+pub mod workspaces;
 pub mod world;
 
 pub use bit::{Activity, Bit, BitContext, Click, Glance, Kind, Level, Response, Tile, catch_up};
@@ -99,6 +100,7 @@ pub const KINDS: &[Kind] = &[
     launcher::KIND,
     pings::KIND,
     desktops::KIND,
+    workspaces::KIND,
     keyboard::KIND,
     snap::KIND,
 ];

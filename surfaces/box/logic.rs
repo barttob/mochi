@@ -530,7 +530,7 @@ impl State {
                     add("Run as administrator", Do::Run(command("shell.admin", &look.target)));
                 }
                 if let Some(path) = app.map_or(Some(key), |app| app.path.as_ref()) {
-                    add("Show in File Explorer", Do::Run(command("shell.reveal", path)));
+                    add("Open file location", Do::Run(command("shell.reveal", path)));
                 }
                 if !self.pins.contains(key) {
                     add("Pin to Box", Do::Edit(PinEdit::Pin(key.clone())));
@@ -571,7 +571,7 @@ impl State {
             }
             Id::Recent(path) => {
                 add("Open", Do::Run(command("shell.launch", path)));
-                add("Show in File Explorer", Do::Run(command("shell.reveal", path)));
+                add("Open file location", Do::Run(command("shell.reveal", path)));
                 if self.pins.contains(path) {
                     add("Unpin from Box", Do::Edit(PinEdit::Unpin(path.clone())));
                 } else {

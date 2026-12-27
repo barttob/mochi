@@ -866,6 +866,7 @@ impl Controller {
             "desktops.previous" => desktops::step(-1),
             "desktops.new" => desktops::add(),
             "desktops.close" => desktops::close(),
+            "tiles.run" => tiles::run(text.ok_or("needs a command of Mochi Tiles")?),
             "keyboard.next" | "keyboard.previous" | "keyboard.use" => {
                 let id = if name == "keyboard.use" {
                     text.and_then(parse_id).ok_or("needs a keyboard layout's handle, such as 04090409")?

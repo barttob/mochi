@@ -26,6 +26,7 @@ pub mod pop;
 pub mod profile;
 pub mod snap;
 pub mod taskbar;
+pub mod tiles;
 pub mod time;
 pub mod todo;
 pub mod when;

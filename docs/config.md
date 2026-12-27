@@ -235,7 +235,7 @@ The chosen window and the one under the pointer also show pin, minimise and clos
 their icon in place of a live preview; windows of another desktop say so. `flip.close` closes Flip.
 
 With Mochi Tiles, the windows on its hidden workspaces are listed too, with the workspace's name, here as well as in
-Spread and on the taskbar. Switching to one shows its workspace.
+Spread, on the taskbar and in Pop. Switching to one shows its workspace.
 
 Windows keeps Alt+Tab for itself in some places, and then its own switcher shows: while a program running as
 administrator is in front (its keys never reach Mochi), while a game runs in Direct3D's exclusive fullscreen,
@@ -1238,6 +1238,18 @@ opens = "box"
 
 A dot per virtual desktop, a longer one for the desktop shown. Click a dot to show its desktop, or the longer one to
 open Spread; a middle click adds a desktop, and the wheel goes to the next one. No options.
+
+### workspaces
+
+The workspaces of [Mochi Tiles](https://github.com/barttob/mochi-tiles), the tiling window manager beside Mochi. The one in
+use is marked, those other screens show are bold, and one with a window that asks for attention stands out. Click a
+workspace to go there, or the one in use for a picture of all of them; the wheel goes to the next one on the screen in use,
+and resting on one says what is on it. Without Mochi Tiles the Bit is a grey icon. No options. Not on by default: add
+`"workspaces"` to a Bar zone, or switch it on in Tune. If you had `[bit.workspaces]` with `type = "custom"` for this, delete
+that table.
+
+`tiles.run <command>` has Mochi Tiles do any of its commands from a shortcut or a click: `tiles.run workspace.show 2`,
+`tiles.run window.float`. `mochi-tiles commands` lists them.
 
 ### keyboard
 

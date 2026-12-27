@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use mochi_core::command::Invocation;
 use mochi_core::poke::{self, Request};
+use mochi_core::tiles::Tiles;
 use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::System::DataExchange::{GlobalAddAtomW, GlobalDeleteAtom, GlobalGetAtomNameW};
 use windows::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW, SW_SHOWNA, SetPropW, ShowWindowAsync};
@@ -88,6 +89,29 @@ pub fn show(id: WindowId) -> bool {
     std::thread::Builder::new().name("mochi-tiles".into()).spawn(ask).is_ok()
 }
 
+/// Has Mochi Tiles do one of its own commands, such as `workspace.show 2`, without waiting for it. What goes wrong is
+/// logged.
+pub fn run(command: &str) {
+    let request = Request::Run(Invocation::parse(command));
+    // While Mochi may choose the window in front, it lets Tiles do so.
+    toplevel::hand_on_front();
+    let run = move || {
+        if let Err(problem) = send(&pipe_name(), &request) {
+            eprintln!("mochi: Mochi Tiles, {request}: {problem}");
+        }
+    };
+    let _ = std::thread::Builder::new().name("mochi-tiles".into()).spawn(run);
+}
+
+/// What Mochi Tiles has on its workspaces; None when it does not run. Waits for it, half a second at most.
+pub fn state() -> Result<Option<Tiles>, String> {
+    match pipe::send_to(&pipe_name(), "state", PATIENCE) {
+        Ok(answer) => poke::read_reply(&answer).map(|answer| Some(Tiles::read(&answer))),
+        Err(problem) if problem == pipe::NOT_RUNNING => Ok(None),
+        Err(problem) => Err(problem),
+    }
+}
+
 /// Mochi Tiles' pipe in this Windows session, which answers as Mochi's own does (`mochi_core::poke`).
 pub fn pipe_name() -> String {
     pipe::name().replace("MochiShell", "MochiTiles")
@@ -95,6 +119,10 @@ pub fn pipe_name() -> String {
 
 fn ask(pipe: &str, id: WindowId) -> Result<(), String> {
     let request = Request::Run(Invocation::with_arg("window.focus", id.raw().to_string()));
+    send(pipe, &request)
+}
+
+fn send(pipe: &str, request: &Request) -> Result<(), String> {
     // The pipe's own words are about Mochi.
     let reply = pipe::send_to(pipe, &request.to_string(), PATIENCE).map_err(|_| "it does not answer")?;
     poke::read_reply(&reply).map(drop)

@@ -40,6 +40,7 @@ pub mod store;
 mod system;
 mod tasks;
 mod thumbs;
+mod tiles;
 mod todos;
 mod tray;
 mod wallpapers;
@@ -182,6 +183,7 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Flip(settings) => Box::new(flip::start(*settings, sink)),
         Need::Box(settings) => Box::new(r#box::start(*settings, sink)),
         Need::Desktops => Box::new(desktops::start(sink)),
+        Need::Tiles => Box::new(tiles::start(sink)),
         Need::Layouts => Box::new(layouts::start(sink)),
         Need::Spread(settings) => Box::new(spread::start(*settings, sink)),
         Need::Snap(settings) => Box::new(snap::start(settings.clone(), sink)),

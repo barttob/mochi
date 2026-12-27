@@ -58,7 +58,7 @@ A change is finished when all of these are true:
 
 ### Set up
 - [x] Create the workspace: `app`, `mochi-core`, `mochi-windows`, `mochi-glaze`, `mochi-ui`
-- [ ] Run formatting, lints, tests and a release build on GitHub for every push (`.github/workflows/ci.yml` written; the repository has no GitHub remote yet)
+- [x] Run formatting, lints, tests and a release build on GitHub for every push (`.github/workflows/ci.yml`)
 - [x] Write `scripts/measure.ps1` for memory, processor use, program size and start time
 - [x] Start `docs/footprint.md` (measurements) and `docs/decisions/` (choices and reasons)
 
@@ -264,6 +264,7 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 ### 3. Spread
 - [x] All windows at once, with search
 - [x] Virtual desktops along one edge, and the Desktops Bit
+- [ ] The workspaces of Mochi Tiles on the Bar, in Flip, Spread and Pop (workspaces Bit; see decision 0042; two screens not yet checked)
 - [x] Experimental: drag windows between desktops (off by default, checked on Windows build 26300 only, see
   `docs/decisions/0025-spread.md`)
 

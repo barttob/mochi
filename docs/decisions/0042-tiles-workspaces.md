@@ -13,6 +13,12 @@ looked like windows that are gone: Flip, Spread and the taskbar leave out what i
 - **A mark counts only while the window is cloaked or not visible.** One left on a window in sight means nothing.
 - **Flip, Spread and the taskbar list marked windows**; Flip and Spread name the workspace. Snap leaves them alone, both when
   it saves a set of windows and when it puts one back: their places are Tiles' business.
+- **Pop finds them too**, with the workspace in the second line.
+- **The Workspaces Bit asks Tiles for `state`** on the same pipe, from its service's thread. When to ask, it hears from Tiles'
+  `status.json`, which is written whenever a workspace changes and emptied when Tiles ends, also after a crash. The text in
+  that file is for the custom Bit people had before; the answer has names, screens and programs of their own.
+- **`tiles.run <command>` has Tiles do one of its commands**, checked by Tiles and not here, so new ones need no new Mochi.
+  Nobody waits for the answer: a refusal is in the log only.
 - **Switching to one asks Tiles**, which knows how it hid the window: `run window.focus <id>` on the pipe
   `\\.\pipe\MochiTiles-<session>`, answered with `ok` or `error: <reason>` as on Mochi's own (0036). A short-lived thread
   waits for the answer, at most half a second. Before asking, Mochi allows other programs to choose the window in front.
@@ -39,10 +45,7 @@ looked like windows that are gone: Flip, Spread and the taskbar leave out what i
 
 ## Limits
 
-- Mochi Tiles does not hide windows yet. This was tried with a stand-in: one process that marks and hides (`SW_HIDE`)
-  another's window and serves the pipe, and a third that lists and switches. The window was in front 6 ms after the switch.
-  Cloaking was tried only with a test's own window.
 - A program that hides its own window (to the tray) while its workspace is hidden stays listed until Tiles takes the
   mark off.
-- Pop does not find windows on hidden workspaces.
+- The Workspaces Bit says what is on a workspace as it was when the pointer came to rest on it.
 - A preview of a window that is hidden rather than cloaked may be empty. Cloaked ones have one.

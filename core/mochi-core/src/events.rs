@@ -1165,6 +1165,8 @@ pub enum Need {
     Box(BoxSettings),
     /// `Event::Desktops` at start and whenever a virtual desktop is added, removed, renamed or shown.
     Desktops,
+    /// `Event::Tiles` at start and whenever a workspace of Mochi Tiles changes, or it starts or ends; `Refresh` asks it.
+    Tiles,
     /// `Event::Layouts` at start and whenever another keyboard layout is typed with, or one is added or removed.
     Layouts,
     /// `Event::Spread` for each `ServiceCommand::SpreadList`, and the command `spread.open` for Win+Tab.
@@ -1450,6 +1452,8 @@ pub enum Event {
     /// What Box shows; kept by Box itself.
     Box(BoxNews),
     Desktops(crate::desktops::Desktops),
+    /// The workspaces of Mochi Tiles; None when it does not run.
+    Tiles(Option<crate::tiles::Tiles>),
     Layouts(crate::layouts::Layouts),
     /// What Spread shows; an answer, not state.
     Spread(SpreadNews),
@@ -1497,6 +1501,7 @@ impl Event {
             Event::Pings(_) => "pings".into(),
             Event::Focus(_) => "focus".into(),
             Event::Desktops(_) => "desktops".into(),
+            Event::Tiles(_) => "tiles".into(),
             Event::Layouts(_) => "layouts".into(),
             Event::Workspaces(_) => "workspaces".into(),
             Event::Mod(state) => format!("mod:{}", state.bit),

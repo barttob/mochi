@@ -51,6 +51,8 @@ pub(crate) struct OpenWindow {
     pub title: String,
     /// Its program's file name, e.g. `Code.exe`.
     pub program: String,
+    /// The workspace Mochi Tiles hides it with.
+    pub workspace: Option<String>,
 }
 
 /// Where a result's own icon comes from; the service fetches it for the results on show.
@@ -334,7 +336,11 @@ impl Index {
                     action("Close", command("window.close", &id)),
                     action("Minimise", command("window.minimise", &id)),
                 ];
-                let item = item(String::new(), PopKind::Window, &window.title, &window.program, actions);
+                let subtitle = match &window.workspace {
+                    Some(name) => format!("{} · workspace {name}", window.program),
+                    None => window.program.clone(),
+                };
+                let item = item(String::new(), PopKind::Window, &window.title, subtitle, actions);
                 add(&mut out, item, Some(IconSource::Window(window.id)), found);
             }
         }
@@ -773,7 +779,12 @@ mod tests {
                     page("https://github.com/barttob/mochi", "Mochi on GitHub", 9),
                 ],
             },
-            windows: vec![OpenWindow { id: 42, title: "notes.txt - Notepad".into(), program: "notepad.exe".into() }],
+            windows: vec![OpenWindow {
+                id: 42,
+                title: "notes.txt - Notepad".into(),
+                program: "notepad.exe".into(),
+                workspace: Some("mail".into()),
+            }],
             processes: vec![ProcessInfo { pid: 7, name: "notepad.exe".into() }],
         }
     }
@@ -908,6 +919,7 @@ mod tests {
         let found = search(&index, "@note", &picks);
         assert_eq!(titles(&found), ["notes.txt - Notepad"]);
         assert_eq!(found[0].item.actions[0].action, command("window.focus", "42"));
+        assert_eq!(found[0].item.subtitle, "notepad.exe · workspace mail");
         assert!(search(&index, "notepad", &picks).iter().all(|c| c.item.kind != PopKind::Process));
         let found = search(&index, "!notepad", &picks);
         assert_eq!(found[0].item.actions[0].action, command("process.end", "7"));

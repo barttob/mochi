@@ -258,6 +258,11 @@ pub(crate) fn class(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buffer[..len])
 }
 
+/// The process a window belongs to; 0 when it is gone.
+pub fn pid_of(id: WindowId) -> u32 {
+    pid(id.hwnd())
+}
+
 pub(crate) fn pid(hwnd: HWND) -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
