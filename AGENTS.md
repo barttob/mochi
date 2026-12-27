@@ -71,7 +71,6 @@ config watch, command pipe ───────────────▶     
 |`tools/fresh/`|`install.rs` (per-user install, Run value, uninstall), `update.rs` (signed manifest, download checks), `crash.rs` (reports, issue URL), `release.rs` (key and signing), `identity.rs` (identity package: manifest, .msix writer, register and remove)|
 |`examples/mods/`|The three example Mods: `tally` (Rust, a workspace member), `builds` (Node), `words` (Python)|
 |`assets/`|`make.py` draws the logo and icon (`brand/`), makes the embedded fonts (`fonts/`) and prints `Mark::Mochi`; run it with `uv run assets/make.py`, never edit its output. `screenshots.py` makes the README's pictures the same way|
-|`site/`|The website (decision 0035): one static page, published to GitHub Pages by a push to `dev`. Describe only released features. `uv run assets/site.py` makes its `pictures/` and `fonts/`|
 |`scripts/`, `docs/`|`measure.ps1`, `uiaccess.ps1`, `version.ps1` (the next release's version), `release.ps1` (release build, manifest, signature); `config.md` (every option), `privacy.md` (everything that goes online or is stored), `footprint.md`, `decisions/`, `screenshots/` (README images, made by `assets/screenshots.py` from `mochi render --scale 150`)|
 
 ## Development Commands
@@ -106,7 +105,7 @@ scripts/measure.ps1 -MemoryBudgetMB 45 [-Record]
 
 Only one shell runs per session (the command pipe refuses a second one). CI (`.github/workflows/ci.yml`) runs fmt, clippy, tests, a release build and a 10 MB size check.
 
-**Branches and releases (decision 0034).** Work on `dev`, never on `main`. Every push to `main` that passes CI is published as the next version (0.1.0, 0.1.1 …, chosen by `scripts/version.ps1` from Cargo.toml and the tags), so merge `dev` into `main` only when the user asks for a release. Commit subjects become the release notes: write them for users, and start one with `Internal: ` when users would not notice the change (tests, CI, the website, a new series), which leaves it out. A new series starts by setting Cargo.toml's version, e.g. `0.2.0`. A push to `dev` publishes a preview installer.
+**Branches and releases (decision 0034).** Work on `dev`, never on `main`. Every push to `main` that passes CI is published as the next version (0.1.0, 0.1.1 …, chosen by `scripts/version.ps1` from Cargo.toml and the tags), so merge `dev` into `main` only when the user asks for a release. Commit subjects become the release notes: write them for users, and start one with `Internal: ` when users would not notice the change (tests, CI, the website, a new series), which leaves it out. A new series starts by setting Cargo.toml's version, e.g. `0.2.0`. A push to `dev` publishes a preview installer. The website is on the branch `website` (decision 0035), which has only the page and its README; a push to it publishes the page. Never merge it with the others, and push only what the latest release has.
 
 ## Code Conventions & Common Patterns
 

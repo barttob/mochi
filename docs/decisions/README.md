@@ -39,7 +39,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0032](0032-tune-options.md) | Tune drawn from one list of every option, checked against the parser and the template | Accepted, amends 0020 |
 | [0033](0033-brand.md) | Mochi's character as logo and icon, Nunito Sans and Fredoka inside the program | Accepted, amends 0021 |
 | [0034](0034-releases.md) | Work on `dev`; every merge to `main` is built, signed and published by GitHub as the next version | Accepted, amends 0014 |
-| [0035](0035-website.md) | The website is one static page in `site/`, published to GitHub Pages from `dev` | Accepted |
+| [0035](0035-website.md) | The website is one static page on a branch of its own, `website`, published from there to GitHub Pages | Accepted |
 | [0036](0036-poke.md) | Poke: every command from a terminal, answered with what came of it, for the signed-in user only | Accepted, amends 0009 |
 | [0037](0037-notes-capture-wallpapers-mirror.md) | Notes as text files, screenshots, wallpapers from a folder, and a camera that is on only while the mirror is open | Accepted, amends 0009 |
 | [0038](0038-mods.md) | Mods: Bits in their own process, fenced in by an AppContainer and a window station of their own, sending looks as JSON | Accepted |
