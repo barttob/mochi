@@ -32,6 +32,7 @@ use mochi_core::events::{Event, Need};
 use mochi_core::geometry::Slot;
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Motion, Theme};
+use mochi_ui::aloud::{self, Act, Role, Scene, Spot, Wish};
 use mochi_ui::controls::{self, SLIDER_STEP};
 use mochi_ui::{DrawOp, HitTarget, Laid, Node, RectF, layout};
 use mochi_windows::composition::{Compositor, Fill};
@@ -65,6 +66,11 @@ const VK_RIGHT: u16 = 0x27;
 const VK_DOWN: u16 = 0x28;
 const VK_APPS: u16 = 0x5D;
 const VK_F10: u16 = 0x79;
+
+/// The closed Blob, for screen readers.
+fn closed_id() -> u64 {
+    aloud::id_of("closed")
+}
 
 struct Entry {
     id: String,
@@ -248,6 +254,7 @@ impl Blob {
             if inner.open || inner.island.is_none() || inner.config.is_none() {
                 return false;
             }
+            inner.say(&look);
             let now = inner.now();
             inner.peeks.puff(Activity { look, level: Level::Running }, now, u64::from(stay_ms));
             inner.schedule_peek();
@@ -554,6 +561,13 @@ impl Inner {
         }
     }
 
+    /// Has screen readers read a pop-up that takes no focus.
+    fn say(&self, look: &Node) {
+        if let Some(island) = &self.island {
+            island.window.say(look.texts().join(", "));
+        }
+    }
+
     /// Shows `peek` now or after the ones before it; dropped while the Blob is open or off screen.
     fn peek(&mut self, peek: Sourced) {
         let Some(config) = &self.config else { return };
@@ -617,7 +631,11 @@ impl Inner {
             }
             "blob.peek" => {
                 match arg.map(str::trim).filter(|text| !text.is_empty()) {
-                    Some(text) => self.peek(Sourced { id: None, activity: view::text_peek(text) }),
+                    Some(text) => {
+                        let activity = view::text_peek(text);
+                        self.say(&activity.look);
+                        self.peek(Sourced { id: None, activity });
+                    }
                     None => return Err("needs text to show".into()),
                 }
                 true
@@ -889,6 +907,66 @@ impl Inner {
             eprintln!("mochi: blob: {error}");
         }
         self.drawn = Some(drawn);
+        self.tell();
+    }
+
+    fn tell(&self) {
+        if let Some(island) = &self.island {
+            island.window.tell(|| self.scene(island));
+        }
+    }
+
+    /// The open Blob in words, by its tab's name; the closed one is a button that opens it.
+    fn scene(&self, island: &Island) -> Scene {
+        let s = island.placement.scale;
+        let boxed = island.boxed;
+        let clip = RectF::new(boxed.x as f32 / s, boxed.y as f32 / s, boxed.width as f32 / s, boxed.height as f32 / s);
+        let spot = Spot { scale: s, ..Spot::default() };
+        if !self.open {
+            let mut scene = Scene::window("Blob");
+            if let Some(drawn) = self.drawn.as_ref().filter(|drawn| drawn.shown) {
+                scene.push(aloud::Node {
+                    id: closed_id(),
+                    role: Role::Button,
+                    name: "Open the Blob".into(),
+                    help: drawn.node.texts().join(", "),
+                    rect: spot.pixels(clip),
+                    acts: true,
+                    ..aloud::Node::default()
+                });
+            }
+            return scene;
+        }
+        let tab = self.tabs().get(self.tab).map(|&i| self.entries[i].bit.title());
+        let mut scene = Scene::window(tab.unwrap_or_else(|| "Blob".into()));
+        let offset = (clip.x + self.offset.0, clip.y + self.offset.1 - self.viewport.top);
+        scene.add(&self.laid, &Spot { offset, clip: Some(clip), ..spot }, self.focus);
+        scene
+    }
+
+    /// Does what a screen reader wants with a control.
+    fn heard(&mut self) {
+        self.tell();
+        let Some((id, act)) = self.island.as_ref().and_then(|island| island.window.take_act()) else { return };
+        if !self.open {
+            if id == closed_id() && act == Act::Do {
+                self.open_at(None, false);
+            }
+            return;
+        }
+        let Some(wish) = aloud::wish(&self.laid, 0, id, &act) else { return };
+        if self.by_hover {
+            // Whoever uses it is here to stay, as with a click.
+            self.open_at(None, false);
+        }
+        match wish {
+            Wish::Focus(index) => self.set_focus(Some(index)),
+            Wish::Press(index) => {
+                self.focus = Some(index);
+                self.activate(index, None, 0.0);
+            }
+            Wish::Run(action) => self.emit(Outgoing::Action(action)),
+        }
     }
 
     fn ops(&self, mode: Mode) -> Vec<DrawOp> {
@@ -917,6 +995,7 @@ impl Inner {
         {
             eprintln!("mochi: blob: {error}");
         }
+        self.tell();
     }
 
     fn set_focus(&mut self, focus: Option<usize>) {
@@ -1210,6 +1289,7 @@ impl Inner {
                 }
             }
             WindowEvent::Activated(false) if self.open && !self.by_hover => self.close(false),
+            WindowEvent::Reader => self.heard(),
             WindowEvent::Char(ch) if self.open => {
                 let Some(target) = controls::character_target(&self.laid, self.focus, ch) else { return };
                 self.focus = Some(target);

@@ -1,11 +1,12 @@
 //! Plain Win32 windows: creating them, the message loop, and the window events surfaces react to.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Once;
 
 use mochi_core::geometry::Rect;
 use mochi_ui::Measure;
+use mochi_ui::aloud::{Act, Scene};
 pub use mochi_ui::edit::Modifiers;
 use mochi_ui::edit::{Editor, Press};
 use windows::Win32::Foundation::POINT;
@@ -28,7 +29,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::reader::{self, Reader};
+
 const WM_WAKE: u32 = WM_APP + 1;
+/// A screen reader wants something done: `Reader` has it.
+pub(crate) const WM_READER: u32 = WM_APP + 2;
 /// The callback message app bars register with (see `appbar`); arrives as `WindowEvent::AppBar`.
 pub const APPBAR_MESSAGE: u32 = WM_APP + 3;
 const WM_MOUSEHOVER: u32 = 0x02A1;
@@ -177,6 +182,9 @@ pub enum WindowEvent {
     Resized,
     /// The pointer moved onto one of an `App` window's buttons, or off them (None). Pressing them needs no answer.
     Caption(Option<CaptionButton>),
+    /// A screen reader asks about the window for the first time, wants something done (`Window::take_act`), or the
+    /// window was activated or left while one listens: give it the scene (`Window::tell`).
+    Reader,
     /// The window held the mouse capture (`Window::capture`) and lost it to something else, such as Alt+Tab. Not
     /// sent for `Window::release_capture`.
     CaptureLost,
@@ -228,6 +236,19 @@ struct Slot {
     caption_pressed: Cell<Option<CaptionButton>>,
     /// The smallest outer size, in DIPs, the user may drag the window to.
     min_size: Cell<Option<(f32, f32)>>,
+    title: String,
+    /// Made when a screen reader asks or something is said.
+    reader: OnceCell<Reader>,
+}
+
+impl Slot {
+    fn reader(&self, window: HWND) -> &Reader {
+        self.reader.get_or_init(|| Reader::new(window, &self.title))
+    }
+
+    fn is_heard(&self) -> bool {
+        self.reader.get().is_some_and(Reader::is_asked)
+    }
 }
 
 /// A window owned by the thread that created it. Copyable; using it after the window is destroyed is harmless.
@@ -279,6 +300,8 @@ impl Window {
             caption: Cell::new(None),
             caption_pressed: Cell::new(None),
             min_size: Cell::new(None),
+            title: spec.title.to_string(),
+            reader: OnceCell::new(),
         });
         let raw = Rc::into_raw(slot.clone());
         let r = spec.rect;
@@ -303,6 +326,27 @@ impl Window {
             drop(unsafe { Rc::from_raw(raw) });
         }
         created.map(Window)
+    }
+
+    /// Gives screen readers the window as it is now. `scene` is only made once one has asked. Its focus counts while
+    /// the window is active.
+    pub fn tell(&self, scene: impl FnOnce() -> Scene) {
+        let Some(slot) = self.slot().filter(|slot| slot.is_heard()) else { return };
+        let mut scene = scene();
+        scene.focus = scene.focus.filter(|_| self.is_active());
+        slot.reader(self.0).show(scene);
+    }
+
+    /// Has screen readers read `text` out, such as a pop-up that takes no focus.
+    pub fn say(&self, text: impl Into<String>) {
+        if let Some(slot) = self.slot() {
+            slot.reader(self.0).say(text.into());
+        }
+    }
+
+    /// The next thing a screen reader wants done: the id of a node in the last scene, and what.
+    pub fn take_act(&self) -> Option<(u64, Act)> {
+        self.slot()?.reader.get()?.take_act()
     }
 
     pub(crate) fn hwnd(&self) -> HWND {
@@ -660,6 +704,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
+    if msg == WM_GETOBJECT && reader::is_question(lparam) {
+        // The first question finds the scene the surface makes of it.
+        let window = Window(hwnd);
+        if window.slot().is_some_and(|slot| slot.reader(hwnd).ask()) {
+            dispatch(raw, hwnd, WindowEvent::Reader);
+        }
+        return window.slot().map_or(LRESULT(0), |slot| slot.reader(hwnd).answer(wparam, lparam));
+    }
     // SAFETY: `raw` is the live slot of this window (checked above).
     let pointer = unsafe { (*raw).pointer.get() };
     if msg == WM_SETCURSOR && lparam.0 as u32 & 0xFFFF == HTCLIENT && pointer != Pointer::Arrow {
@@ -681,6 +733,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     }
     let event = match msg {
         WM_WAKE => WindowEvent::Wake,
+        WM_READER => WindowEvent::Reader,
         WM_TIMER => WindowEvent::Timer(wparam.0),
         WM_DPICHANGED => {
             // SAFETY: lparam of WM_DPICHANGED points to the suggested window rectangle.
@@ -689,7 +742,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
         WM_DISPLAYCHANGE => WindowEvent::DisplayChanged,
         WM_CLOSE => WindowEvent::CloseRequested,
-        WM_DESTROY => WindowEvent::Destroyed,
+        WM_DESTROY => {
+            // SAFETY: `raw` is the live slot of this window (checked above).
+            if let Some(reader) = unsafe { (*raw).reader.get() } {
+                reader.forget();
+            }
+            WindowEvent::Destroyed
+        }
         0xC000..=0xFFFF => {
             dispatch(raw, hwnd, WindowEvent::Broadcast(msg));
             return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
@@ -703,6 +762,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         },
     };
     dispatch(raw, hwnd, event);
+    // What has the keyboard is only known now. The window may be gone.
+    if msg == WM_ACTIVATE && Window(hwnd).slot().is_some_and(Slot::is_heard) {
+        dispatch(raw, hwnd, WindowEvent::Reader);
+    }
     match msg {
         // Let Windows finish activation, setting changes and power messages its own way too.
         WM_ACTIVATE | WM_SETTINGCHANGE | WM_POWERBROADCAST | WM_SYSKEYDOWN => unsafe {

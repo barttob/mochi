@@ -125,7 +125,7 @@ fn actions(children: Vec<Node>) -> Node {
 
 fn bell(quiet: bool, label: impl Into<String>, action: Action) -> Node {
     let glyph = if quiet { glyph::BELL_OFF } else { glyph::BELL };
-    Node::Button { content: Box::new(Node::icon(glyph)), action, label: label.into(), filled: quiet }
+    Node::Button { content: Box::new(Node::icon(glyph)), action, label: label.into(), filled: quiet, on: Some(quiet) }
 }
 
 /// Starts or brings forward the app that sent a notification, as clicking it in Windows does.

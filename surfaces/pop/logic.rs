@@ -339,6 +339,12 @@ impl State {
         }
     }
 
+    /// Selects row `index` of the list on show.
+    pub fn choose(&mut self, index: usize) -> Effect {
+        let (selected, _) = self.cursor();
+        self.step(index as i64 - selected as i64, false)
+    }
+
     /// Opens the action list of result `index` (selecting it).
     pub fn open_menu(&mut self, index: usize) -> Effect {
         if !self.answered() || self.menu.is_some() || self.items.get(index).is_none_or(|i| i.actions.is_empty()) {

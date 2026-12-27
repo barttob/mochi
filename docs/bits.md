@@ -295,7 +295,8 @@ cargo run -- run bit.until.open                  # in another terminal
 - **`needs` says what the Bit needs now.** Mochi asks again after every update, and a service runs only while a Bit on screen
   needs it. What only the popover needs, such as a camera, goes in `open_needs`.
 - **Every button, switch and field has a `label`** that makes sense when read aloud, and works from the keyboard. Mochi does the
-  keyboard part when you use `Node`'s own controls.
+  keyboard and the screen reader part when you use `Node`'s own controls. A `Node::Button` that is on or chosen says so with
+  `on`, since nobody hears a fill.
 - **Names of pages and parts are headings** (`Text::heading()`). Values, times and the user's words are not.
 - **Use `Tone` and `TextSize`,** never a colour or a font: the user's flavour decides.
 - **What must outlive a run belongs to a service,** not to the Bit. `minutes` above is forgotten when Mochi restarts.

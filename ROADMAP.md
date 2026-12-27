@@ -309,7 +309,8 @@ Outcome: no fallback needed; see `docs/decisions/0007-phase-0-outcome.md`.
 - [x] If time allows: Wallpapers, Mirror (not yet seen with a real camera), AI (usage readings)
 
 ### Release
-- [ ] Screen reader support, high contrast and full keyboard use
+- [x] Every surface can be read and used through UI Automation ([0043](docs/decisions/0043-screen-readers.md))
+- [ ] Heard with Narrator and NVDA; high contrast; full keyboard use
 - [ ] Translations
 - [ ] Code signing or a Microsoft Store listing
 - [ ] User guide and config reference

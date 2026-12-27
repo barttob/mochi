@@ -12,6 +12,7 @@ use mochi_core::events::{Event, Need};
 use mochi_core::geometry::{Rect, Slot};
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Material, TextSize, Theme};
+use mochi_ui::aloud::{self, Act, Role, Scene, Spot as Place};
 use mochi_ui::{DrawOp, Laid, Node, RectF, Tone, controls, glyph, layout};
 use mochi_windows::appbar::{self, AppBar};
 use mochi_windows::composition::{Fill, Layer, Panel};
@@ -216,6 +217,22 @@ impl Pill {
     fn hit_rect(&self, hit: usize) -> Option<RectF> {
         let (dx, dy) = self.origin();
         self.laid.hits.get(hit).map(|h| scaled(h.rect, self.fit).offset(dx, dy))
+    }
+
+    /// Its content with only the hits that answer on their own, and the index of each of those in `laid.hits`.
+    fn items_laid(&self) -> (Laid, Vec<usize>) {
+        let items: Vec<usize> = self.items().collect();
+        let hits = items.iter().map(|&i| self.laid.hits[i].clone()).collect();
+        (Laid { hits, ops: self.laid.ops.clone(), ..self.laid }, items)
+    }
+
+    /// What tells it from the other pills for screen readers; None for the Blob's gap.
+    fn aloud_id(&self) -> Option<u64> {
+        match &self.kind {
+            PillKind::Bit { id, .. } => Some(aloud::id_of(("bit", self.zone, id))),
+            PillKind::Notice(_) => Some(aloud::id_of("notice")),
+            PillKind::Blob { .. } => None,
+        }
     }
 
     fn key(&self, hit: usize) -> Option<&str> {
@@ -818,7 +835,78 @@ impl Bar {
             };
             ops.push(DrawOp::Fill { rect: marker, radius: 1.0, colour: p.accent });
         }
-        env.painter.draw(&self.surface, &ops, scale)
+        env.painter.draw(&self.surface, &ops, scale)?;
+        self.window.tell(|| self.scene());
+        Ok(())
+    }
+
+    /// The Bar in words: a button per pill, or a group with what answers on its own in it.
+    fn scene(&self) -> Scene {
+        let mut scene = Scene::window("Mochi Bar");
+        let scale = self.scale();
+        let on_bar = Place { scale, ..Place::default() };
+        for (index, pill) in self.pills.iter().enumerate() {
+            let Some(id) = pill.aloud_id() else { continue };
+            let (name, tip) = match &pill.kind {
+                PillKind::Bit { bit, .. } => (bit.title(), bit.tooltip()),
+                PillKind::Notice(message) => ("Notice from Mochi".into(), Some(message.clone())),
+                PillKind::Blob { .. } => continue,
+            };
+            let node = aloud::Node { id, name, rect: on_bar.pixels(pill.rect), ..aloud::Node::default() };
+            if pill.has_items() {
+                let parent = scene.push(aloud::Node { role: Role::Group, ..node });
+                let (dx, dy) = pill.origin();
+                let offset = (dx / pill.fit, dy / pill.fit);
+                let place = Place { parent, seed: id, offset, scale: scale * pill.fit, clip: None };
+                let (laid, items) = pill.items_laid();
+                let focus = self.focus.filter(|(at, _)| *at == index).and_then(|(_, hit)| hit);
+                scene.add(&laid, &place, focus.and_then(|hit| items.iter().position(|&item| item == hit)));
+                continue;
+            }
+            let content = pill.node();
+            let texts = content.texts();
+            // What a mistake is stands in its tip only.
+            let help = match (&pill.kind, tip) {
+                (PillKind::Notice(_), Some(tip)) => tip,
+                (_, Some(tip)) if texts.is_empty() => tip,
+                _ => texts.join(", "),
+            };
+            let help = help.replace('\n', ", ");
+            scene.push(aloud::Node { role: Role::Button, help, focusable: true, acts: true, ..node });
+            if self.focus == Some((index, None)) {
+                scene.focus = Some(id);
+            }
+        }
+        scene
+    }
+
+    /// Does what a screen reader wants with a pill or an item.
+    fn heard(&mut self, env: &Env, theme: &Theme) -> Request {
+        self.window.tell(|| self.scene());
+        let Some((id, act)) = self.window.take_act() else { return Request::Nothing };
+        let spot = self.pills.iter().enumerate().find_map(|(index, pill)| {
+            let own = pill.aloud_id()?;
+            if own == id {
+                return Some((index, None));
+            }
+            let (laid, items) = pill.items_laid();
+            let at = aloud::ids(&laid.hits, own).iter().position(|item| *item == id)?;
+            Some((index, Some(items[at])))
+        });
+        match (spot, act) {
+            (Some(spot), Act::Do) => self.click(env, spot, MouseButton::Left, self.focus.is_some()),
+            (Some(spot), Act::Focus) if self.stops().contains(&spot) => {
+                if self.focus.is_none() {
+                    self.resume = Some(spot);
+                    self.take_focus(env, theme, false);
+                } else {
+                    self.focus = Some(spot);
+                    let _ = self.paint(env, theme);
+                }
+                Request::Quiet
+            }
+            _ => Request::Nothing,
+        }
     }
 
     /// Where keyboard focus can rest: every item of a pill with items, and every other pill but the Blob's gap,
@@ -1151,6 +1239,7 @@ impl Bar {
                     _ => Request::Nothing,
                 }
             }
+            WindowEvent::Reader => self.heard(env, theme),
             WindowEvent::Activated(false) if self.focus.is_some() => {
                 self.release_focus(env, theme, false);
                 Request::Nothing

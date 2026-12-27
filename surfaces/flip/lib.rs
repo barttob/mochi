@@ -9,6 +9,7 @@
 //! Alt+Tab goes to Windows (`ServiceCommand::FlipHandOver`). Window events that arrive while Flip is busy are
 //! queued and handled afterwards, as in Pop.
 
+pub mod aloud;
 pub mod geometry;
 pub mod logic;
 pub mod view;
@@ -432,7 +433,23 @@ impl Inner {
         if self.layout.previews() {
             popup.previews.sync(&popup.window, &ops, s);
         }
+        self.tell();
         Ok(())
+    }
+
+    fn tell(&self) {
+        if let Some(popup) = &self.popup {
+            popup.window.tell(|| aloud::scene(&self.state, &popup.tiles, popup.scale));
+        }
+    }
+
+    /// A screen reader asks, or wants something done.
+    fn heard(&mut self) {
+        if let Some((id, act)) = self.popup.as_ref().and_then(|popup| popup.window.take_act()) {
+            let effect = aloud::act(&mut self.state, id, &act);
+            self.effect(effect);
+        }
+        self.tell();
     }
 
     /// What is under a point in the window, pixels.
@@ -488,6 +505,7 @@ impl Inner {
         }
         match event {
             WindowEvent::Activated(false) => self.hide(false),
+            WindowEvent::Reader => self.heard(),
             WindowEvent::Char(ch) => {
                 let effect = self.state.type_char(ch);
                 self.effect(effect);

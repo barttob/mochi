@@ -3,6 +3,7 @@
 
 use mochi_core::command::Action;
 use mochi_glaze::{TextSize, Theme};
+use mochi_ui::aloud::{Act, Node, Role, Scene, Spot, id_of};
 use mochi_ui::edit::{Change, Clipboard, Edit, Editor};
 use mochi_ui::{DrawOp, Font, Measure, RectF, glyph};
 
@@ -254,6 +255,66 @@ impl Dropdown {
             Change::Text => self.find(),
         }
         Heard::Changed
+    }
+
+    /// The list in words, for screen readers.
+    pub fn scene(&self, title: &str, spot: &Spot) -> Scene {
+        let mut scene = Scene::window(title);
+        scene.push(Node {
+            id: id_of("typed"),
+            role: Role::Field,
+            name: self.menu.hint.into(),
+            text: Some(self.typed.to_string()),
+            focusable: true,
+            ..Node::default()
+        });
+        let parent =
+            scene.push(Node { id: id_of("choices"), role: Role::List, name: "Choices".into(), ..Node::default() });
+        for (at, &index) in self.found.iter().enumerate() {
+            let row = at.checked_sub(self.first).filter(|row| *row < self.rows);
+            scene.push(Node {
+                id: id_of(("choice", index)),
+                parent,
+                role: Role::Item,
+                name: self.menu.choices[index].text.clone(),
+                help: if self.menu.chosen == Some(index) { "in use".into() } else { String::new() },
+                rect: row.and_then(|row| spot.pixels(self.row(row))),
+                focusable: true,
+                chosen: Some(at == self.current),
+                place: Some((at + 1, self.found.len())),
+                acts: true,
+                ..Node::default()
+            });
+        }
+        scene.enclose(parent);
+        let current = self.found.get(self.current).map(|index| id_of(("choice", *index)));
+        scene.focus = Some(current.unwrap_or_else(|| id_of("typed")));
+        scene
+    }
+
+    /// Does what a screen reader wants with a choice or what is typed.
+    pub fn act(&mut self, id: u64, act: &Act) -> Heard {
+        if id == id_of("typed") {
+            return match act {
+                Act::Type(text) if self.typed.set(text) => {
+                    self.find();
+                    Heard::Changed
+                }
+                _ => Heard::Nothing,
+            };
+        }
+        let Some(at) = self.found.iter().position(|index| id_of(("choice", *index)) == id) else {
+            return Heard::Nothing;
+        };
+        match act {
+            Act::Do => self.choose(at),
+            Act::Focus | Act::Choose | Act::Show => {
+                self.current = at;
+                self.reveal();
+                Heard::Changed
+            }
+            _ => Heard::Nothing,
+        }
     }
 
     pub fn ops(&self, theme: &Theme, measure: &dyn Measure) -> Vec<DrawOp> {

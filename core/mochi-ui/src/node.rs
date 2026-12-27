@@ -179,6 +179,8 @@ pub enum Node {
         label: String,
         /// Accent-filled instead of plain.
         filled: bool,
+        /// Whether it is on or chosen, for a screen reader; None for a button that only does something.
+        on: Option<bool>,
     },
     /// An on/off switch; pressing it runs `action`.
     Switch {
@@ -286,7 +288,7 @@ impl Node {
     }
 
     pub fn button(content: Node, label: impl Into<String>, action: Action) -> Self {
-        Self::Button { content: Box::new(content), action, label: label.into(), filled: false }
+        Self::Button { content: Box::new(content), action, label: label.into(), filled: false, on: None }
     }
 
     /// A button showing only an icon; `label` names it for tooltips and screen readers.

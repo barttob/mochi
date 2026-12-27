@@ -82,6 +82,7 @@ pub fn open(window: &WindowSummary) -> Node {
             label: label.into(),
             action: logic::action(verb, window),
             filled: icon == glyph::UNPIN,
+            on: None,
         }
     });
     let actions = Node::card(Node::Wrap { children: buttons.collect(), gap: Some(4.0) });

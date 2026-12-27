@@ -245,7 +245,7 @@ impl<'a> Page<'a> {
         let below = RectF::new(rect.x, rect.bottom() - 27.0, rect.w, 25.0);
         self.out.ops.push(DrawOp::Text { rect: below, text: preview.name.into(), font, colour: p.text, centre: true });
         let (target, label) = (HitTarget::Action(preview.action.clone()), format!("Colour: {}", preview.name));
-        self.out.hits.push(Hit { rect, target, label, drag: None });
+        self.out.hits.push(Hit { rect, target, label, on: Some(preview.selected), drag: None });
     }
 }
 

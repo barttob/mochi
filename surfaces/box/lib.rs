@@ -7,6 +7,7 @@
 //! open and kept, hidden, between opens. Window events that arrive while Box is busy are queued and handled
 //! afterwards, as in Pop.
 
+pub mod aloud;
 pub mod geometry;
 pub mod layout;
 pub mod logic;
@@ -397,7 +398,30 @@ impl Inner {
             self.state.icons.extend(wanted.iter().map(|target| (target.clone(), None)));
             self.emit(Outgoing::Request(ServiceCommand::BoxIcons(wanted)));
         }
+        self.tell();
         Ok(())
+    }
+
+    fn tell(&self) {
+        if let Some(popup) = &self.popup
+            && let Some(look) = &popup.look
+        {
+            popup.window.tell(|| aloud::scene(&self.state, look, popup.monitor.scale()));
+        }
+    }
+
+    /// A screen reader asks, or wants something done.
+    fn heard(&mut self) {
+        let Some(popup) = &self.popup else { return };
+        if let Some((id, act)) = popup.window.take_act()
+            && let Some(look) = &popup.look
+        {
+            let effect = aloud::act(&mut self.state, look, id, &act);
+            self.effect(effect);
+        }
+        if self.open {
+            self.tell();
+        }
     }
 
     /// Finds Box's screen again after screens or their scales changed, and places Box on it.
@@ -428,6 +452,9 @@ impl Inner {
                 popup.window.hide();
             }
             return;
+        }
+        if event == WindowEvent::Reader {
+            return self.heard();
         }
         // The look is put back below; drawing makes a new one.
         let Some((window, scale, look)) =

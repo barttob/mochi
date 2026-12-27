@@ -224,7 +224,7 @@ fn track(state: &MediaState, position: Option<u64>, moving: bool) -> Node {
             let filled = matches!(g, glyph::PLAY | glyph::PAUSE);
             let size = if filled { TextSize::Title } else { TextSize::Subtitle };
             let face = lane(if filled { 42.0 } else { 28.0 }, Node::icon_sized(g, size, Tone::Normal), Align::Centre);
-            Node::Button { content: Box::new(face), label: label.into(), action, filled }
+            Node::Button { content: Box::new(face), label: label.into(), action, filled, on: None }
         });
         Some(Node::Row { children: buttons.collect(), gap: Some(10.0) })
     };
@@ -299,6 +299,7 @@ fn outputs(audio: &AudioState) -> Node {
             action: Action::Command(Invocation::with_arg("media.output", &device.id)),
             label: device.name.clone(),
             filled: selected,
+            on: Some(selected),
         }
     });
     let list = Node::Column { children: buttons.collect(), gap: Some(2.0), align: Align::Start };

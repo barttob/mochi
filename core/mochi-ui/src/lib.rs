@@ -3,6 +3,7 @@
 //! Bits and surfaces describe what to show as a `Node`; `layout` turns it into `DrawOp`s and hit regions in DIPs;
 //! `mochi-windows` paints the ops with Direct2D, on screen or into an image.
 
+pub mod aloud;
 pub mod controls;
 pub mod draw;
 pub mod edit;

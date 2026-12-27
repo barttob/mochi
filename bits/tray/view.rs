@@ -102,6 +102,7 @@ pub fn open(id: &str, search: &str, state: &TrayState) -> Node {
                 label: "Use Mochi's tray".into(),
                 action: Action::command("tray.mochi"),
                 filled: true,
+                on: None,
             },
         ]);
     }
@@ -164,6 +165,7 @@ fn row(icon: &TrayIcon, index: usize, count: usize) -> Node {
         action: logic::rule(key, rule),
         label: format!("{name}: {label}"),
         filled: icon.rule == rule,
+        on: Some(icon.rule == rule),
     };
     let rules = Node::Row {
         children: vec![

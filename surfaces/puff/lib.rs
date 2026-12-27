@@ -211,6 +211,7 @@ impl Inner {
             }
         }
         if let Some(bubble) = &mut self.bubble {
+            bubble.window.say(view::look(news).texts().join(", "));
             bubble.news = Some(news.clone());
         }
         self.refresh(true);

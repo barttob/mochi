@@ -8,6 +8,7 @@ use std::rc::Rc;
 use mochi_core::command::{Action, Invocation};
 use mochi_core::geometry::Rect;
 use mochi_glaze::{Palette, Rgba, Scheme, Theme};
+use mochi_ui::aloud::{self, Scene, Spot, Wish};
 use mochi_ui::{DrawOp, Font, Hit, HitTarget, Laid, Measure, Node, RectF, controls, edit, glyph, layout};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors;
@@ -274,6 +275,9 @@ fn caption(width: f32, maximised: bool, hover: Option<CaptionButton>, theme: &Th
 
 struct Kit<A> {
     app: A,
+    title: &'static str,
+    /// The footer's words, which screen readers are told when they change.
+    said: String,
     theme: Theme,
     window: Window,
     surface: Surface,
@@ -336,6 +340,8 @@ pub(crate) fn run<A: App + 'static>(spec: &Spec, theme: Theme, mut app: A) -> Re
     layer.add_surface(&surface, 0.0, 0.0).map_err(text)?;
     let mut kit = Kit {
         app,
+        title: spec.title,
+        said: String::new(),
         theme,
         window,
         surface,
@@ -448,6 +454,11 @@ impl<A: App> Kit<A> {
         });
         // A failed paint leaves the last frame; the next change tries again.
         let _ = self.paint();
+        let words = self.app.footer().map(|footer| footer.texts().join(", ")).unwrap_or_default();
+        if words != self.said && !words.is_empty() {
+            self.window.say(&*words);
+        }
+        self.said = words;
     }
 
     fn paint(&mut self) -> mochi_windows::Result<()> {
@@ -486,7 +497,53 @@ impl<A: App> Kit<A> {
             let list = menu.ops(&self.theme, self.painter.measurer());
             ops.extend(list.into_iter().map(|op| op.offset(PAD, TOP)));
         }
-        self.painter.draw(&self.surface, &ops, s)
+        self.painter.draw(&self.surface, &ops, s)?;
+        self.window.tell(|| self.scene());
+        Ok(())
+    }
+
+    fn scene(&self) -> Scene {
+        let (s, (w, _)) = (self.scale(), self.window.client_size());
+        let offset = (PAD, TOP);
+        if let Some(menu) = &self.menu {
+            return menu.scene(self.title, &Spot { offset, scale: s, ..Spot::default() });
+        }
+        let mut scene = Scene::window(self.title);
+        let ids = aloud::ids(&self.laid.hits, 0);
+        let (ops, hits, scroll) = (&self.laid.ops, &self.laid.hits, &self.scroll);
+        let clip = RectF::new(0.0, TOP, w as f32 / s, scroll.viewport);
+        // The sidebar, what scrolls, and what stays below that.
+        let spot = Spot { offset, scale: s, ..Spot::default() };
+        scene.add_part(&ops[..scroll.first_op], &hits[..scroll.first_hit], &ids[..scroll.first_hit], &spot);
+        let page = Spot { seed: 1, clip: Some(clip), ..spot };
+        let scrolls = &ops[scroll.first_op..scroll.end_op];
+        scene.add_part(scrolls, &hits[scroll.first_hit..], &ids[scroll.first_hit..], &page);
+        scene.add_part(&ops[scroll.end_op..], &[], &[], &Spot { seed: 2, ..spot });
+        if let Some(focus) = self.focus {
+            scene.focus = ids.get(focus).copied();
+        }
+        scene
+    }
+
+    /// Does what a screen reader wants with a control.
+    fn heard(&mut self) -> Flow {
+        self.window.tell(|| self.scene());
+        let Some((id, act)) = self.window.take_act() else { return Flow::Stay };
+        if let Some(menu) = &mut self.menu {
+            let heard = menu.act(id, &act);
+            return self.menu_heard(heard);
+        }
+        match aloud::wish(&self.laid, 0, id, &act) {
+            Some(Wish::Focus(index)) => {
+                self.focus = Some(index);
+                self.scroll.reveal(&mut self.laid, self.focus);
+                let _ = self.paint();
+                Flow::Stay
+            }
+            Some(Wish::Press(index)) => self.press(index),
+            Some(Wish::Run(action)) => self.act(Some(action)),
+            None => Flow::Stay,
+        }
     }
 
     fn scroll_to(&mut self, top: f32) -> bool {
@@ -647,20 +704,27 @@ impl<A: App> Kit<A> {
             WindowEvent::Activated(false) => Heard::Close,
             _ => return None,
         };
+        Some(self.menu_heard(heard))
+    }
+
+    fn menu_heard(&mut self, heard: Heard) -> Flow {
         match heard {
-            Heard::Nothing => return Some(Flow::Stay),
+            Heard::Nothing => return Flow::Stay,
             Heard::Changed => {}
             Heard::Close => self.menu = None,
             Heard::Choose(action) => {
                 self.menu = None;
-                return Some(self.act(Some(action)));
+                return self.act(Some(action));
             }
         }
         let _ = self.paint();
-        Some(Flow::Stay)
+        Flow::Stay
     }
 
     fn event(&mut self, event: WindowEvent) -> Flow {
+        if event == WindowEvent::Reader {
+            return self.heard();
+        }
         if let Some(flow) = self.menu_event(&event) {
             return flow;
         }

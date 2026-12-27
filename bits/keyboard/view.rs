@@ -40,6 +40,7 @@ pub fn open(state: &Layouts) -> Node {
             action: Action::Command(Invocation::with_arg("keyboard.use", layout.arg())),
             label: words(layout),
             filled: Some(layout) == current,
+            on: Some(Some(layout) == current),
         }
     }));
     let settings = Node::text("Language settings").into();

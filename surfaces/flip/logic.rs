@@ -210,6 +210,11 @@ impl State {
         if self.filter.type_char(ch) { self.filtered() } else { Effect::None }
     }
 
+    /// Replaces the filter.
+    pub fn set_filter(&mut self, text: &str) -> Effect {
+        if self.filter.set(text) { self.filtered() } else { Effect::None }
+    }
+
     /// The edit of the filter a key press is, if any; Alt may be held, as it opened Flip. The arrows, Home, End and
     /// Delete are the windows', unless they select in the filter, move by words or delete what is selected.
     pub fn edit_key(&self, vk: u16, modifiers: Modifiers) -> Option<Edit> {

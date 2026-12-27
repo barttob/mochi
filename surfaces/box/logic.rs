@@ -325,6 +325,10 @@ impl State {
         Effect::Redraw
     }
 
+    pub(crate) fn focus_id(&mut self, id: &Id, layout: &Layout) -> Effect {
+        self.focus_on(layout.find(id), layout)
+    }
+
     pub fn key(&mut self, key: Key, layout: &Layout) -> Effect {
         self.pressed = None;
         if self.drag.take().is_some() {

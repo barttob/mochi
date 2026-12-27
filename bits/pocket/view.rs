@@ -44,6 +44,7 @@ pub fn open(id: &str, name: &str, state: &PocketState, page: &crate::pages::Page
                 label: format!("Show pocket {pocket}"),
                 action: Action::Command(Invocation::with_arg("pocket.switch", pocket)),
                 filled: selected,
+                on: Some(selected),
             }
         })
         .collect();
@@ -62,6 +63,7 @@ pub fn open(id: &str, name: &str, state: &PocketState, page: &crate::pages::Page
             label: format!("Drag files out to {arg}"),
             action,
             filled: state.moves == moves,
+            on: Some(state.moves == moves),
         }
     };
     let switch = Node::segments(Node::Row { children: vec![mode(false, "Copy"), mode(true, "Move")], gap: Some(4.0) });
@@ -181,5 +183,5 @@ fn row(id: &str, item: &PocketItem, moves: bool) -> Node {
 fn labelled(icon: char, text: &str, label: &str, action: Action, filled: bool) -> Node {
     let icon = Node::icon_sized(icon, TextSize::Caption, Tone::Accent);
     let face = Node::Row { children: vec![icon, Node::text(text).bold().into()], gap: Some(5.0) };
-    Node::Button { content: Box::new(face), label: label.into(), action, filled }
+    Node::Button { content: Box::new(face), label: label.into(), action, filled, on: None }
 }

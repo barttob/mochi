@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 
 use mochi_bits::resolve::Spec;
-use mochi_bits::{Click, Response};
+use mochi_bits::{Bit, Click, Response};
 use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::Config;
 use mochi_core::events::{Event, Need};
@@ -456,7 +456,9 @@ impl Inner {
         let id = Self::fresh_id(&mut self.next_id);
         let b = &self.bars[bar];
         let theme = b.pill_theme(pill, &self.theme);
-        match Popover::open(&self.env, id, bar_id, pill, key, &content, anchor, &b.monitor, b.config.edge, theme) {
+        let name = b.bit(pill).map(Bit::title).unwrap_or_default();
+        let edge = b.config.edge;
+        match Popover::open(&self.env, id, bar_id, pill, key, name, &content, anchor, &b.monitor, edge, theme) {
             Ok(mut popover) => {
                 popover.anchor_item = anchor_item.map(str::to_owned);
                 popover.return_to_bar = from_keyboard;

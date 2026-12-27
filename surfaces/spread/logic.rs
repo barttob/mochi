@@ -93,7 +93,7 @@ impl State {
         self.places.iter().find(|(window, _)| *window == id).map_or(self.desktops.current, |(_, desktop)| *desktop)
     }
 
-    fn effect(&self, effect: flip::Effect) -> Effect {
+    pub(crate) fn effect(&self, effect: flip::Effect) -> Effect {
         match effect {
             flip::Effect::None => Effect::None,
             flip::Effect::Redraw => Effect::Redraw,

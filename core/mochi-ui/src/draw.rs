@@ -209,6 +209,8 @@ pub struct Hit {
     pub rect: RectF,
     pub target: HitTarget,
     pub label: String,
+    /// Whether it is on or chosen, for one that can be.
+    pub on: Option<bool>,
     /// What pressing and moving the pointer on it drags out, if it can be dragged.
     pub drag: Option<Drag>,
 }

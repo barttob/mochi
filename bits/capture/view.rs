@@ -66,6 +66,7 @@ pub fn open(id: &str, waits: &[u8], wait: u8, state: &CapturesState) -> Node {
             action: Action::Command(Invocation::with_arg(format!("bit.{id}.wait"), seconds.to_string())),
             label,
             filled: seconds == wait,
+            on: Some(seconds == wait),
         }
     });
     let waits = Node::segments(Node::Row { children: waits.collect(), gap: Some(2.0) });

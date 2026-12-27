@@ -6,6 +6,7 @@
 //! Pop. The window is made on the first open and kept, hidden, between opens, its picture given back meanwhile.
 //! Window events that arrive while Spread is busy are queued and handled afterwards, as in Flip.
 
+pub mod aloud;
 pub mod logic;
 pub mod view;
 
@@ -398,7 +399,26 @@ impl Inner {
         self.painter.draw(&popup.surface, &look.ops, s)?;
         popup.previews.sync(&popup.window, &look.ops, s);
         popup.look = look;
+        self.tell();
         Ok(())
+    }
+
+    fn tell(&self) {
+        if let Some(popup) = &self.popup {
+            popup.window.tell(|| aloud::scene(&self.state, &popup.look, popup.monitor.scale()));
+        }
+    }
+
+    /// A screen reader asks, or wants something done.
+    fn heard(&mut self) {
+        let Some(popup) = &self.popup else { return };
+        if let Some((id, act)) = popup.window.take_act() {
+            let effect = aloud::act(&mut self.state, &popup.look, id, &act);
+            self.effect(effect);
+        }
+        if self.open {
+            self.tell();
+        }
     }
 
     /// The point in DIPs, and what is under it.
@@ -441,6 +461,7 @@ impl Inner {
         }
         match event {
             WindowEvent::Activated(false) => self.leave(),
+            WindowEvent::Reader => self.heard(),
             WindowEvent::Char(ch) => {
                 let effect = self.state.type_char(ch);
                 self.effect(effect);

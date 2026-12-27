@@ -361,13 +361,14 @@ fn line(text: &str) -> Node {
 }
 
 fn button(text: &str, action: Action, filled: bool) -> Node {
-    let button = Node::Button { content: Box::new(Node::text(text).into()), action, label: text.into(), filled };
+    let button =
+        Node::Button { content: Box::new(Node::text(text).into()), action, label: text.into(), filled, on: None };
     if filled { button } else { Node::raised(button) }
 }
 
 /// A choice: filled while it is the one in use.
 fn chip(text: &str, label: String, action: Action, on: bool) -> Node {
-    Node::Button { content: Box::new(Node::text(text).into()), action, label, filled: on }
+    Node::Button { content: Box::new(Node::text(text).into()), action, label, filled: on, on: Some(on) }
 }
 
 fn icon_button(icon: char, label: String, action: Action) -> Node {

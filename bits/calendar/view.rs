@@ -42,6 +42,7 @@ fn small_button(label: &str, url: String) -> Node {
         label: label.into(),
         action: Action::Open(url),
         filled: true,
+        on: None,
     }
 }
 
@@ -223,6 +224,7 @@ fn grid(month: &Month) -> Node {
             action: Action::Command(Invocation::with_arg(format!("bit.{id}.day"), logic::format_day(date))),
             label,
             filled: selected,
+            on: Some(selected),
         }
     })
 }
@@ -242,6 +244,7 @@ fn entry(entry: Entry) -> Node {
             label: label.into(),
             action: Action::Open(url),
             filled: true,
+            on: None,
         },
         EntryButton::Remove(id) => Node::icon_button(
             glyph::CLOSE,

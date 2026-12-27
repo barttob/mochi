@@ -57,7 +57,6 @@
   listed reports put in the folder, Delete removed one, and opening the section wrote `seen`.
 - **Not tried: a DPI change.** Both screens here are at 100 %. The windows rescale on `WM_DPICHANGED` (they take
   the suggested rectangle and lay out again), and the layout tests use DIPs.
-- Tune has no screen reader support yet; the buttons' labels are there for it (`Hit::label`).
 - The focus ring on a filled button is hard to see, as in popovers.
 - Tune does not scroll. A `[keys]` table of more than about seven entries runs past the bottom of the Shortcuts
   section at the default size.

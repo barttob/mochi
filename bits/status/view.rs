@@ -59,8 +59,8 @@ fn caption(text: impl Into<String>, tone: Tone) -> Node {
     Node::text(text).size(TextSize::Caption).tone(tone).max_width(INNER).into()
 }
 
-fn button(content: Node, label: impl Into<String>, action: Action, filled: bool) -> Node {
-    Node::Button { content: Box::new(content), action, label: label.into(), filled }
+fn toggle(content: Node, label: impl Into<String>, action: Action, on: bool) -> Node {
+    Node::Button { content: Box::new(content), action, label: label.into(), filled: on, on: Some(on) }
 }
 
 fn tinted(content: Node, tone: Tone) -> Node {
@@ -319,7 +319,7 @@ fn page(state: &State, id: &str, page: Page) -> Node {
     let switch = |on: bool, command: &str| {
         let text = Node::text(if on { "On" } else { "Off" }).bold().into();
         let label = format!("Turn {title} {}", if on { "off" } else { "on" });
-        let toggle = button(boxed(36.0, 20.0, text), label, logic::switch(command, !on), on);
+        let toggle = toggle(boxed(36.0, 20.0, text), label, logic::switch(command, !on), on);
         if on { toggle } else { Node::raised(toggle) }
     };
     let mut body: Vec<Node> = Vec::new();

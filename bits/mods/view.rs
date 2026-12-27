@@ -91,6 +91,7 @@ impl Turner<'_> {
                 },
                 label: label.clone(),
                 filled: *filled,
+                on: None,
             },
             Element::Switch { id, on, label } => {
                 let on = if let Some(Value::On(on)) = self.value(id) { *on } else { *on };

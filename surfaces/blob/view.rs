@@ -120,6 +120,13 @@ pub fn text_peek(text: &str) -> Activity {
 /// The tabs at the left, closing at the right, and the chosen tab's content under them. Only the chosen tab says its
 /// name, so many fit. `width` is how far apart the two sides are, DIPs.
 pub fn open(tabs: &[Tab<'_>], chosen: usize, content: Node, width: f32) -> Node {
+    let button = |face, label, action, on: bool| Node::Button {
+        content: Box::new(face),
+        action,
+        label,
+        filled: false,
+        on: Some(on),
+    };
     let buttons = tabs.iter().enumerate().map(|(i, tab)| {
         let icon = |tone| Node::icon_sized(icon(tab.kind), TextSize::Body, tone);
         let action = Action::Command(Invocation::with_arg("blob.tab", tab.id));
@@ -127,9 +134,9 @@ pub fn open(tabs: &[Tab<'_>], chosen: usize, content: Node, width: f32) -> Node 
         if i == chosen {
             let face =
                 Node::Row { children: vec![icon(Tone::Normal), Node::text(&tab.title).bold().into()], gap: Some(6.0) };
-            Node::raised(Node::button(face, label, action))
+            Node::raised(button(face, label, action, true))
         } else {
-            Node::button(icon(Tone::Muted), label, action)
+            button(icon(Tone::Muted), label, action, false)
         }
     });
     let tabs = Node::Wrap { children: buttons.collect(), gap: Some(2.0) };
@@ -138,6 +145,7 @@ pub fn open(tabs: &[Tab<'_>], chosen: usize, content: Node, width: f32) -> Node 
         action: Action::command("blob.close"),
         label: "Close Blob".into(),
         filled: false,
+        on: None,
     };
     // With many tabs or a long name, the tabs go on in a second line instead of pushing the button out.
     let tabs = Node::LeaveRoom { content: Box::new(side(width - CLOSE, tabs, Align::Start)), room: CLOSE_LEAST };

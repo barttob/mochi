@@ -6,6 +6,7 @@ use mochi_core::command::{Action, Outgoing};
 use mochi_core::config::Edge;
 use mochi_core::geometry::Rect;
 use mochi_glaze::Theme;
+use mochi_ui::aloud::{self, Scene, Spot, Wish};
 use mochi_ui::controls::{self, SLIDER_STEP};
 use mochi_ui::{DrawOp, HitTarget, Laid, Node, RectF, layout};
 use mochi_windows::composition::{Fill, Layer, Panel};
@@ -73,6 +74,8 @@ pub(crate) struct Popover {
     pub pill: usize,
     /// The item whose look this shows, or None for the Bit's open look.
     pub item: Option<String>,
+    /// What screen readers call it: its Bit's name.
+    name: String,
     /// Reopen the Bar's keyboard focus when this closes.
     pub return_to_bar: bool,
     window: Window,
@@ -103,6 +106,7 @@ impl Popover {
         bar: u32,
         pill: usize,
         item: Option<String>,
+        name: String,
         content: &Node,
         anchor: Rect,
         monitor: &Monitor,
@@ -119,6 +123,7 @@ impl Popover {
             bar,
             pill,
             item,
+            name,
             return_to_bar: false,
             window,
             layer,
@@ -241,7 +246,37 @@ impl Popover {
         if sync {
             self.previews.sync(&self.window, &ops, s);
         }
+        self.window.tell(|| self.scene());
         Ok(())
+    }
+
+    fn scene(&self) -> Scene {
+        let mut scene = Scene::window(&self.name);
+        let (s, (w, h)) = (self.scale(), self.window.client_size());
+        let clip = RectF::new(0.0, PAD, w as f32 / s, h as f32 / s - 2.0 * PAD);
+        let spot = Spot { offset: (PAD, PAD - self.scroll), scale: s, clip: Some(clip), ..Spot::default() };
+        scene.add(&self.laid, &spot, self.focus);
+        scene
+    }
+
+    /// Does what a screen reader wants with a control.
+    fn heard(&mut self, env: &Env, theme: &Theme) -> Request {
+        self.window.tell(|| self.scene());
+        let Some((id, act)) = self.window.take_act() else { return Request::Nothing };
+        match aloud::wish(&self.laid, 0, id, &act) {
+            Some(Wish::Focus(index)) => {
+                self.focus = Some(index);
+                let _ = self.paint(env, theme);
+                Request::Nothing
+            }
+            Some(Wish::Press(index)) => {
+                self.focus = Some(index);
+                let item = self.item_request(Some(index), Click::Left);
+                item.unwrap_or_else(|| self.activate(env, theme, index, None, 0.0))
+            }
+            Some(Wish::Run(action)) => self.run(env, action),
+            None => Request::Nothing,
+        }
     }
 
     fn scroll_by(&mut self, env: &Env, theme: &Theme, delta: f32) {
@@ -307,6 +342,7 @@ impl Popover {
     pub fn window_event(&mut self, env: &Env, theme: &Theme, event: WindowEvent) -> Request {
         match event {
             WindowEvent::Activated(false) => Request::Close { lost_focus: true },
+            WindowEvent::Reader => self.heard(env, theme),
             WindowEvent::MouseDown { button: MouseButton::Left, x, y, press } => {
                 let (index, at) = (self.hit_at(x, y), x as f32 / self.scale() - PAD);
                 if self.field.press(&self.laid, &mut self.focus, index, at, press, env.painter.measurer()) {

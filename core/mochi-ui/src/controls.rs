@@ -3,6 +3,7 @@
 use mochi_core::command::{Action, Invocation};
 use mochi_glaze::Theme;
 
+use crate::aloud::is_switch;
 use crate::edit::{self, Change, Clipboard, Edit, Editor, Modifiers, Press};
 use crate::layout::BUTTON_PAD;
 use crate::{DrawOp, Hit, HitTarget, Laid, Measure, RectF};
@@ -115,7 +116,18 @@ pub fn remap_focus(old: &Laid, new: &Laid, focus: Option<usize>) -> Option<usize
         (HitTarget::Item { key: a }, HitTarget::Item { key: b }) => a == b,
         _ => false,
     };
-    if new.hits.get(index).is_some_and(same) { Some(index) } else { new.hits.iter().position(same) }
+    if new.hits.get(index).is_some_and(same) {
+        return Some(index);
+    }
+    // A switch that was pressed now goes the other way.
+    let turned = |hit: &Hit| match (target, &hit.target) {
+        (HitTarget::Action(Action::Command(a)), HitTarget::Action(Action::Command(b))) => {
+            let switch = |i: &Invocation| i.arg.as_deref().is_some_and(is_switch);
+            a.name == b.name && switch(a) && switch(b)
+        }
+        _ => false,
+    };
+    new.hits.iter().position(same).or_else(|| new.hits.get(index).is_some_and(turned).then_some(index))
 }
 
 /// `laid` drawn at (`dx`, `dy`), with a fill under the hovered or focused button's content and a ring around the
@@ -444,6 +456,7 @@ mod tests {
             action: Action::command("blob.close"),
             label: "Go".into(),
             filled,
+            on: None,
         };
         for (filled, at) in [(false, 0), (true, 1)] {
             let laid = layout(&button(filled), 200.0, &theme, &FixedMeasure);
@@ -484,6 +497,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pressed_switch_keeps_the_keyboard_and_a_reused_row_does_not() {
+        use crate::{Node, layout, layout::tests::FixedMeasure};
+        let laid = |commands: &[&str]| {
+            let button = |line: &&str| Node::button(Node::text("x").into(), "x", Action::parse(line));
+            let look =
+                Node::Column { children: commands.iter().map(button).collect(), gap: None, align: crate::Align::Start };
+            layout(&look, 200.0, &Theme::default(), &FixedMeasure)
+        };
+        let before = laid(&["network.wifi off", "clipboard.copy 3"]);
+        let after = laid(&["network.wifi on", "clipboard.copy 4"]);
+        assert_eq!(remap_focus(&before, &after, Some(0)), Some(0));
+        assert_eq!(remap_focus(&before, &after, Some(1)), None);
+    }
+
+    #[test]
     fn sliders_follow_the_pointer_or_step() {
         let hit = Hit {
             drag: None,
@@ -495,6 +523,7 @@ mod tests {
                 value: 0.5,
             },
             label: "Position".into(),
+            on: None,
         };
         let seek = |arg: &str| Some(Action::Command(Invocation::with_arg("media.seek", arg)));
         assert_eq!(action(&hit, Some(35.0), 0.0), seek("0.250"));
@@ -550,6 +579,7 @@ mod tests {
                 on_submit: submit.map(String::from),
             },
             label: "Search".into(),
+            on: None,
         };
         let search = |arg: &str| Action::Command(Invocation::with_arg("bit.clip.search", arg));
         let laid = |value: &str| Laid { hits: vec![field(value, None)], ..Laid::default() };

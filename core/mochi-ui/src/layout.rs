@@ -133,7 +133,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             place(&mut out, inner, pad, pad);
             out
         }
-        Node::Button { content, action, label, filled } => {
+        Node::Button { content, action, label, filled, on } => {
             let theme = ctx.theme;
             let inner_ctx = Ctx { on_fill: filled.then_some(theme.palette.on_accent).or(ctx.on_fill), ..*ctx };
             let inner = lay(content, (max_width - 2.0 * BUTTON_PAD).max(0.0), &inner_ctx);
@@ -147,8 +147,13 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let dx = (width - inner.width) / 2.0;
             let dy = (height - inner.height) / 2.0;
             ops.extend(inner.ops.into_iter().map(|op| op.offset(dx, dy)));
-            let mut hits =
-                vec![Hit { rect, target: HitTarget::Action(action.clone()), label: label.clone(), drag: None }];
+            let mut hits = vec![Hit {
+                rect,
+                target: HitTarget::Action(action.clone()),
+                label: label.clone(),
+                on: *on,
+                drag: None,
+            }];
             hits.extend(inner.hits.into_iter().map(|h| offset_hit(h, dx, dy)));
             Laid { width, height, ops, hits }
         }
@@ -160,7 +165,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let knob = DrawOp::Fill { rect: RectF::new(x, 3.0, 14.0, 14.0), radius: 7.0, colour: knob };
             let ops = vec![DrawOp::Fill { rect, radius: 10.0, colour: track }, knob];
             let target = HitTarget::Action(action.clone());
-            let hits = vec![Hit { rect, target, label: label.clone(), drag: None }];
+            let hits = vec![Hit { rect, target, label: label.clone(), on: Some(*on), drag: None }];
             Laid { width: rect.w, height: rect.h, ops, hits }
         }
         Node::Slider { value, command, label, width, duration_ms } => {
@@ -175,7 +180,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
                 width,
                 height: SLIDER_HEIGHT,
                 ops,
-                hits: vec![Hit { rect, target, label: label.clone(), drag: None }],
+                hits: vec![Hit { rect, target, label: label.clone(), on: None, drag: None }],
             }
         }
         Node::Input { value, placeholder, on_change, on_submit, label, width } => {
@@ -205,7 +210,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             });
             let target =
                 HitTarget::Input { value: value.clone(), on_change: on_change.clone(), on_submit: on_submit.clone() };
-            Laid { width, height, ops, hits: vec![Hit { rect, target, label: label.clone(), drag: None }] }
+            Laid { width, height, ops, hits: vec![Hit { rect, target, label: label.clone(), on: None, drag: None }] }
         }
         Node::List(items) => lay_list(items, max_width, ctx),
         Node::Grid { columns, cells } => lay_grid(usize::from((*columns).max(1)), cells, max_width, ctx),
@@ -251,8 +256,13 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             }
             let dx = ((width - inner.width) / 2.0).round();
             ops.extend(inner.ops.into_iter().map(|op| op.offset(dx, ITEM_PAD)));
-            let mut hits =
-                vec![Hit { rect, target: HitTarget::Item { key: key.clone() }, label: label.clone(), drag: None }];
+            let mut hits = vec![Hit {
+                rect,
+                target: HitTarget::Item { key: key.clone() },
+                label: label.clone(),
+                on: None,
+                drag: None,
+            }];
             hits.extend(inner.hits.into_iter().map(|h| offset_hit(h, dx, ITEM_PAD)));
             Laid { width, height, ops, hits }
         }
@@ -333,7 +343,7 @@ fn offset_hit(hit: Hit, dx: f32, dy: f32) -> Hit {
         }
         other => other,
     };
-    Hit { rect: hit.rect.offset(dx, dy), target, label: hit.label, drag: hit.drag }
+    Hit { rect: hit.rect.offset(dx, dy), target, label: hit.label, on: hit.on, drag: hit.drag }
 }
 
 fn place(out: &mut Laid, child: Laid, dx: f32, dy: f32) {
@@ -480,6 +490,7 @@ fn lay_list(items: &[ListItem], max_width: f32, ctx: &Ctx) -> Laid {
                 rect,
                 target: HitTarget::Action(action.clone()),
                 label: item.label.clone(),
+                on: Some(item.selected),
                 drag: None,
             });
         }
@@ -780,6 +791,7 @@ pub(crate) mod tests {
             action: Action::command("mochi.quit"),
             label: "Go".into(),
             filled: true,
+            on: None,
         };
         let laid = run(&node, 300.0);
         assert!(matches!(laid.ops[0], DrawOp::Fill { colour, .. } if colour == theme.palette.accent));

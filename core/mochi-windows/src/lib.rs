@@ -42,6 +42,7 @@ pub mod pipe;
 pub mod placement;
 pub mod power;
 pub mod process;
+mod reader;
 pub mod recent;
 pub mod recycle;
 pub mod registry;

@@ -40,6 +40,7 @@ fn button(text: &str, name: &str, filled: bool) -> Node {
         action: Action::command(name),
         label: text.into(),
         filled,
+        on: None,
     }
 }
 
@@ -50,6 +51,7 @@ fn switch(name: &str, on: bool) -> Node {
         action: Action::Command(Invocation::with_arg("switch", if value { "on" } else { "off" })),
         label: format!("{name}: {}", text.to_lowercase()),
         filled: on == value,
+        on: Some(on == value),
     };
     Node::card(Node::Wrap {
         children: vec![

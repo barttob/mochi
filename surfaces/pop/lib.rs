@@ -6,6 +6,7 @@
 //! quick; it goes when Pop is switched off. Window events that arrive while Pop is busy are queued and handled
 //! afterwards, as in the Blob.
 
+pub mod aloud;
 pub mod geometry;
 pub mod logic;
 pub mod view;
@@ -63,6 +64,8 @@ struct Inner {
     /// The window that had focus before Pop took it.
     previous: Option<WindowId>,
     popup: Option<Popup>,
+    /// What screen readers were told last of what Enter would run.
+    said: Option<String>,
     /// Counts windows, so events for one already gone are dropped.
     generation: u32,
 }
@@ -104,6 +107,7 @@ impl Pop {
                 open: false,
                 previous: None,
                 popup: None,
+                said: None,
                 generation: 0,
             }),
             pending: RefCell::new(VecDeque::new()),
@@ -269,6 +273,7 @@ impl Inner {
         self.state.reset(text);
         self.wheel = 0;
         self.hover = None;
+        self.said = None;
         self.open = true;
         self.emit(Outgoing::Request(ServiceCommand::PopOpened));
         self.query();
@@ -422,7 +427,30 @@ impl Inner {
         ops.extend(look.ops);
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         popup.rows = look.rows;
-        self.painter.draw(&popup.surface, &ops, s)
+        self.painter.draw(&popup.surface, &ops, s)?;
+        self.tell();
+        Ok(())
+    }
+
+    fn tell(&mut self) {
+        let Some(popup) = &self.popup else { return };
+        popup.window.tell(|| aloud::scene(&self.state, &popup.rows, popup.monitor.scale()));
+        // The keyboard stays in the text, so nothing else tells where the selection went.
+        let chosen = aloud::chosen(&self.state);
+        if chosen.is_some() && chosen != self.said {
+            popup.window.say(chosen.clone().unwrap_or_default());
+            self.said = chosen;
+        }
+    }
+
+    /// A screen reader asks, or wants something done.
+    fn heard(&mut self) {
+        if let Some((id, act)) = self.popup.as_ref().and_then(|popup| popup.window.take_act()) {
+            self.act(|state| aloud::act(state, id, &act));
+        }
+        if self.open {
+            self.tell();
+        }
     }
 
     /// The row of the list on show under a point in the window, pixels.
@@ -470,6 +498,7 @@ impl Inner {
         }
         match event {
             WindowEvent::Activated(false) => self.hide(false),
+            WindowEvent::Reader => self.heard(),
             WindowEvent::Char(ch) => self.act(|state| state.type_char(ch)),
             WindowEvent::Key { vk, modifiers } => {
                 if let Some(edit) = edit::key_above_list(vk, modifiers)

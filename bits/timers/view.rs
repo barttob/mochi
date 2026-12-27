@@ -189,7 +189,7 @@ fn primary(text: &str, action: Action) -> Node {
         _ => glyph::PLAY,
     };
     let face = Node::row([Node::icon_sized(icon, TextSize::Caption, Tone::Normal), Node::text(text).bold().into()]);
-    Node::Button { content: Box::new(face), label: text.into(), action, filled: true }
+    Node::Button { content: Box::new(face), label: text.into(), action, filled: true, on: None }
 }
 
 fn button(text: &str, action: Action) -> Node {
