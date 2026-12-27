@@ -110,7 +110,8 @@ program in any language, which runs fenced in and only once you have seen what i
 
 Mochi installs for your user only and needs no administrator rights.
 
-**Want Mochi Files and Mochi Tiles too?** The [Mochi Suite installer](https://github.com/barttob/mochi-suite#install) installs
+**Want Mochi Files and Mochi Tiles too?** See all three on the [Mochi Suite website](https://barttob.github.io/mochi-suite/).
+The [Mochi Suite installer](https://github.com/barttob/mochi-suite#install) installs
 whichever of the three you choose, all at once:
 [`MochiSuiteSetup.exe`](https://github.com/barttob/mochi-suite/releases/latest/download/MochiSuiteSetup.exe).
 
