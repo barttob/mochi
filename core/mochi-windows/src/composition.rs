@@ -242,6 +242,22 @@ impl Morph {
         self.shape.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })
     }
 
+    /// Springs the anchored side to `y`, as `spring_to` does the rest of the shape.
+    pub fn spring_anchor(&self, y: f32, spring: Spring) -> crate::Result<()> {
+        self.shape.StartAnimation(h!("Offset.Y"), &self.spring(y, spring)?)
+    }
+
+    /// Fades an attached surface in from nothing, `delay_ms` from now.
+    pub fn fade_in(&self, surface: &crate::paint::Surface, delay_ms: u32, ms: u32) -> crate::Result<()> {
+        let visual = surface.visual();
+        visual.SetOpacity(0.0)?;
+        let fade = self.compositor.inner.CreateScalarKeyFrameAnimation()?;
+        fade.InsertKeyFrame(1.0, 1.0)?;
+        fade.SetDelayTime(TimeSpan { Duration: i64::from(delay_ms) * 10_000 })?;
+        fade.SetDuration(TimeSpan { Duration: i64::from(ms) * 10_000 })?;
+        visual.StartAnimation(h!("Opacity"), &fade)
+    }
+
     /// Puts `surface` in the shape, above the fill. Call once per surface.
     pub fn attach(&self, surface: &crate::paint::Surface) -> crate::Result<()> {
         let expression = if self.from_bottom {

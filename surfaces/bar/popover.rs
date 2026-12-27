@@ -1,15 +1,18 @@
-//! A Bit's open look, or the look of one of its items, in a popover next to its pill or item: focusable,
+//! A Bit's open look, or the look of one of its items, in a popover that grows out of its pill or item: focusable,
 //! keyboard-driven, closed by Escape or by clicking elsewhere.
+//!
+//! The window is larger than the panel in it (`geometry::popover_frame`), so Windows can spring the panel from the pill
+//! to its place, and later between sizes. The window's region keeps the rest of it out of the way.
 
 use mochi_bits::Click;
 use mochi_core::command::{Action, Outgoing};
 use mochi_core::config::Edge;
 use mochi_core::geometry::Rect;
-use mochi_glaze::Theme;
+use mochi_glaze::{Motion, Theme};
 use mochi_ui::aloud::{self, Scene, Spot, Wish};
 use mochi_ui::controls::{self, SLIDER_STEP};
 use mochi_ui::{DrawOp, HitTarget, Laid, Node, RectF, layout};
-use mochi_windows::composition::{Fill, Layer, Panel};
+use mochi_windows::composition::{Fill, Morph, Shape};
 use mochi_windows::monitors::Monitor;
 use mochi_windows::paint::Surface;
 use mochi_windows::window::{MouseButton, Window, WindowEvent, WindowKind, WindowSpec};
@@ -23,6 +26,14 @@ const PAD: f32 = 14.0;
 const MAX_WIDTH: f32 = 380.0;
 /// Space between the Bar and the popover, DIPs.
 const GAP: f32 = 8.0;
+/// Room in the window around everything the panel moves over, DIPs: its spring goes about 3% too far.
+const MARGIN: f32 = 24.0;
+/// Ends the panel's movement: the region gets as small as the panel, and live previews show, which Windows draws over
+/// everything and would not move along.
+const SETTLE_TIMER: usize = 1;
+const SETTLE_MS: u32 = 420;
+/// The content comes once the panel is on its way, ms.
+const CONTENT_FADE: (u32, u32) = (50, 150);
 
 const VK_TAB: u16 = 0x09;
 const VK_RETURN: u16 = 0x0D;
@@ -79,9 +90,14 @@ pub(crate) struct Popover {
     /// Reopen the Bar's keyboard focus when this closes.
     pub return_to_bar: bool,
     window: Window,
-    layer: Layer,
+    morph: Morph,
+    fill: Fill,
     surface: Surface,
-    panel: Option<Panel>,
+    /// The window on screen.
+    frame: Rect,
+    /// The panel on screen, where it is or is moving to; None before the first look.
+    panel: Option<Rect>,
+    moving: bool,
     laid: Laid,
     slider: Option<controls::SliderDrag>,
     field: controls::Field,
@@ -117,9 +133,10 @@ impl Popover {
     ) -> mochi_windows::Result<Self> {
         let spec = WindowSpec { title: "Mochi popover", kind: WindowKind::Popup, rect: anchor };
         let window = Window::create(&spec, env.handler(Target::Popover(id)))?;
-        let layer = Layer::attach(&env.compositor, &window)?;
+        let fill = Fill::panel(theme, monitor.scale());
+        let morph = Morph::new(&env.compositor, &window, fill, false)?;
         let surface = env.painter.surface(1, 1)?;
-        layer.add_surface(&surface, 0.0, 0.0)?;
+        morph.attach(&surface)?;
         let mut popover = Self {
             id,
             bar,
@@ -128,9 +145,12 @@ impl Popover {
             name,
             return_to_bar: false,
             window,
-            layer,
+            morph,
+            fill,
             surface,
+            frame: anchor,
             panel: None,
+            moving: false,
             laid: Laid::default(),
             slider: None,
             field: controls::Field::default(),
@@ -146,15 +166,6 @@ impl Popover {
             previews: Previews::default(),
         };
         popover.set_content(env, content, theme)?;
-        if theme.motion {
-            let s = monitor.scale();
-            let from = match edge {
-                Edge::Top => -8.0 * s,
-                Edge::Bottom => 8.0 * s,
-                Edge::Left | Edge::Right => 0.0,
-            };
-            let _ = popover.layer.reveal(from, theme.springs.open);
-        }
         popover.window.activate();
         Ok(popover)
     }
@@ -165,7 +176,13 @@ impl Popover {
 
     /// Where the popover is on screen.
     pub fn rect(&self) -> Rect {
-        self.window.rect()
+        self.panel.unwrap_or(self.anchor)
+    }
+
+    /// The panel in window pixels.
+    fn in_window(&self) -> Rect {
+        let panel = self.rect();
+        Rect::new(panel.x - self.frame.x, panel.y - self.frame.y, panel.width, panel.height)
     }
 
     /// The key of the item under the pointer.
@@ -189,17 +206,69 @@ impl Popover {
         let size =
             (((self.laid.width + 2.0 * PAD) * s).ceil() as i32, ((self.laid.height + 2.0 * PAD) * s).ceil() as i32);
         let rect = geometry::popover_rect(self.anchor, size, self.edge, self.monitor.work, gap);
-        let old = self.window.rect();
-        if old != rect {
-            self.window.set_rect(rect)?;
+        let fill = Fill::panel(theme, s);
+        if fill != self.fill {
+            self.morph.set_fill(fill)?;
+            self.fill = fill;
         }
-        if old.width != rect.width || old.height != rect.height || self.panel.is_none() {
-            let _ = self.layer.clear_panels();
-            let fill = Fill::panel(theme, s);
-            self.panel =
-                Some(self.layer.add_panel(0.0, 0.0, rect.width as f32, rect.height as f32, theme.radius * s, fill)?);
+        if self.panel != Some(rect) {
+            self.go_to(rect, theme)?;
         }
         self.draw(env, theme, true)
+    }
+
+    /// Moves the panel to `rect` on screen: out of the pill when it opens, else from where it is.
+    fn go_to(&mut self, rect: Rect, theme: &Theme) -> mochi_windows::Result<()> {
+        let s = self.scale();
+        let px = |dips: f32| (dips * s).round() as i32;
+        let from = self.panel.replace(rect);
+        let fits = self.frame.contains(&rect);
+        if from.is_none() || !fits {
+            let widest = (MAX_WIDTH + 2.0 * PAD) * s;
+            let (work, gap) = (self.monitor.work, px(GAP));
+            let frame = geometry::popover_frame(self.anchor, widest.ceil() as i32, self.edge, work, gap, px(MARGIN));
+            self.window.set_rect(frame)?;
+            self.frame = frame;
+        }
+        let frame = self.frame;
+        let shape = |r: Rect| Shape {
+            centre: (r.x - frame.x) as f32 + r.width as f32 / 2.0,
+            width: r.width as f32,
+            height: r.height as f32,
+            radius: theme.radius * s,
+        };
+        let top = |r: Rect| (r.y - frame.y) as f32;
+        let start = from.unwrap_or(self.anchor);
+        if from.is_none() {
+            self.morph.set(shape(start))?;
+            self.morph.set_anchor(top(start), 0.0)?;
+        }
+        // When the window itself had to move, a spring in it would start from the wrong place.
+        self.moving = theme.motion && (from.is_none() || fits);
+        if !self.moving {
+            self.morph.set(shape(rect))?;
+            self.morph.set_anchor(top(rect), 0.0)?;
+            self.settle();
+            return Ok(());
+        }
+        let grows = i64::from(rect.width) * i64::from(rect.height) >= i64::from(start.width) * i64::from(start.height);
+        let spring = if grows { Motion::BLOB.open } else { Motion::BLOB.close };
+        self.morph.spring_to(shape(rect), spring)?;
+        self.morph.spring_anchor(top(rect), spring)?;
+        if from.is_none() {
+            self.morph.fade_in(&self.surface, CONTENT_FADE.0, CONTENT_FADE.1)?;
+        }
+        let way = start.union(&rect).grown(px(MARGIN));
+        self.window.set_region(Some(&[Rect::new(way.x - frame.x, way.y - frame.y, way.width, way.height)]));
+        self.window.set_timer(SETTLE_TIMER, SETTLE_MS);
+        Ok(())
+    }
+
+    /// The panel is in its place: from now on the window takes no more room than it.
+    fn settle(&mut self) {
+        self.moving = false;
+        self.window.kill_timer(SETTLE_TIMER);
+        self.window.set_region(Some(&[self.in_window()]));
     }
 
     fn paint(&mut self, env: &Env, theme: &Theme) -> mochi_windows::Result<()> {
@@ -208,7 +277,7 @@ impl Popover {
 
     fn draw(&mut self, env: &Env, theme: &Theme, changed: bool) -> mochi_windows::Result<()> {
         let s = self.scale();
-        let (w, h) = self.window.client_size();
+        let Rect { width: w, height: h, .. } = self.rect();
         let size = (w.max(1) as u32, h.max(1) as u32);
         if self.surface.size() != size {
             self.surface.resize(size.0, size.1)?;
@@ -222,7 +291,7 @@ impl Popover {
         let sync = changed || scroll != self.scroll;
         self.scroll = scroll;
         if sync {
-            let origin = self.rect();
+            let origin = self.frame;
             self.hover = self.pointer.and_then(|(x, y)| self.hit_at(x - origin.x, y - origin.y));
             self.row = self.pointer.and_then(|(x, y)| self.row_at(x - origin.x, y - origin.y));
         }
@@ -241,14 +310,16 @@ impl Popover {
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         ops.splice(0..0, DrawOp::wash(bounds, theme.radius, theme));
         for op in &mut ops {
-            // The panel is drawn under the content and does not clip it.
+            // Where the panel ends, not where it is on its way there.
             if let DrawOp::Glow { within, .. } = op {
                 *within = Some((bounds, theme.radius));
             }
         }
         env.painter.draw(&self.surface, &ops, s)?;
-        if sync {
-            self.previews.sync(&self.window, &ops, s);
+        if self.moving {
+            self.previews.clear();
+        } else if sync {
+            self.previews.sync_within(&self.window, &ops, s, self.in_window());
         }
         self.window.tell(|| self.scene());
         Ok(())
@@ -256,9 +327,10 @@ impl Popover {
 
     fn scene(&self) -> Scene {
         let mut scene = Scene::window(&self.name);
-        let (s, (w, h)) = (self.scale(), self.window.client_size());
-        let clip = RectF::new(0.0, PAD, w as f32 / s, h as f32 / s - 2.0 * PAD);
-        let spot = Spot { offset: (PAD, PAD - self.scroll), scale: s, clip: Some(clip), ..Spot::default() };
+        let (s, panel) = (self.scale(), self.in_window());
+        let (x, y) = (panel.x as f32 / s, panel.y as f32 / s);
+        let clip = RectF::new(x, y + PAD, panel.width as f32 / s, panel.height as f32 / s - 2.0 * PAD);
+        let spot = Spot { offset: (x + PAD, y + PAD - self.scroll), scale: s, clip: Some(clip), ..Spot::default() };
         scene.add(&self.laid, &spot, self.focus);
         scene
     }
@@ -293,14 +365,24 @@ impl Popover {
         }
     }
 
+    /// Window pixels in the content's DIPs.
+    fn in_content(&self, x: i32, y: i32) -> (f32, f32) {
+        let (s, panel) = (self.scale(), self.in_window());
+        ((x - panel.x) as f32 / s - PAD, (y - panel.y) as f32 / s - PAD + self.scroll)
+    }
+
+    fn on_panel(&self, x: i32, y: i32) -> bool {
+        self.in_window().contains(&Rect::new(x, y, 1, 1))
+    }
+
     fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
-        let s = self.scale();
-        self.laid.hit_at(x as f32 / s - PAD, y as f32 / s - PAD + self.scroll).map(|(i, _)| i)
+        let at = self.on_panel(x, y).then(|| self.in_content(x, y))?;
+        self.laid.hit_at(at.0, at.1).map(|(i, _)| i)
     }
 
     fn row_at(&self, x: i32, y: i32) -> Option<RectF> {
-        let s = self.scale();
-        self.laid.row_at(x as f32 / s - PAD, y as f32 / s - PAD + self.scroll)
+        let at = self.on_panel(x, y).then(|| self.in_content(x, y))?;
+        self.laid.row_at(at.0, at.1)
     }
 
     /// The key of control `index` and where it is on screen, when it is an item.
@@ -317,7 +399,7 @@ impl Popover {
 
     fn to_screen(&self, rect: RectF) -> Rect {
         let s = self.scale();
-        let origin = self.window.rect();
+        let origin = self.rect();
         let r = rect.offset(PAD, PAD - self.scroll);
         let (x, y) = ((r.x * s).round() as i32, (r.y * s).round() as i32);
         Rect::new(origin.x + x, origin.y + y, (r.right() * s).round() as i32 - x, (r.bottom() * s).round() as i32 - y)
@@ -333,11 +415,11 @@ impl Popover {
         if keep { Request::Nothing } else { Request::Close { lost_focus: false } }
     }
 
-    /// Activates control `index`, clicked at `at_x` DIPs from the popover's left or, from the keyboard, with a
-    /// slider moved by `step`.
+    /// Activates control `index`, clicked at `at_x` DIPs from the content's left or, from the keyboard, with a slider
+    /// moved by `step`.
     fn activate(&mut self, env: &Env, theme: &Theme, index: usize, at_x: Option<f32>, step: f32) -> Request {
         let Some(hit) = self.laid.hits.get(index) else { return Request::Nothing };
-        match controls::action(hit, at_x.map(|x| x - PAD), step) {
+        match controls::action(hit, at_x, step) {
             Some(action) => self.run(env, action),
             None => {
                 // A text field: clicking it gives it focus.
@@ -352,8 +434,16 @@ impl Popover {
         match event {
             WindowEvent::Activated(false) => Request::Close { lost_focus: true },
             WindowEvent::Reader => self.heard(env, theme),
+            WindowEvent::Timer(SETTLE_TIMER) => {
+                self.settle();
+                let _ = self.draw(env, theme, true);
+                Request::Nothing
+            }
+            // Only while it moves does the window take more room than the panel, its pill included: a second click
+            // there closes it again.
+            WindowEvent::MouseDown { x, y, .. } if !self.on_panel(x, y) => Request::Close { lost_focus: true },
             WindowEvent::MouseDown { button: MouseButton::Left, x, y, press } => {
-                let (index, at) = (self.hit_at(x, y), x as f32 / self.scale() - PAD);
+                let (index, at) = (self.hit_at(x, y), self.in_content(x, y).0);
                 if self.field.press(&self.laid, &mut self.focus, index, at, press, env.painter.measurer()) {
                     self.window.capture();
                     let _ = self.paint(env, theme);
@@ -381,7 +471,7 @@ impl Popover {
                 if !drag.is_timeline(&self.laid) {
                     let _ = self.paint(env, theme);
                 }
-                match drag.finish(&self.laid, x as f32 / self.scale() - PAD) {
+                match drag.finish(&self.laid, self.in_content(x, y).0) {
                     Some(action) => self.run(env, action),
                     None => Request::Nothing,
                 }
@@ -399,9 +489,8 @@ impl Popover {
                 Request::Nothing
             }
             WindowEvent::MouseMove { x, y } => {
-                let origin = self.rect();
-                self.pointer = Some((origin.x + x, origin.y + y));
-                let at = x as f32 / self.scale() - PAD;
+                self.pointer = Some((self.frame.x + x, self.frame.y + y));
+                let at = self.in_content(x, y).0;
                 if let Some(changed) = self.field.drag(&self.laid, self.focus, at, env.painter.measurer()) {
                     if changed {
                         let _ = self.paint(env, theme);
@@ -450,7 +539,7 @@ impl Popover {
                 }
                 match index {
                     Some(i) if button == MouseButton::Left => {
-                        self.activate(env, theme, i, Some(x as f32 / self.scale()), 0.0)
+                        self.activate(env, theme, i, Some(self.in_content(x, y).0), 0.0)
                     }
                     _ => Request::Nothing,
                 }

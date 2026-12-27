@@ -49,6 +49,7 @@ found, and what was turned down and why. Superseded decisions stay; the newer on
 | [0042](0042-tiles-workspaces.md) | Windows on hidden workspaces of Mochi Tiles stay in Flip, Spread, Pop and the taskbar: Tiles marks them, and shows one when asked; the Workspaces Bit asks it what there is | Accepted |
 | [0043](0043-screen-readers.md) | Screen readers are answered from a scene, the window in words, made from the labels there were | Accepted |
 | [0044](0044-one-thing-first.md) | Each panel shows one thing first, the accent marks what is on, chosen or moving, and row buttons wait for the pointer | Accepted, amends 0029 |
+| [0045](0045-popovers-from-their-pill.md) | Popovers grow out of the pill they belong to, in a window larger than their panel | Accepted, amends 0009 |
 
 All measurements were taken on one machine: Windows build 26300, 20 logical processors, main screen 3440×1440 at
 100%, second screen 1440×2560 left of it. Rerun them on other machines before relying on exact numbers.

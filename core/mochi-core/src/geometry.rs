@@ -22,6 +22,21 @@ impl Rect {
         self.y + self.height
     }
 
+    pub const fn contains(&self, other: &Self) -> bool {
+        self.x <= other.x && self.y <= other.y && self.right() >= other.right() && self.bottom() >= other.bottom()
+    }
+
+    /// The smallest rectangle around both.
+    pub fn union(&self, other: &Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Self::new(x, y, self.right().max(other.right()) - x, self.bottom().max(other.bottom()) - y)
+    }
+
+    /// `by` more on every side.
+    pub const fn grown(&self, by: i32) -> Self {
+        Self::new(self.x - by, self.y - by, self.width + 2 * by, self.height + 2 * by)
+    }
+
     /// Whether the two share any area; touching edges do not.
     pub const fn overlaps(&self, other: &Self) -> bool {
         self.x < other.right() && other.x < self.right() && self.y < other.bottom() && other.y < self.bottom()

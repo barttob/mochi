@@ -101,6 +101,13 @@ pub fn popover_rect(anchor: Rect, size: (i32, i32), edge: Edge, screen: Rect, ga
     }
 }
 
+/// The window of a popover for a pill at `anchor`: around the pill it grows out of and every place a popover up to
+/// `widest` pixels wide can take, with `margin` for a spring that goes too far. It stays while the popover changes
+/// size, so that only the panel in it moves.
+pub(crate) fn popover_frame(anchor: Rect, widest: i32, edge: Edge, screen: Rect, gap: i32, margin: i32) -> Rect {
+    popover_rect(anchor, (widest, screen.height), edge, screen, gap).union(&anchor).grown(margin)
+}
+
 /// Where a peek `size` pixels big opens beside `owner` (a popover, screen pixels) for an item at `anchor`: to its
 /// right when there is room on `screen`, else to its left, level with the item and kept on the screen.
 pub fn beside(anchor: Rect, owner: Rect, size: (i32, i32), screen: Rect, gap: i32) -> Rect {
@@ -172,6 +179,24 @@ mod tests {
         assert_eq!(strip(SCREEN, Edge::Right, 48), Rect::new(3392, 0, 48, 1440));
         let left = Rect::new(-1440, -634, 1440, 2560);
         assert_eq!(strip(left, Edge::Left, 48), Rect::new(-1440, -634, 48, 2560));
+    }
+
+    #[test]
+    fn a_popovers_window_holds_its_pill_and_the_panel_at_every_size() {
+        let left_screen = Rect::new(-1440, -634, 1440, 2560);
+        for (screen, edge, anchor) in [
+            (SCREEN, Edge::Top, Rect::new(3300, 4, 130, 28)),
+            (SCREEN, Edge::Bottom, Rect::new(6, 1408, 40, 28)),
+            (left_screen, Edge::Left, Rect::new(-1436, 200, 40, 90)),
+            (left_screen, Edge::Right, Rect::new(-44, 1880, 40, 30)),
+        ] {
+            let frame = popover_frame(anchor, 408, edge, screen, 8, 24);
+            assert!(frame.contains(&anchor.grown(24)), "{edge:?}: {frame:?}");
+            for size in [(120, 60), (408, 900), (300, 4000)] {
+                let panel = popover_rect(anchor, size, edge, screen, 8);
+                assert!(frame.contains(&panel.grown(24)), "{edge:?} {size:?}: {panel:?} in {frame:?}");
+            }
+        }
     }
 
     #[test]
