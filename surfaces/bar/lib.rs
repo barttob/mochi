@@ -109,6 +109,8 @@ struct Inner {
     specs: BTreeMap<String, Spec>,
     notice: Option<String>,
     bars: Vec<Bar>,
+    /// The screens a fullscreen app covers; their Bars hide.
+    covered: Vec<Rect>,
     popover: Option<Popover>,
     tooltip: Option<Tooltip>,
     /// The item the pointer rests on, and the peek showing its `item_peek` (None when it has none).
@@ -139,6 +141,7 @@ impl Host {
                 specs: BTreeMap::new(),
                 notice: None,
                 bars: Vec::new(),
+                covered: Vec::new(),
                 popover: None,
                 tooltip: None,
                 rest: None,
@@ -168,6 +171,21 @@ impl Host {
             inner.theme = theme;
             inner.locale = locale;
             inner.rebuild();
+        });
+    }
+
+    /// A fullscreen app covers these screens now, and no others: their Bars, and the Blob with its Bar, hide.
+    pub fn set_covered(&self, screens: Vec<Rect>) {
+        self.with(|inner| {
+            if inner.covered == screens {
+                return;
+            }
+            inner.covered = screens;
+            for index in 0..inner.bars.len() {
+                let hide = inner.covered.contains(&inner.bars[index].monitor.rect);
+                let request = inner.bars[index].hide(&inner.env, hide);
+                inner.bar_request(index, request);
+            }
         });
     }
 
@@ -346,6 +364,7 @@ impl Inner {
                     Ok(mut bar) => {
                         bar.catch_up(&self.env, &self.theme, &self.latest);
                         bar.set_notice(&self.env, &self.theme, self.notice.as_deref());
+                        bar.hide(&self.env, self.covered.contains(&monitor.rect));
                         self.bars.push(bar);
                     }
                     Err(error) => eprintln!("mochi: bar on {}: {error}", monitor.name),

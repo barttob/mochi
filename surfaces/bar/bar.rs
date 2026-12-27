@@ -319,6 +319,7 @@ pub(crate) struct Bar {
     drag: Option<Dragging>,
     /// The window that had focus before the Bar took it, to give it back on Escape.
     previous: Option<WindowId>,
+    /// Behind a fullscreen app. A new Bar starts so, until `hide` shows it.
     hidden: bool,
     /// Where the Blob's gap was last laid out, to tell the app when it moves.
     blob_gap: Option<Rect>,
@@ -404,14 +405,33 @@ impl Bar {
             press: None,
             drag: None,
             previous: None,
-            hidden: false,
+            hidden: true,
             blob_gap: None,
             detached_blob,
         };
         bar.place()?;
         bar.layout(env, theme);
-        bar.window.show();
         Ok(bar)
+    }
+
+    /// Hides the Bar behind a fullscreen app on its screen, or shows it again.
+    pub fn hide(&mut self, env: &Env, hide: bool) -> Request {
+        if hide == self.hidden {
+            return Request::Nothing;
+        }
+        self.hidden = hide;
+        if hide {
+            self.pointer = None;
+            self.hover = None;
+            self.press = None;
+            self.cancel_drag();
+            self.window.hide();
+        } else {
+            self.window.show();
+            self.window.raise();
+        }
+        env.emit(Outgoing::Rearranged);
+        if hide { Request::Hidden } else { Request::Repositioned }
     }
 
     fn scale(&self) -> f32 {
@@ -1248,25 +1268,6 @@ impl Bar {
                 if self.place().is_ok() {
                     self.layout(env, theme);
                     return Request::Repositioned;
-                }
-                Request::Nothing
-            }
-            WindowEvent::AppBar { notification: appbar::FULLSCREEN_APP, param } => {
-                let hide = param != 0 && appbar::fullscreen_on(self.monitor.rect);
-                if hide != self.hidden {
-                    self.hidden = hide;
-                    if hide {
-                        self.pointer = None;
-                        self.hover = None;
-                        self.press = None;
-                        self.cancel_drag();
-                        self.window.hide();
-                    } else {
-                        self.window.show();
-                        self.window.raise();
-                    }
-                    env.emit(Outgoing::Rearranged);
-                    return if hide { Request::Hidden } else { Request::Repositioned };
                 }
                 Request::Nothing
             }

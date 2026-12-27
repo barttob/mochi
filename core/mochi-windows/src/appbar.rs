@@ -1,4 +1,4 @@
-//! Registering Bars as app bars: reserving screen space for them and hearing when a fullscreen app comes and goes.
+//! Registering Bars as app bars: reserving screen space for them.
 
 use mochi_core::config::Edge;
 use mochi_core::geometry::Rect;
@@ -7,17 +7,13 @@ use windows::Win32::UI::Shell::{
     ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_ACTIVATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
     ABM_WINDOWPOSCHANGED, APPBARDATA, SHAppBarMessage,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowRect,
-};
 
 use crate::window::{APPBAR_MESSAGE, Window, from_rect, to_rect};
 
-/// `WindowEvent::AppBar` notifications.
-pub const POSITION_CHANGED: u32 = 1; // ABN_POSCHANGED
-pub const FULLSCREEN_APP: u32 = 2; // ABN_FULLSCREENAPP; param is 1 when one opened, 0 when it closed
+/// The `WindowEvent::AppBar` notification that the screen's free space changed (`ABN_POSCHANGED`).
+pub const POSITION_CHANGED: u32 = 1;
 
-/// A window registered as an app bar. Every Bar registers, reserving space or not, to hear about fullscreen apps.
+/// A window registered as an app bar. Every Bar registers, reserving space or not, to hear when the space changes.
 pub struct AppBar {
     hwnd: HWND,
 }
@@ -82,23 +78,4 @@ impl Drop for AppBar {
 
 fn data(hwnd: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hwnd, lParam: LPARAM(0), ..Default::default() }
-}
-
-/// True when the window in front covers all of `monitor` and is not the desktop: a fullscreen app or game.
-pub fn fullscreen_on(monitor: Rect) -> bool {
-    let front = unsafe { GetForegroundWindow() };
-    if front.is_invalid() || front == unsafe { GetDesktopWindow() } || front == unsafe { GetShellWindow() } {
-        return false;
-    }
-    let mut class = [0u16; 32];
-    let len = unsafe { GetClassNameW(front, &mut class) }.max(0) as usize;
-    if matches!(String::from_utf16_lossy(&class[..len]).as_str(), "WorkerW" | "Progman") {
-        return false;
-    }
-    let mut rc = RECT::default();
-    if unsafe { GetWindowRect(front, &mut rc) }.is_err() {
-        return false;
-    }
-    let r = from_rect(rc);
-    r.x <= monitor.x && r.y <= monitor.y && r.right() >= monitor.right() && r.bottom() >= monitor.bottom()
 }

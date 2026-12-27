@@ -372,15 +372,15 @@ fn app_window_of(hwnd: HWND) -> Option<HWND> {
     if style & WS_EX_TOOLWINDOW.0 != 0 && style & WS_EX_APPWINDOW.0 == 0 {
         return None;
     }
-    let owner = pid(root);
-    if owner == unsafe { GetCurrentProcessId() } || SHELL_CLASSES.contains(&class(root).as_str()) {
-        return None;
+    (pid(root) != unsafe { GetCurrentProcessId() } && !is_shell(root, &class(root))).then_some(root)
+}
+
+/// Whether a window with class `class` is part of Windows itself: the desktop, a taskbar, Start, Search and the like.
+pub(crate) fn is_shell(hwnd: HWND, class: &str) -> bool {
+    SHELL_CLASSES.contains(&class) || {
+        let exe = exe_stem(pid(hwnd));
+        SHELL_PROGRAMS.iter().any(|p| p.eq_ignore_ascii_case(&exe))
     }
-    let exe = exe_stem(owner);
-    if SHELL_PROGRAMS.iter().any(|p| p.eq_ignore_ascii_case(&exe)) {
-        return None;
-    }
-    Some(root)
 }
 
 type TrackerCallback = Box<dyn FnMut(Option<WindowId>)>;

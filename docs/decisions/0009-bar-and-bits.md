@@ -25,9 +25,12 @@ config watch, command pipe ─▶ channel ─┤  wake
   `mochi-windows::paint` draws them with Direct2D and DirectWrite onto composition surfaces, or into PNG files for
   `mochi render` and the visual tests. Pills and popovers are composition panels (blurred host backdrop plus tint,
   or solid) under one painted surface per window.
+- **Fullscreen apps:** a Bar hides while one covers its screen. Explorer's `ABN_FULLSCREENAPP` was used at first, but
+  it can stay away altogether (seen on the desktop: no app bar heard anything), so `mochi_windows::fullscreen` follows
+  the window in front and the covering ones through WinEvents, without polling. A screen stays covered while an app on
+  another screen is used, or a dialog of the fullscreen app or one of Mochi's own windows is in front.
 - **App bars:** every Bar registers with `SHAppBarMessage`. A reserving Bar takes its strip after the Windows
-  taskbar's, so the two stack. Every Bar hears `ABN_FULLSCREENAPP` and hides when the window in front covers its
-  screen. A floating Bar with a transparent rail sets its window region to its pills, so clicks between pills reach
+  taskbar's, so the two stack. A floating Bar with a transparent rail sets its window region to its pills, so clicks between pills reach
   the windows below. This is phase 0's open point (0002) solved for the Bar.
   A restarted Explorer knows no Bars, so for 30 s after a start, a change of settings and `TaskbarCreated`, the shell
   looks every 2 s whether the work area leaves the strips free, and makes the Bars again when it does not.

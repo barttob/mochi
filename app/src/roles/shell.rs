@@ -39,6 +39,7 @@ use mochi_services::Services;
 use mochi_snap::Snap;
 use mochi_spread::Spread;
 use mochi_windows::composition::{self, Compositor};
+use mochi_windows::fullscreen::FullscreenWatch;
 use mochi_windows::paint::Painter;
 use mochi_windows::registry::KeyWatch;
 use mochi_windows::toplevel::{self, WindowId};
@@ -88,6 +89,7 @@ struct Controller {
     spread: Spread,
     snap: Snap,
     pick: Pick,
+    fullscreen: FullscreenWatch,
     /// Where the Blob was last put.
     slot: Option<Slot>,
     services: Services,
@@ -197,6 +199,10 @@ pub fn run(options: ShellOptions) -> crate::Result {
         snap: Snap::new(compositor.clone(), painter.clone()),
         pick: Pick::new(compositor.clone(), painter.clone(), window.waker()),
         slot: None,
+        fullscreen: {
+            let waker = window.waker();
+            FullscreenWatch::start(move || waker.wake())
+        },
         services: Services::new(sink.clone()),
         sink,
         events,
@@ -292,6 +298,8 @@ impl Controller {
             }
             WindowEvent::Timer(SCREENS_TIMER) => {
                 window.kill_timer(SCREENS_TIMER);
+                self.fullscreen.check();
+                self.host.set_covered(self.fullscreen.covered());
                 self.host.screens_changed();
                 self.place_blob(true);
                 self.profiles_changed();
@@ -325,6 +333,7 @@ impl Controller {
 
     /// Handles everything that has come in, then starts or stops services to match what is on screen.
     fn wake(&mut self) {
+        self.host.set_covered(self.fullscreen.covered());
         loop {
             let mut busy = false;
             while let Ok(event) = self.events.try_recv() {

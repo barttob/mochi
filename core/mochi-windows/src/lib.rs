@@ -21,6 +21,7 @@ pub mod fence;
 pub mod files;
 pub mod filewatch;
 pub mod fonts;
+pub mod fullscreen;
 mod gpu;
 pub mod hotkey;
 pub mod http;
