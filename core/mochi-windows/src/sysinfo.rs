@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use mochi_core::events::SystemStats;
+use mochi_core::events::{GpuStats, SystemDetail, SystemStats};
 use windows::Win32::Foundation::{FILETIME, NO_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
@@ -17,12 +17,31 @@ const HARDWARE_INTERFACE: u8 = 1 << 0;
 const FILTER_INTERFACE: u8 = 1 << 1;
 
 /// Turns successive readings into rates. The first sample has no earlier one to compare with, so its processor
-/// use and its network and drive rates are 0.
+/// use and its network and drive rates are 0. Readings not asked for stay as they last were.
 #[derive(Default)]
 pub struct Sampler {
     last: Option<Reading>,
+    network: Option<Traffic>,
     gpus: Gpus,
     drives: Drives,
+    net_down: u64,
+    net_up: u64,
+    cards: Vec<GpuStats>,
+}
+
+/// What the network adapters had carried when they were last asked.
+#[derive(Clone, Copy)]
+struct Traffic {
+    at: Instant,
+    received: u64,
+    sent: u64,
+}
+
+impl Traffic {
+    fn now() -> Self {
+        let (received, sent) = network_octets();
+        Self { at: Instant::now(), received, sent }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -31,8 +50,6 @@ struct Reading {
     /// Idle and busy-plus-idle processor time, in 100 ns ticks over all processors.
     idle: u64,
     total: u64,
-    received: u64,
-    sent: u64,
     read: u64,
     written: u64,
 }
@@ -42,19 +59,44 @@ impl Sampler {
         Self::default()
     }
 
-    pub fn sample(&mut self) -> SystemStats {
+    /// Counts the rates in `detail` from now on, after a time in which they were not asked for.
+    pub fn restart(&mut self, detail: SystemDetail) {
+        if detail.network {
+            self.network = Some(Traffic::now());
+        }
+        if detail.gpus {
+            self.gpus.restart();
+        }
+    }
+
+    pub fn sample(&mut self, detail: SystemDetail) -> SystemStats {
         let (idle, total) = cpu_times();
-        let (received, sent) = network_octets();
         let (drives, (read, written)) = self.drives.sample();
-        let now = Reading { at: Instant::now(), idle, total, received, sent, read, written };
+        let now = Reading { at: Instant::now(), idle, total, read, written };
         let (memory_used, memory_total) = memory();
-        let gpus = self.gpus.sample();
-        let mut stats = SystemStats { memory_used, memory_total, gpus, drives, ..Default::default() };
+        if detail.network {
+            let now = Traffic::now();
+            if let Some(last) = self.network.replace(now) {
+                let seconds = now.at.duration_since(last.at).as_secs_f64();
+                self.net_down = rate(now.received.saturating_sub(last.received), seconds);
+                self.net_up = rate(now.sent.saturating_sub(last.sent), seconds);
+            }
+        }
+        if detail.gpus {
+            self.cards = self.gpus.sample();
+        }
+        let mut stats = SystemStats {
+            memory_used,
+            memory_total,
+            net_down: self.net_down,
+            net_up: self.net_up,
+            gpus: self.cards.clone(),
+            drives,
+            ..Default::default()
+        };
         if let Some(last) = self.last {
             stats.cpu_percent = cpu_percent(now.idle.saturating_sub(last.idle), now.total.saturating_sub(last.total));
             let seconds = now.at.duration_since(last.at).as_secs_f64();
-            stats.net_down = rate(now.received.saturating_sub(last.received), seconds);
-            stats.net_up = rate(now.sent.saturating_sub(last.sent), seconds);
             stats.disk_read = rate(now.read.saturating_sub(last.read), seconds);
             stats.disk_written = rate(now.written.saturating_sub(last.written), seconds);
         }
@@ -132,11 +174,13 @@ mod tests {
     #[test]
     fn samples_the_machine() {
         let mut sampler = Sampler::new();
-        let first = sampler.sample();
+        let first = sampler.sample(SystemDetail::ALL);
         assert_eq!((first.cpu_percent, first.net_down, first.net_up), (0.0, 0, 0));
         std::thread::sleep(std::time::Duration::from_millis(50));
-        let second = sampler.sample();
+        let second = sampler.sample(SystemDetail::ALL);
         assert!((0.0..=100.0).contains(&second.cpu_percent));
         assert!(second.memory_total > 0 && second.memory_used <= second.memory_total);
+        let third = sampler.sample(SystemDetail::default());
+        assert_eq!((third.net_down, third.net_up, third.gpus), (second.net_down, second.net_up, second.gpus));
     }
 }

@@ -25,6 +25,8 @@ const PART: u8 = 2;
 /// Reused between calls so that scoring allocates nothing once the buffers have grown.
 #[derive(Default)]
 struct Buffers {
+    /// The query the fields below `starts` were made from: one is scored against thousands of texts in a row.
+    typed: String,
     text: Vec<char>,
     starts: Vec<u8>,
     /// The query folded, its words joined by one space.
@@ -33,6 +35,16 @@ struct Buffers {
     words: Vec<(usize, usize)>,
     /// The query without its spaces, for acronyms and gappy matches.
     letters: Vec<char>,
+    /// Which of a to z are in `letters`, a bit for each.
+    a_to_z: u32,
+    /// `letters` has characters beyond ASCII.
+    beyond_ascii: bool,
+}
+
+/// The bit of an ASCII letter, whatever its case; none for other bytes.
+fn letter_bit(byte: u8) -> u32 {
+    let letter = (byte | 0x20).wrapping_sub(b'a');
+    if letter < 26 { 1 << letter } else { 0 }
 }
 
 thread_local! {
@@ -78,8 +90,10 @@ fn tie(extra: usize) -> u32 {
 
 impl Buffers {
     fn score(&mut self, query: &str, text: &str) -> Option<u32> {
-        self.read_query(query);
-        if self.query.is_empty() {
+        if self.typed != query {
+            self.read_query(query);
+        }
+        if self.query.is_empty() || !self.may_match(text) {
             return None;
         }
         self.read_text(text);
@@ -134,6 +148,8 @@ impl Buffers {
     }
 
     fn read_query(&mut self, query: &str) {
+        self.typed.clear();
+        self.typed.push_str(query);
         self.query.clear();
         self.words.clear();
         self.letters.clear();
@@ -146,6 +162,16 @@ impl Buffers {
             self.words.push((start, self.query.len()));
         }
         self.letters.extend(self.query.iter().filter(|c| **c != ' '));
+        let bytes = self.letters.iter().filter_map(|&c| u8::try_from(c).ok()).filter(u8::is_ascii);
+        self.a_to_z = bytes.fold(0, |bits, b| bits | letter_bit(b));
+        self.beyond_ascii = self.letters.iter().any(|c| !c.is_ascii());
+    }
+
+    /// Whether `text` has every letter of the query, which all kinds of match need. Far cheaper than `read_text`,
+    /// and most texts end here. Only says no to ASCII text, which folds to ASCII.
+    fn may_match(&self, text: &str) -> bool {
+        !text.is_ascii()
+            || !self.beyond_ascii && self.a_to_z & !text.bytes().fold(0, |bits, b| bits | letter_bit(b)) == 0
     }
 
     fn read_text(&mut self, text: &str) {
@@ -289,6 +315,8 @@ mod tests {
         assert_eq!(score("xyz", "Google Chrome"), None);
         assert_eq!(score("chromes", "Chrome"), None);
         assert_eq!(score("a", ""), None);
+        assert_eq!(score("żółw", "zlw"), None, "a letter is missing");
+        assert_eq!(score("日", "Notepad"), None);
     }
 
     #[test]

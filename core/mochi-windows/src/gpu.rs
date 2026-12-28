@@ -56,6 +56,15 @@ impl Gpus {
         }
         self.cards.iter_mut().map(Card::sample).collect()
     }
+
+    /// The next sample tells of the time from now on.
+    pub(crate) fn restart(&mut self) {
+        for card in &mut self.cards {
+            for id in 0..card.engines.len() {
+                card.engines[id] = card.engine(card.engines[id].id);
+            }
+        }
+    }
 }
 
 /// The cards Windows draws with; software ones are left out.
@@ -85,10 +94,14 @@ impl Card {
         let about = card.query(|query| query.Type = D3DKMT_QUERYSTATISTICS_ADAPTER)?;
         // SAFETY: the kernel filled in the member that belongs to D3DKMT_QUERYSTATISTICS_ADAPTER.
         let about = unsafe { about.QueryResult.AdapterInformation };
-        let engine = |id| Engine { id, at: Instant::now(), time: card.running_time(id), idle: 0 };
-        card.engines = (0..about.NodeCount).map(engine).collect();
+        card.engines = (0..about.NodeCount).map(|id| card.engine(id)).collect();
         card.segments = (0..about.NbSegments).filter(|&id| card.segment(id).is_some_and(|(own, _)| own)).collect();
         Some(card)
+    }
+
+    /// An engine as it is now.
+    fn engine(&self, id: u32) -> Engine {
+        Engine { id, at: Instant::now(), time: self.running_time(id), idle: 0 }
     }
 
     fn query(&self, ask: impl FnOnce(&mut D3DKMT_QUERYSTATISTICS)) -> Option<D3DKMT_QUERYSTATISTICS> {

@@ -258,6 +258,21 @@ pub struct DriveStats {
     pub total: u64,
 }
 
+/// The readings of `SystemStats` that cost Windows far more than the others, so they are only taken while they show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SystemDetail {
+    pub network: bool,
+    pub gpus: bool,
+}
+
+impl SystemDetail {
+    pub const ALL: Self = Self { network: true, gpus: true };
+
+    pub fn or(self, other: Self) -> Self {
+        Self { network: self.network || other.network, gpus: self.gpus || other.gpus }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SystemStats {
     /// All processors together, 0 to 100.
@@ -1109,8 +1124,11 @@ pub enum Need {
     Foreground,
     /// `Event::Media` whenever the media session changes.
     Media,
-    /// `Event::System` every `every_ms` milliseconds.
+    /// `Event::System` every `every_ms` milliseconds, with the readings of `SystemDetail` as they last were unless
+    /// something needs those too.
     System { every_ms: u32 },
+    /// These costly readings show; no service of its own, those of `System` hear of it.
+    SystemDetail(SystemDetail),
     /// Local subscription snapshots for Codex and Claude Code.
     Ai,
     /// `Event::Power` whenever the power state changes.
@@ -1388,6 +1406,8 @@ pub enum ServiceCommand {
     PingRule(String, PingRule),
     /// Something the user did with a Mod's Bit.
     Mod(crate::mods::Input),
+    /// The costly readings something shows now.
+    SystemDetail(SystemDetail),
     /// Fetch now instead of waiting for the next interval.
     Refresh,
 }

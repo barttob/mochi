@@ -134,6 +134,8 @@ struct Pill {
     kind: PillKind,
     /// 0 left, 1 centre, 2 right.
     zone: usize,
+    /// The look `laid` was made from.
+    look: Node,
     laid: Laid,
     /// Where the pill sits on the Bar, DIPs.
     rect: RectF,
@@ -159,6 +161,7 @@ impl Pill {
                 effects: resolve_effects(theme, glaze.bit.get(&spec.id)),
             },
             zone,
+            look: Node::Spacer(0.0),
             laid: Laid::default(),
             rect: RectF::default(),
             fit: 1.0,
@@ -362,6 +365,7 @@ impl Bar {
                         pills.push(Pill {
                             kind: PillKind::Blob { length },
                             zone,
+                            look: Node::Spacer(0.0),
                             laid: Laid::default(),
                             rect: RectF::default(),
                             fit: 1.0,
@@ -516,19 +520,21 @@ impl Bar {
         Some(Slot { screen: self.monitor.rect, bar: self.window.rect(), gap, edge, scale: self.scale() })
     }
 
-    /// Gives `event` to every Bit; returns whether the Bar's looks or layout changed.
+    /// Gives `event` to every Bit; returns whether one changed, be it only in its open look or its tooltip.
     pub fn event(&mut self, env: &Env, theme: &Theme, event: &Event) -> bool {
         let mut changed = false;
         for pill in &mut self.pills {
             if let PillKind::Bit { bit, .. } = &mut pill.kind
                 && bit.update(event)
             {
-                pill.dirty = true;
+                pill.dirty |= bit.closed() != pill.look;
                 changed = true;
             }
         }
-        if changed {
+        if self.pills.iter().any(|pill| pill.dirty) {
             self.layout(env, theme);
+        } else if changed {
+            self.window.tell(|| self.scene());
         }
         changed
     }
@@ -586,6 +592,7 @@ impl Bar {
             let pill = Pill {
                 kind: PillKind::Notice(message.to_string()),
                 zone: 2,
+                look: Node::Spacer(0.0),
                 laid: Laid::default(),
                 rect: RectF::default(),
                 fit: 1.0,
@@ -664,11 +671,12 @@ impl Bar {
         let mut cancel = false;
         for (i, pill) in self.pills.iter_mut().enumerate().filter(|(_, p)| p.dirty) {
             let theme = pill.effects().unwrap_or(theme);
+            let look = pill.node();
             let laid = if horizontal {
-                layout(&pill.node(), MAX_PILL, theme, measure)
+                layout(&look, MAX_PILL, theme, measure)
             } else {
                 // Give a padded Tasks icon its full width before fitting; otherwise the row clips its last child.
-                layout(&upright(pill.node()), (inner - 2.0).max(32.0), theme, measure)
+                layout(&upright(look.clone()), (inner - 2.0).max(32.0), theme, measure)
             };
             for (index, hit) in [&mut self.focus, &mut self.resume].into_iter().flatten() {
                 if *index == i {
@@ -679,6 +687,7 @@ impl Bar {
             let replaced = |hit| pill.key(hit) != laid.hits.get(hit).and_then(controls::item_key);
             cancel |= self.drag.as_ref().is_some_and(|d| d.pill == i && replaced(d.hit))
                 || self.press.as_ref().is_some_and(|p| p.pill == i && replaced(p.hit));
+            pill.look = look;
             pill.laid = laid;
             pill.dirty = false;
         }
@@ -1460,6 +1469,7 @@ mod tests {
         let mut pills = [Pill {
             kind: PillKind::Notice(String::new()),
             zone: 0,
+            look: Node::Spacer(0.0),
             laid: layout(&item, MAX_PILL, &theme, &IconsOnly),
             rect: RectF::default(),
             fit: 1.0,
@@ -1487,6 +1497,7 @@ mod tests {
         let pill = |zone, kind| Pill {
             kind,
             zone,
+            look: Node::Spacer(0.0),
             laid: Laid { width: 100.0, height: 20.0, ..Laid::default() },
             rect: RectF::default(),
             fit: 1.0,

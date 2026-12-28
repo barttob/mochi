@@ -4,7 +4,7 @@ mod config;
 mod logic;
 mod view;
 
-use mochi_core::events::{DriveStats, Event, GpuStats, Need, SystemStats};
+use mochi_core::events::{DriveStats, Event, GpuStats, Need, SystemDetail, SystemStats};
 use mochi_ui::Node;
 
 use crate::bit::{Bit, BitContext, Kind};
@@ -55,7 +55,11 @@ impl Bit for System {
     }
 
     fn needs(&self) -> Vec<Need> {
-        vec![Need::System { every_ms: self.config.every_ms }]
+        vec![Need::System { every_ms: self.config.every_ms }, Need::SystemDetail(self.config.detail())]
+    }
+
+    fn open_needs(&self) -> Vec<Need> {
+        vec![Need::SystemDetail(SystemDetail::ALL)]
     }
 
     fn update(&mut self, event: &Event) -> bool {
@@ -145,7 +149,9 @@ mod tests {
     #[test]
     fn shows_chosen_items_and_redraws_on_shown_changes_only() {
         let mut bit = bit("show = [\"cpu\", \"memory\", \"network\"]");
-        assert_eq!(bit.needs(), [Need::System { every_ms: 2000 }]);
+        let network = SystemDetail { network: true, gpus: false };
+        assert_eq!(bit.needs(), [Need::System { every_ms: 2000 }, Need::SystemDetail(network)]);
+        assert_eq!(bit.open_needs(), [Need::SystemDetail(SystemDetail::ALL)]);
         let sample = (KIND.sample)();
         assert!(bit.update(&sample[0]));
         assert_eq!(bit.closed().texts(), ["12%", "47%", "1.2 MB/s"]);

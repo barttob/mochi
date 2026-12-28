@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use mochi_core::events::SystemDetail;
+
 use crate::options::{self, OptionError, Options};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +40,14 @@ pub struct Config {
 }
 
 impl Config {
+    /// The costly readings the closed look shows.
+    pub fn detail(&self) -> SystemDetail {
+        SystemDetail {
+            network: self.show.contains(&Item::Network),
+            gpus: self.show.iter().any(|item| matches!(item, Item::Gpu | Item::Temperature)),
+        }
+    }
+
     pub fn read(options: &Options) -> Result<Self, OptionError> {
         options::only(options, &["every", "show"])?;
         let every = options::duration(options, "every", Duration::from_millis(500))?.unwrap_or(Duration::from_secs(2));

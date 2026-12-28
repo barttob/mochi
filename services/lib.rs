@@ -51,7 +51,7 @@ mod zones;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
 
-use mochi_core::events::{Event, Need, ServiceCommand};
+use mochi_core::events::{Event, Need, ServiceCommand, SystemDetail};
 use mochi_core::mods::Input;
 use mochi_windows::window::Waker;
 
@@ -100,20 +100,27 @@ pub struct Services {
     running: HashMap<Need, Box<dyn Service>>,
     /// Bits with a Mod whose open look shows.
     open: HashSet<String>,
+    /// The costly system readings that show.
+    detail: SystemDetail,
 }
 
 impl Services {
     pub fn new(sink: Sink) -> Self {
-        Self { sink, running: HashMap::new(), open: HashSet::new() }
+        Self { sink, running: HashMap::new(), open: HashSet::new(), detail: SystemDetail::default() }
     }
 
     /// Starts every needed service that is not running and stops every running one that is not needed.
     pub fn reconcile(&mut self, needs: impl IntoIterator<Item = Need>) {
         let mut wanted: HashSet<Need> = needs.into_iter().collect();
         let mut open = HashSet::new();
+        let mut detail = SystemDetail::default();
         wanted.retain(|need| match need {
             Need::ModOpen { bit } => {
                 open.insert(bit.clone());
+                false
+            }
+            Need::SystemDetail(shown) => {
+                detail = detail.or(*shown);
                 false
             }
             _ => true,
@@ -122,7 +129,16 @@ impl Services {
         for need in wanted {
             if !self.running.contains_key(&need) {
                 let service = start(&need, self.sink.clone());
+                if matches!(need, Need::System { .. }) {
+                    service.command(ServiceCommand::SystemDetail(detail));
+                }
                 self.running.insert(need, service);
+            }
+        }
+        if detail != self.detail {
+            self.detail = detail;
+            for (_, service) in self.running.iter().filter(|(need, _)| matches!(need, Need::System { .. })) {
+                service.command(ServiceCommand::SystemDetail(detail));
             }
         }
         for (need, service) in &self.running {
@@ -189,8 +205,8 @@ fn start(need: &Need, sink: Sink) -> Box<dyn Service> {
         Need::Snap(settings) => Box::new(snap::start(settings.clone(), sink)),
         Need::Pings { keep, save } => Box::new(pings::start(*keep, *save, sink)),
         Need::Mod { bit, name, options } => Box::new(mods::start(bit.clone(), name.clone(), options.clone(), sink)),
-        // `reconcile` tells the Mod itself.
-        Need::ModOpen { .. } => Box::new(Nothing),
+        // `reconcile` tells the services these are about.
+        Need::ModOpen { .. } | Need::SystemDetail(_) => Box::new(Nothing),
     }
 }
 
