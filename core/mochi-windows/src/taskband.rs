@@ -864,6 +864,92 @@ mod tests {
     }
 
     #[test]
+    fn icons_only_explorer_has_are_found() {
+        alone::run(|| {
+            let instance = unsafe { GetModuleHandleW(None) }.unwrap();
+            register_classes(instance);
+            for (name, proc) in [(w!("SysPager"), band_proc as _), (w!("ToolbarWindow32"), toolbar_proc as _)] {
+                let class = WNDCLASSEXW {
+                    cbSize: size_of::<WNDCLASSEXW>() as u32,
+                    lpfnWndProc: Some(proc),
+                    hInstance: instance.into(),
+                    lpszClassName: name,
+                    ..Default::default()
+                };
+                assert_ne!(unsafe { RegisterClassExW(&class) }, 0);
+            }
+            let window = |class, style, parent| {
+                let instance = Some(instance.into());
+                unsafe {
+                    CreateWindowExW(Default::default(), class, w!(""), style, 0, 0, 0, 0, parent, None, instance, None)
+                }
+                .unwrap()
+            };
+            let explorer = window(TRAY_CLASS, WS_POPUP, None);
+            let area = window(NOTIFY_CLASS, WS_CHILD, Some(explorer));
+            let pager = window(w!("SysPager"), WS_CHILD, Some(area));
+            window(w!("ToolbarWindow32"), WS_CHILD, Some(pager));
+
+            let icon = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap().0 as usize as u32;
+            let owner = explorer.0 as usize as u32;
+            let mut record = vec![0u8; tray::RECORD];
+            for (offset, value) in [(0, owner), (8, 7), (12, 0x8001), (20, 4), (24, icon)] {
+                record[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            record[568..572].copy_from_slice(&[b'H', 0, b'i', 0]);
+            let mut gone = record.clone();
+            gone[..4].copy_from_slice(&0x7FFF_FFF0u32.to_le_bytes());
+            BUTTONS.set(vec![gone, record]);
+
+            let (tx, rx) = mpsc::channel();
+            let hold = move || {
+                let tx = tx.clone();
+                Taskband::acquire(move |news| {
+                    if let TaskbandNews::Icon(icon) = news {
+                        let _ = tx.send(icon);
+                    }
+                })
+                .expect("the taskband")
+            };
+            // The stand-in's thread must answer while it waits.
+            let next = |wait: Duration| {
+                let until = Instant::now() + wait;
+                loop {
+                    let mut msg = MSG::default();
+                    let flags = windows::Win32::UI::WindowsAndMessaging::PM_REMOVE;
+                    let _ =
+                        unsafe { windows::Win32::UI::WindowsAndMessaging::PeekMessageW(&mut msg, None, 0, 0, flags) };
+                    match rx.recv_timeout(Duration::from_millis(5)) {
+                        Ok(icon) => return Some(icon),
+                        Err(_) if Instant::now() > until => return None,
+                        Err(_) => {}
+                    }
+                }
+            };
+            let first = hold();
+            let mut found = next(Duration::from_secs(5)).expect("the icon only Explorer has");
+            assert_eq!((found.action, found.owner, found.id), (IconAction::Add, explorer.0 as isize, 7));
+            assert_eq!((found.callback, found.version, found.tip.as_deref()), (Some(0x8001), Some(4), Some("Hi")));
+            assert_eq!(found.guid, None);
+            icons::destroy(found.take_icon().flatten().expect("a copy of its picture"));
+
+            // One who joins later has seen none, so both get it once more; then it is known.
+            let second = hold();
+            assert!(next(Duration::from_secs(5)).is_some() && next(Duration::from_secs(5)).is_some());
+
+            // Explorer's window comes to the front and an app adds an icon there.
+            BUTTONS.with_borrow_mut(|buttons| buttons[1][8] = 8);
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            unsafe { SetWindowPos(first_tray().unwrap(), Some(explorer), 0, 0, 0, 0, flags) }.unwrap();
+            assert_eq!(next(Duration::from_secs(5)).expect("the icon added meanwhile").id, 8);
+            assert!(first_tray().is_some_and(is_mochis));
+
+            drop((first, second));
+            unsafe { DestroyWindow(explorer).unwrap() };
+        });
+    }
+
+    #[test]
     fn a_bar_of_this_process_gets_its_space() {
         use crate::appbar::AppBar;
         use crate::monitors;
