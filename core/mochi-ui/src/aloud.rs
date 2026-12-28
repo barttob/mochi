@@ -222,7 +222,7 @@ fn control(hit: &Hit, id: u64, written: &[&str], spot: &Spot) -> Node {
     let (name, help) =
         if label.is_empty() { (rest.join(", "), String::new()) } else { (label.into(), rest.join(", ")) };
     match &hit.target {
-        HitTarget::Action(_) | HitTarget::Item { .. } => Node { name, help, acts: true, ..node },
+        HitTarget::Action(_) | HitTarget::Item { .. } | HitTarget::Submit => Node { name, help, acts: true, ..node },
         HitTarget::Slider { value, .. } => {
             Node { role: Role::Slider, name, level: Some((f64::from(*value) * 100.0).round()), ..node }
         }
@@ -245,6 +245,7 @@ pub fn ids(hits: &[Hit], seed: u64) -> Vec<u64> {
             HitTarget::Slider { command, .. } => id_of((seed, "slider", command)),
             HitTarget::Item { key } => id_of((seed, "item", key)),
             HitTarget::Input { on_change, .. } => id_of((seed, "input", on_change)),
+            HitTarget::Submit => id_of((seed, "submit", &hit.label)),
         };
         let times = seen.entry(id).or_default();
         *times += 1;
@@ -274,9 +275,7 @@ pub fn wish(laid: &Laid, seed: u64, id: u64, act: &Act) -> Option<Wish> {
     Some(match (act, &laid.hits[index].target) {
         (Act::Do, _) => Wish::Press(index),
         (Act::Focus | Act::Choose | Act::Show, _) => Wish::Focus(index),
-        (Act::Type(text), HitTarget::Input { on_change, .. }) => {
-            Wish::Run(Action::Command(Invocation::with_arg(on_change.clone(), text.clone())))
-        }
+        (Act::Type(text), HitTarget::Input { on_change, .. }) => Wish::Run(crate::controls::typed(on_change, text)),
         (Act::Set(percent), HitTarget::Slider { command, .. }) => {
             let value = (percent / 100.0).clamp(0.0, 1.0);
             Wish::Run(Action::Command(Invocation::parse(&format!("{command} {value:.3}"))))

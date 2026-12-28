@@ -1,9 +1,10 @@
-//! The notes Bit: write something down, and read, add to and open the notes in a folder.
+//! The notes Bit: write something down, and read and edit the notes in a folder.
 
 mod logic;
 mod view;
 
-use mochi_core::events::{Event, Need, Note, NotesState};
+use mochi_core::events::{Event, Need, Note, NotesState, ServiceCommand};
+use mochi_core::notes::service_command;
 use mochi_ui::Node;
 
 use crate::bit::{Bit, BitContext, Kind};
@@ -12,7 +13,7 @@ use crate::pages::Page;
 
 pub const KIND: Kind = Kind {
     name: "notes",
-    summary: "Notes in a folder of text files: write one, read it, add to it",
+    summary: "Notes in a folder of text files, with a small editor",
     create,
     sample: || {
         let note = |id, title: &str, text: &str| Note {
@@ -21,6 +22,7 @@ pub const KIND: Kind = Kind {
             path: format!("C:\\Users\\Ana\\Notes\\{title}.md"),
             text: text.into(),
             cut: false,
+            editable: true,
         };
         let packing = "# Packing for Gdansk\n\n- the blue coat and the good shoes, because it will snow on Friday\n\
                        - chargers\n- a book for the train";
@@ -41,6 +43,8 @@ fn create(options: &Options, ctx: &BitContext) -> Result<Box<dyn Bit>, OptionErr
         folder,
         state: NotesState::default(),
         draft: String::new(),
+        typed: None,
+        reopened: false,
         page: Page::default(),
     }))
 }
@@ -50,6 +54,11 @@ struct Notes {
     folder: String,
     state: NotesState,
     draft: String,
+    /// The id of the note being edited and its text as typed, which is ahead of the service's.
+    typed: Option<(u64, String)>,
+    /// The look has opened since the last key, so the service's next word on the note holds: it saves what was typed
+    /// and reads the files again first.
+    reopened: bool,
     /// Of the list, or of the note shown.
     page: Page,
 }
@@ -76,12 +85,27 @@ impl Bit for Notes {
                     self.page.set(0);
                     // What was typed for one note is not meant for another.
                     self.draft.clear();
+                    self.typed = None;
                 }
-                let changed = *state != self.state;
+                let settled = std::mem::take(&mut self.reopened) && self.typed.take().is_some();
+                let changed = settled || *state != self.state;
                 self.state = state.clone();
                 changed
             }
-            Event::Command(invocation) if invocation.name == format!("bit.{}.open", self.id) => self.page.set(0),
+            Event::Command(invocation) if invocation.name == "notes.write" => {
+                match service_command(&invocation.name, invocation.arg.as_deref()) {
+                    Some(Ok(ServiceCommand::NoteWrite { id, text })) if self.state.shown == Some(id) => {
+                        self.typed = Some((id, text));
+                        self.reopened = false;
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            Event::Command(invocation) if invocation.name == format!("bit.{}.open", self.id) => {
+                self.reopened = true;
+                self.page.set(0)
+            }
             _ => false,
         }
     }
@@ -104,6 +128,9 @@ impl Bit for Notes {
     fn open(&self) -> Option<Node> {
         let problem = self.state.problem.as_deref();
         Some(match self.shown() {
+            Some(note) if note.editable => {
+                view::editor(note, self.typed.as_ref().map_or(&note.text, |(_, text)| text), problem)
+            }
             Some(note) => view::note(&self.id, note, &self.draft, problem, &self.page),
             None => view::list(&self.id, &self.state.notes, &self.draft, problem, &self.page),
         })
@@ -153,7 +180,9 @@ mod tests {
         assert!(open.actions().contains(&show("2")) && open.actions().contains(&Action::command("notes.new")));
 
         bit.command("draft", Some("half a tho"));
-        bit.update(&Event::Notes(NotesState { shown: Some(1), ..sample() }));
+        let mut state = sample();
+        state.notes[0].editable = false;
+        bit.update(&Event::Notes(NotesState { shown: Some(1), ..state }));
         let open = bit.open().unwrap();
         assert!(open.texts().contains(&"- chargers"), "{:?}", open.texts());
         for action in [
@@ -174,10 +203,42 @@ mod tests {
     }
 
     #[test]
+    fn typing_shows_at_once_and_older_news_does_not_undo_it() {
+        let mut bit = bit("").unwrap();
+        let shown = |id| Event::Notes(NotesState { shown: Some(id), ..sample() });
+        let text = |bit: &dyn Bit| {
+            let mut text = None;
+            bit.open().unwrap().visit(&mut |node| {
+                if let Node::Area { value, on_change, .. } = node {
+                    text = Some((on_change.clone(), value.clone()));
+                }
+            });
+            text
+        };
+        let write = |arg: &str| Event::Command(Invocation::with_arg("notes.write", arg));
+        bit.update(&shown(2));
+        assert!(text(bit.as_ref()).unwrap().1.starts_with("Idea for the garden\nPlant"));
+        assert!(bit.update(&write("2 Idea\n")));
+        assert!(!bit.update(&write("1 other")), "a note that is not shown");
+        assert_eq!(text(bit.as_ref()), Some(("notes.write 2".into(), "Idea\n".into())));
+        bit.update(&shown(2));
+        assert_eq!(text(bit.as_ref()).unwrap().1, "Idea\n", "news from before the last key");
+
+        bit.update(&Event::Command(Invocation::new("bit.notes.open")));
+        assert_eq!(text(bit.as_ref()).unwrap().1, "Idea\n");
+        assert!(bit.update(&shown(2)));
+        assert!(text(bit.as_ref()).unwrap().1.contains("herbs"), "opened again, the file's own text");
+
+        bit.update(&write("2 Idea"));
+        bit.update(&shown(1));
+        assert!(text(bit.as_ref()).unwrap().1.contains("Packing"), "another note has its own");
+    }
+
+    #[test]
     fn long_notes_have_pages_and_say_when_there_is_more() {
         let mut bit = bit("").unwrap();
         let text = (1..=40).map(|n| format!("line {n}\n")).collect();
-        let long = Note { id: 9, title: "Long".into(), path: "C:\\Long.md".into(), text, cut: true };
+        let long = Note { id: 9, title: "Long".into(), path: "C:\\Long.md".into(), text, cut: true, editable: false };
         bit.update(&Event::Notes(NotesState { notes: vec![long], shown: Some(9), problem: Some("Oh no".into()) }));
         let shows = |bit: &dyn Bit, text: &str| bit.open().unwrap().texts().contains(&text);
         assert!(shows(bit.as_ref(), "line 1") && !shows(bit.as_ref(), "line 40"));

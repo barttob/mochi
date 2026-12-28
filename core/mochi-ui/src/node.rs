@@ -208,7 +208,8 @@ pub enum Node {
         label: String,
         width: f32,
     },
-    /// A one-line text field. Typing runs `on_change` with the whole new text as argument; Enter runs `on_submit`
+    /// A one-line text field. Typing runs `on_change` with the whole new text as argument, after one of its own if it
+    /// has one (`notes.write 3`); Enter runs `on_submit`
     /// (when set) with the text, then `on_change` with nothing. The Bit keeps the text and passes it back as
     /// `value`.
     Input {
@@ -219,6 +220,23 @@ pub enum Node {
         on_submit: Option<String>,
         label: String,
         width: f32,
+    },
+    /// A text field of many lines, `height` DIPs high, that scrolls by itself. Typing runs `on_change` as in `Input`,
+    /// and Enter starts a new line. It takes up to `max` bytes.
+    Area {
+        value: String,
+        placeholder: String,
+        on_change: String,
+        label: String,
+        width: f32,
+        height: f32,
+        max: usize,
+    },
+    /// A button for the text field right after it: pressing it does what Enter does there, and moves the keyboard to
+    /// the field.
+    Submit {
+        content: Box<Node>,
+        label: String,
     },
     List(Vec<ListItem>),
     /// Cells in rows of `columns`, every cell as wide as the widest.
@@ -367,10 +385,13 @@ impl Node {
             Node::Grid { columns, cells } => Node::Grid { columns, cells: all(cells) },
             Node::Group { content, style } => Node::Group { content: Box::new(content.inert()), style },
             Node::LeaveRoom { content, room } => Node::LeaveRoom { content: Box::new(content.inert()), room },
-            Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.inert(),
+            Node::Button { content, .. }
+            | Node::Submit { content, .. }
+            | Node::Drag { content, .. }
+            | Node::Item { content, .. } => content.inert(),
             Node::Slider { value, width, .. } => Node::Progress { value, width, tone: Tone::Normal },
             Node::Switch { on, .. } => Node::text(if on { "On" } else { "Off" }).into(),
-            Node::Input { value, placeholder, width, .. } => {
+            Node::Input { value, placeholder, width, .. } | Node::Area { value, placeholder, width, .. } => {
                 let empty = value.is_empty();
                 Node::text(if empty { placeholder } else { value })
                     .tone(if empty { Tone::Muted } else { Tone::Normal })
@@ -412,6 +433,7 @@ impl Node {
             Node::Button { action, .. } | Node::Switch { action, .. } => out.push(action.clone()),
             Node::List(items) => out.extend(items.iter().filter_map(|i| i.action.clone())),
             Node::Slider { command, .. } => out.push(Action::command(command.clone())),
+            Node::Area { on_change, .. } => out.push(crate::controls::typed(on_change, "")),
             Node::Input { on_change, on_submit, .. } => {
                 out.push(Action::command(on_change.clone()));
                 out.extend(on_submit.iter().map(|s| Action::command(s.clone())));
@@ -433,7 +455,10 @@ impl Node {
             | Node::Glow { content, .. }
             | Node::Ring { content, .. }
             | Node::LeaveRoom { content, .. } => content.visit(f),
-            Node::Button { content, .. } | Node::Drag { content, .. } | Node::Item { content, .. } => content.visit(f),
+            Node::Button { content, .. }
+            | Node::Submit { content, .. }
+            | Node::Drag { content, .. }
+            | Node::Item { content, .. } => content.visit(f),
             Node::Badged { base, badge } => {
                 base.visit(f);
                 badge.visit(f);

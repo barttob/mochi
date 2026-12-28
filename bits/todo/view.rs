@@ -3,13 +3,12 @@
 use mochi_core::command::{Action, Invocation};
 use mochi_core::events::Todo;
 use mochi_glaze::TextSize;
-use mochi_ui::node::GroupStyle;
 use mochi_ui::{Align, Node, Tone, glyph};
 
 use super::command;
 use crate::home::CARD;
-use crate::lane;
 use crate::pages::Page;
+use crate::{adding, lane};
 
 const WIDTH: f32 = 340.0;
 const INNER: f32 = WIDTH - 20.0;
@@ -30,15 +29,9 @@ pub fn closed(left: usize) -> Node {
 
 /// `todos` has what is done last.
 pub fn open(id: &str, draft: &str, todos: &[Todo], page: &Page) -> Node {
-    let add = Node::icon_sized(glyph::ADD, TextSize::Body, Tone::Accent);
-    let field = Node::input(draft, "Add something to do", format!("bit.{id}.draft"), WIDTH - 40.0);
-    let mut children = vec![Node::Row {
-        children: vec![
-            Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(add) },
-            field.on_submit("todo.add"),
-        ],
-        gap: Some(8.0),
-    }];
+    let hint = "Add something to do";
+    let field = Node::input(draft, hint, format!("bit.{id}.draft"), WIDTH - 40.0).on_submit("todo.add");
+    let mut children = vec![adding(field, hint)];
     let (shown, navigation) = page.rows(id, todos, ROWS);
     let (left, done) = shown.split_at(shown.partition_point(|todo| !todo.done));
     let mut rows: Vec<Node> = Vec::with_capacity(shown.len() + 2);

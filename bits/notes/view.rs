@@ -1,21 +1,23 @@
-//! The notes Bit's looks: an icon on the Bar; open, the list with a field for a new note, or one note with a field to
-//! add to it.
+//! The notes Bit's looks: an icon on the Bar; open, the list with a field for a new note, or one note to edit. One too
+//! long for that shows in pages, with a field to add to it.
 
 use mochi_core::command::{Action, Invocation};
 use mochi_core::events::Note;
+use mochi_core::notes::LONGEST;
 use mochi_glaze::TextSize;
-use mochi_ui::node::GroupStyle;
 use mochi_ui::{Align, Node, Tone, glyph};
 
 use super::logic;
-use crate::lane;
 use crate::pages::Page;
+use crate::{adding, lane};
 
 const WIDTH: f32 = 340.0;
 const INNER: f32 = WIDTH - 20.0;
 /// Notes on a page, and lines of one note.
 const ROWS: usize = 7;
 const LINES: usize = 15;
+/// How high the editor is, DIPs.
+const EDITOR: f32 = 340.0;
 /// Characters that fit a line, about.
 const ROOM: usize = 46;
 pub const MORE: &str = "There is more in the file";
@@ -37,12 +39,7 @@ fn problem_line(problem: Option<&str>) -> Option<Node> {
 }
 
 fn field(id: &str, draft: &str, hint: &str, command: &str) -> Node {
-    let add = Node::icon_sized(glyph::ADD, TextSize::Body, Tone::Accent);
-    let input = Node::input(draft, hint, format!("bit.{id}.draft"), WIDTH - 40.0).on_submit(command);
-    Node::Row {
-        children: vec![Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(add) }, input],
-        gap: Some(8.0),
-    }
+    adding(Node::input(draft, hint, format!("bit.{id}.draft"), WIDTH - 40.0).on_submit(command), hint)
 }
 
 pub fn list(id: &str, notes: &[Note], draft: &str, problem: Option<&str>, page: &Page) -> Node {
@@ -72,20 +69,38 @@ fn row(note: &Note) -> Node {
     Node::button(lane(room, face, Align::Start), format!("Open {}", note.title), with_id("notes.show", note))
 }
 
-pub fn note(id: &str, note: &Note, draft: &str, problem: Option<&str>, page: &Page) -> Node {
-    let header = Node::Row {
-        children: vec![
-            Node::icon_button(glyph::CHEVRON_LEFT, "All notes", Action::command("notes.show")),
-            lane(
-                WIDTH - 116.0,
-                Node::text(&note.title).size(TextSize::Subtitle).heading().max_width(WIDTH - 116.0).into(),
-                Align::Start,
-            ),
-            Node::icon_button(glyph::EDIT, "Open in your editor", with_id("notes.edit", note)),
-            Node::icon_button(glyph::DELETE, "Move to the Recycle Bin", with_id("notes.remove", note)),
-        ],
-        gap: Some(4.0),
+/// A note's name between the way back and what can be done with it, which with `edit` is to open it elsewhere.
+fn header(note: &Note, edit: bool) -> Node {
+    let room = WIDTH - if edit { 116.0 } else { 80.0 };
+    let title = Node::text(&note.title).size(TextSize::Subtitle).heading().max_width(room);
+    let mut children = vec![
+        Node::icon_button(glyph::CHEVRON_LEFT, "All notes", Action::command("notes.show")),
+        lane(room, title.into(), Align::Start),
+    ];
+    if edit {
+        children.push(Node::icon_button(glyph::EDIT, "Open in another program", with_id("notes.edit", note)));
+    }
+    children.push(Node::icon_button(glyph::DELETE, "Move to the Recycle Bin", with_id("notes.remove", note)));
+    Node::Row { children, gap: Some(4.0) }
+}
+
+/// `text` is the note's, as it has been typed so far.
+pub fn editor(note: &Note, text: &str, problem: Option<&str>) -> Node {
+    let area = Node::Area {
+        value: text.into(),
+        placeholder: "Write something".into(),
+        on_change: format!("notes.write {}", note.id),
+        label: format!("Text of {}", note.title),
+        width: WIDTH,
+        height: EDITOR,
+        max: LONGEST,
     };
+    let mut children = vec![header(note, false), area];
+    children.push(problem_line(problem).unwrap_or_else(|| small("Saved as you type").into()));
+    Node::Column { children, gap: Some(8.0), align: Align::Start }
+}
+
+pub fn note(id: &str, note: &Note, draft: &str, problem: Option<&str>, page: &Page) -> Node {
     let lines = logic::wrap(&note.text, ROOM);
     let (shown, navigation) = page.rows(id, &lines, LINES);
     let last = shown.last().map(|line| line as *const String) == lines.last().map(|line| line as *const String);
@@ -97,7 +112,7 @@ pub fn note(id: &str, note: &Note, draft: &str, problem: Option<&str>, page: &Pa
         rows.push(small(MORE).into());
     }
     let text = Node::Column { children: rows, gap: Some(2.0), align: Align::Start };
-    let mut children = vec![header, Node::card(lane(INNER, text, Align::Start))];
+    let mut children = vec![header(note, true), Node::card(lane(INNER, text, Align::Start))];
     children.extend(navigation.map(|navigation| lane(WIDTH, navigation, Align::Centre)));
     children.extend(problem_line(problem));
     children.push(field(id, draft, "Add a line", "notes.append"));

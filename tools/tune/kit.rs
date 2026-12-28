@@ -641,6 +641,11 @@ impl<A: App> Kit<A> {
         flow
     }
 
+    /// Window x in the content's DIPs. Fields here have one line, so how far down does not matter.
+    fn in_line(&self, x: i32) -> (f32, f32) {
+        (x as f32 / self.scale() - PAD, 0.0)
+    }
+
     /// Presses control `index`: a button runs its action; a text field takes focus.
     fn press(&mut self, index: usize) -> Flow {
         let Some(hit) = self.laid.hits.get(index) else { return Flow::Stay };
@@ -650,7 +655,8 @@ impl<A: App> Kit<A> {
                 let action = action.clone();
                 self.act(Some(action))
             }
-            HitTarget::Input { .. } => {
+            // Fields here have buttons of their own, never a `Node::Submit`.
+            HitTarget::Input { .. } | HitTarget::Submit => {
                 let _ = self.paint();
                 Flow::Stay
             }
@@ -739,7 +745,7 @@ impl<A: App> Kit<A> {
                 Flow::Stay
             }
             WindowEvent::MouseDown { button: MouseButton::Left, x, y, press } => {
-                let (index, at) = (self.hit_at(x, y), x as f32 / self.scale() - PAD);
+                let (index, at) = (self.hit_at(x, y), self.in_line(x));
                 if self.field.press(&self.laid, &mut self.focus, index, at, press, self.painter.measurer()) {
                     self.press = None;
                     self.window.capture();
@@ -751,7 +757,7 @@ impl<A: App> Kit<A> {
             }
             WindowEvent::MouseMove { x, .. }
                 if let Some(changed) =
-                    self.field.drag(&self.laid, self.focus, x as f32 / self.scale() - PAD, self.painter.measurer()) =>
+                    self.field.drag(&self.laid, self.focus, self.in_line(x), self.painter.measurer()) =>
             {
                 if changed {
                     let _ = self.paint();
@@ -856,7 +862,8 @@ impl<A: App> Kit<A> {
         let in_field = self.focus.and_then(|f| self.laid.hits.get(f)).is_some_and(controls::is_input);
         // The field edits first: Ctrl+Z takes back typing before it takes back settings.
         if in_field && !matches!(vk, VK_RETURN | VK_ESCAPE) {
-            let keys = self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &self.window);
+            let measure = self.painter.measurer();
+            let keys = self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &self.window, measure);
             if let Some(actions) = keys {
                 if let Some(action) = actions.into_iter().next() {
                     return self.act(Some(action));
@@ -873,7 +880,8 @@ impl<A: App> Kit<A> {
         if in_field {
             let action = match vk {
                 VK_ESCAPE => {
-                    let keys = self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &self.window);
+                    let measure = self.painter.measurer();
+                    let keys = self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &self.window, measure);
                     keys.and_then(|actions| actions.into_iter().next())
                 }
                 // Enter runs `on_submit` only; the app decides what the field shows next.

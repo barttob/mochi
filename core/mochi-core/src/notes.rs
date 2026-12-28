@@ -2,6 +2,8 @@
 
 use crate::events::ServiceCommand;
 
+/// The most the Notes Bit edits, bytes with one for each line break. Longer files open in another program.
+pub const LONGEST: usize = 32 * 1024;
 /// Longest title, in characters.
 const TITLE: usize = 60;
 
@@ -21,6 +23,15 @@ pub fn title(text: &str) -> Option<String> {
 
 /// The service command `name` stands for, or what is wrong with its argument; None for other commands.
 pub fn service_command(name: &str, arg: Option<&str>) -> Option<Result<ServiceCommand, String>> {
+    if name == "notes.write" {
+        // The text is taken as it is. Without the space after the id there is none, which must not empty the note.
+        let parts = arg.and_then(|arg| arg.split_once(' '));
+        let parts = parts.and_then(|(id, text)| Some((id.parse().ok()?, text.to_string())));
+        return Some(match parts {
+            Some((id, text)) => Ok(ServiceCommand::NoteWrite { id, text }),
+            None => Err("needs a note's id and its new text".into()),
+        });
+    }
     let arg = arg.map(str::trim).filter(|arg| !arg.is_empty());
     let id = || arg.and_then(|id| id.parse::<u64>().ok()).ok_or_else(|| "needs a note's id".to_string());
     let text = || arg.map(str::to_string).ok_or_else(|| "needs text".to_string());
@@ -57,7 +68,16 @@ mod tests {
         assert_eq!(read("notes.show", None), Ok(ServiceCommand::NoteShow(None)));
         assert_eq!(read("notes.edit", Some("3")), Ok(ServiceCommand::NoteEdit(3)));
         assert_eq!(read("notes.remove", Some("3")), Ok(ServiceCommand::NoteRemove(3)));
-        for (name, arg) in [("notes.new", Some("  ")), ("notes.show", Some("x")), ("notes.remove", None)] {
+        let write = |id, text: &str| Ok(ServiceCommand::NoteWrite { id, text: text.into() });
+        assert_eq!(read("notes.write", Some("3  one\ntwo \n")), write(3, " one\ntwo \n"), "just as it was typed");
+        assert_eq!(read("notes.write", Some("3 ")), write(3, ""));
+        for (name, arg) in [
+            ("notes.new", Some("  ")),
+            ("notes.show", Some("x")),
+            ("notes.remove", None),
+            ("notes.write", Some("3")),
+            ("notes.write", Some("x y")),
+        ] {
             assert!(read(name, arg).is_err(), "{name} {arg:?}");
         }
         assert_eq!(service_command("todo.add", None), None);

@@ -823,12 +823,15 @@ folder = 'D:\Obsidian\Inbox'
 ```
 
 Notes, each a text file. Type one and press Enter: it becomes a `.md` file named after its first words. Click a note to
-read it and add lines, open it in your editor, or move it to the Recycle Bin. The list has the 200 `.md` and `.txt` files
+edit it right there, as plain text; it is saved as you type. If its file was changed in another program meanwhile, that
+stays as it is and your text goes into a new note beside it. Notes over 32 KB, and files that are not UTF-8, are only
+shown, with a button that opens them in another program. The list has the 200 `.md` and `.txt` files
 changed last in the folder, not those in folders inside it. Files changed elsewhere show when you open the Bit again.
 Not on by default: add `"notes"` to a Bar zone or to `[blob] bits`, or switch it on in Tune.
 
 Commands, which work while the Bit is in use: `notes.new <text>`, `notes.show <id>` (without an id, the list),
-`notes.append <text>` (to the note shown), `notes.edit <id>` and `notes.remove <id>`.
+`notes.append <text>` (to the note shown), `notes.write <id> <text>` (replaces all of its text), `notes.edit <id>` (opens
+it in another program) and `notes.remove <id>`.
 
 ### capture
 

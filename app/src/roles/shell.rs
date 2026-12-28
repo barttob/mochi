@@ -974,7 +974,14 @@ impl Controller {
                 return self.to_service(|n| *n == Need::Todos, parsed?);
             }
             _ if let Some(parsed) = mochi_core::notes::service_command(name, arg) => {
-                return self.to_service(|n| matches!(n, Need::Notes { .. }), parsed?);
+                let command = parsed?;
+                if matches!(command, ServiceCommand::NoteWrite { .. }) {
+                    // The Bit shows what is typed at once, not when it has been saved.
+                    let typed = Event::Command(invocation.clone());
+                    self.host.event(&typed);
+                    self.blob.event(&typed);
+                }
+                return self.to_service(|n| matches!(n, Need::Notes { .. }), command);
             }
             "capture.text" => {
                 let wait = mochi_core::pictures::wait(arg)?;

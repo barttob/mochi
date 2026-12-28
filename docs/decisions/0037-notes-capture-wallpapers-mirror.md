@@ -5,9 +5,14 @@
 - **Four Bits, none on by default.** `notes`, `capture`, `wallpapers` and `mirror` work on a Bar and as tabs of the Blob.
   None has a card on the home tab, which is as tall as the Blob allows once every other tab is on.
 - **Notes are the user's own files.** One `.md` or `.txt` file each, in a folder of Mochi's or one the user names, such as
-  an Obsidian vault. The Bit writes new notes, reads them and adds lines; real editing happens in the user's editor.
-  Nothing is overwritten: a new note takes a free name, a line is appended, and only to UTF-8 files, and a removed note
-  goes to the Recycle Bin. The folder is read when the Bit opens instead of being watched.
+  an Obsidian vault. The Bit writes new notes and edits them; a new note takes a free name, and a removed one goes to the
+  Recycle Bin. The folder is read when the Bit opens instead of being watched.
+- **A note opens in a small editor of plain text** (`Node::Area`, `mochi_ui::edit::area`): lines, wrapping, the mouse,
+  Windows' usual keys and undo, and no formatting. At first notes were edited in the user's own program, which was too
+  much for a changed word. The service saves half a second after the last key, before any other command and when it
+  stops, keeping the file's line ends and byte order mark. It compares the file with what it last read first: one changed
+  or deleted elsewhere, or read-only, is left alone and the text goes into a new note beside it. Over 32 KB, or not UTF-8,
+  a note is only shown, and opens in another program.
 - **Mochi takes pictures of a window and a screen itself** (GDI `BitBlt`), at once and without any window of its own.
   Choosing a region and recording are left to Windows' snipping tool, by pressing Win+Shift+S and Win+Shift+R. It does
   both well, and writes to the same Screenshots folder, where the Bit finds its pictures.
@@ -36,7 +41,6 @@
 
 ## Turned down
 
-- **A text editor in the Blob.** Mochi's fields hold one line; an editor worth using is a project of its own, and
-  everybody has one.
+- **Formatting in the notes editor**, or showing Markdown as it will look. For that everybody has a program.
 - **`Windows.Graphics.Capture`** for screenshots: it draws a border around what it captures and needs a session for each.
 - **Wallpapers from the internet.** It would need a source, a licence and a line in [privacy.md](../privacy.md).

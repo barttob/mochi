@@ -1112,6 +1112,13 @@ impl Inner {
         if self.item_click(index, Click::Left) {
             return;
         }
+        if let Some((field, actions)) = controls::enter(&self.laid, index) {
+            self.set_focus(Some(field));
+            for action in actions {
+                self.emit(Outgoing::Action(action));
+            }
+            return;
+        }
         let Some(island) = &self.island else { return };
         let Some(hit) = self.laid.hits.get(index) else { return };
         let s = island.placement.scale;
@@ -1137,11 +1144,15 @@ impl Inner {
         let island = self.island.as_ref().expect("checked above");
         let window = island.window;
         let local_x = |x: i32| (x - island.boxed.x) as f32 / island.placement.scale - self.offset.0;
+        let local = |x: i32, y: i32| {
+            let y = (y - island.boxed.y) as f32 / island.placement.scale - self.offset.1 + self.viewport.top;
+            (local_x(x), y)
+        };
         match event {
             WindowEvent::MouseDown { button: MouseButton::Left, x, y, press }
                 if self.open && self.hit_at(x, y).is_some_and(|i| controls::is_input(&self.laid.hits[i])) =>
             {
-                let at = local_x(x);
+                let at = local(x, y);
                 if self.by_hover {
                     // The field needs the keyboard.
                     self.open_at(None, false);
@@ -1152,8 +1163,9 @@ impl Inner {
                     self.repaint();
                 }
             }
-            WindowEvent::MouseMove { x, .. }
-                if let Some(changed) = self.field.drag(&self.laid, self.focus, local_x(x), self.painter.measurer()) =>
+            WindowEvent::MouseMove { x, y }
+                if let Some(changed) =
+                    self.field.drag(&self.laid, self.focus, local(x, y), self.painter.measurer()) =>
             {
                 if changed {
                     self.repaint();
@@ -1246,6 +1258,11 @@ impl Inner {
                 }
             }
             WindowEvent::Wheel { delta, x, y } if self.open => {
+                let (hit, lines) = (self.hit_at(x, y), controls::wheel_lines(delta));
+                if self.field.wheel(&self.laid, &mut self.focus, hit, lines, self.painter.measurer()) {
+                    self.repaint();
+                    return;
+                }
                 self.scroll(-delta as f32 * (72.0 / 120.0), Some((x, y)));
             }
             WindowEvent::Timer(LEAVE_TIMER) => {
@@ -1316,7 +1333,10 @@ impl Inner {
             }
             WindowEvent::Key { vk, modifiers }
                 if self.open
-                    && let Some(actions) = self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &window) =>
+                    && let Some(actions) = {
+                        let measure = self.painter.measurer();
+                        self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &window, measure)
+                    } =>
             {
                 if actions.is_empty() {
                     self.repaint();

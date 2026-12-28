@@ -207,7 +207,11 @@ pub enum HitTarget {
         value: String,
         on_change: String,
         on_submit: Option<String>,
+        /// For one of many lines (`Node::Area`), how many bytes it takes.
+        area: Option<usize>,
     },
+    /// The button of the text field that is the next hit (see `controls::enter`).
+    Submit,
 }
 
 /// A clickable, keyboard-focusable region, in focus order.

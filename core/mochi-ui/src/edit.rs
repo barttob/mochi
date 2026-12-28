@@ -1,5 +1,7 @@
-//! One line of text being edited: its caret and selection, what Windows' usual editing keys do to it, undo, and how it
-//! is drawn. Every place in Mochi that takes typing uses this.
+//! Text being edited: its caret and selection, what Windows' usual editing keys do to it, undo, and how it is drawn.
+//! Every place in Mochi that takes typing uses this. It is one line, or many in a box (`area`).
+
+pub(crate) mod area;
 
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, Range};
@@ -180,6 +182,14 @@ pub struct Editor {
     /// Where and in which font the text was last drawn, for the mouse.
     place: RefCell<Option<(RectF, Font)>>,
     grab: Option<Grab>,
+    /// It is in a box, over many lines.
+    area: Cell<bool>,
+    /// The first line on show in the box.
+    top: Cell<usize>,
+    /// The caret has moved since the box was last drawn, which then shows it.
+    reveal: Cell<bool>,
+    /// How far across the caret goes while it moves from line to line.
+    goal: Option<f32>,
 }
 
 /// The caret at the end, nothing selected.
@@ -309,7 +319,7 @@ impl Editor {
     pub fn press(&mut self, x: f32, y: f32, press: Press, m: &dyn Measure) -> bool {
         let over = self.is_over(x, y);
         if over {
-            self.take_hold(x, press, m);
+            self.take_hold((x, y), press, m);
         }
         over
     }
@@ -322,13 +332,14 @@ impl Editor {
     }
 
     /// As `press`, for a press known to be on the field.
-    pub(crate) fn take_hold(&mut self, x: f32, press: Press, m: &dyn Measure) {
+    pub(crate) fn take_hold(&mut self, (x, y): (f32, f32), press: Press, m: &dyn Measure) {
         let x = self.place.borrow().as_ref().map_or(x, |(rect, _)| x.min(rect.right()).max(rect.x));
-        let (at, under) = self.position(x, m);
+        let (at, under) = self.position(x, y, m);
         let from = match press.clicks {
             0 | 1 if press.shift => self.anchor..self.anchor,
             0 | 1 => at..at,
             2 => self.word(under),
+            _ if self.area.get() => self.paragraph(at),
             _ => 0..self.text.len(),
         };
         self.select(from.start, if press.clicks <= 1 { at } else { from.end });
@@ -338,8 +349,13 @@ impl Editor {
     /// The pointer moved to `x` with the text held: selects up to there, going further along a long text the further
     /// beside it the pointer is. Whether that changed anything; None when the text is not held.
     pub fn drag(&mut self, x: f32, m: &dyn Measure) -> Option<bool> {
+        self.drag_to(x, 0.0, m)
+    }
+
+    /// As `drag`, for text that may be in a box.
+    pub(crate) fn drag_to(&mut self, x: f32, y: f32, m: &dyn Measure) -> Option<bool> {
         let Grab { from, words } = self.grab.clone()?;
-        let (at, under) = self.position(x, m);
+        let (at, under) = self.position(x, y, m);
         let to = if words { self.word(under) } else { at..at };
         let change = if to.start < from.start {
             self.select(from.end, to.start)
@@ -354,8 +370,11 @@ impl Editor {
         self.grab.take().is_some()
     }
 
-    /// The caret position nearest to `x`, and the character under it.
-    fn position(&self, x: f32, m: &dyn Measure) -> (usize, usize) {
+    /// The caret position nearest to `x` (and `y`, in a box), and the character under it.
+    fn position(&self, x: f32, y: f32, m: &dyn Measure) -> (usize, usize) {
+        if self.area.get() {
+            return self.position_in_area(x, y, m);
+        }
         let place = self.place.borrow();
         let Some((rect, font)) = &*place else { return (self.caret, self.caret) };
         let x = x - rect.x;
@@ -412,10 +431,14 @@ impl Editor {
     /// Shows the text from its start again, as a field without the keyboard does.
     pub(crate) fn rewind(&self) {
         self.first.set(0);
+        self.top.set(0);
+        self.reveal.set(false);
     }
 
     fn select(&mut self, anchor: usize, caret: usize) -> Change {
         self.run = Run::None;
+        self.goal = None;
+        self.reveal.set(true);
         if (self.anchor, self.caret) == (anchor, caret) {
             return Change::None;
         }
@@ -439,6 +462,8 @@ impl Editor {
         self.caret = range.start + with.len();
         self.anchor = self.caret;
         self.text.replace_range(range, with);
+        self.goal = None;
+        self.reveal.set(true);
         self.hold_again();
     }
 
@@ -456,6 +481,8 @@ impl Editor {
         if back { &mut self.redo } else { &mut self.undo }.push(now);
         self.run = Run::None;
         Past { text: self.text, caret: self.caret, anchor: self.anchor } = past;
+        self.goal = None;
+        self.reveal.set(true);
         self.hold_again();
         Change::Text
     }

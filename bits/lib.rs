@@ -46,6 +46,15 @@ fn lane(width: f32, content: mochi_ui::Node, align: mochi_ui::Align) -> mochi_ui
     Node::Column { children: vec![strut, content], gap: Some(0.0), align }
 }
 
+/// A text field that adds to a list, after a + that does what Enter does in it. `label` says what the + adds.
+fn adding(field: mochi_ui::Node, label: &str) -> mochi_ui::Node {
+    use mochi_ui::{Node, Tone, glyph, node::GroupStyle};
+    let add = Node::icon_sized(glyph::ADD, mochi_glaze::TextSize::Body, Tone::Accent);
+    let tile = Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(add) };
+    let button = Node::Submit { content: Box::new(tile), label: label.into() };
+    Node::Row { children: vec![button, field], gap: Some(8.0) }
+}
+
 /// A picture file as a square `size` DIPs wide; its name while there is no picture of it.
 fn thumbnail(file: &mochi_core::events::PictureFile, size: f32) -> mochi_ui::Node {
     use mochi_ui::{Align, Node, Tone, glyph};

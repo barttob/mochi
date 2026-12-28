@@ -1,13 +1,15 @@
 //! The Notes service: the notes in a folder, each a Markdown or text file of the user's.
 //!
 //! The folder is read at start, before every command that shows it and on `Refresh`; the thread sleeps in between.
-//! Nothing is ever overwritten: a new note gets a free name, a line is added at the end of its file, and a note
-//! removed goes to the Recycle Bin.
+//! A new note gets a free name, and a note removed goes to the Recycle Bin. What is typed in the Notes Bit is saved
+//! once the typing pauses, before any other command and when the service stops; a file that has changed elsewhere
+//! since is never written over.
 
 mod book;
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 
 use mochi_core::events::{Event, ServiceCommand};
 use mochi_windows::{recycle, shell};
@@ -16,6 +18,9 @@ use crate::store;
 use crate::worker::{Inbox, Wake, Worker};
 use crate::{Service, Sink};
 use book::Book;
+
+/// How long after the last key a note is saved.
+const PAUSE: Duration = Duration::from_millis(500);
 
 enum Letter {
     Command(ServiceCommand),
@@ -53,16 +58,31 @@ fn run(folder: String, inbox: &Inbox<Letter>, sink: &Sink) {
         if !sink.send(Event::Notes(book.state())) {
             return;
         }
-        let command = match inbox.wait(None) {
-            Wake::Stop => return,
-            Wake::Timeout => continue,
-            Wake::Message(Letter::Removed(problem)) => {
-                book.read();
-                book.failed(problem);
-                continue;
+        // Typing changes nothing the Bit does not know, so it hears about it when it is saved.
+        let command = loop {
+            match inbox.wait(book.has_unsaved().then_some(PAUSE)) {
+                Wake::Stop => {
+                    book.save();
+                    return;
+                }
+                Wake::Timeout => {
+                    book.save();
+                    break None;
+                }
+                Wake::Message(Letter::Removed(problem)) => {
+                    book.save();
+                    book.read();
+                    book.failed(problem);
+                    break None;
+                }
+                Wake::Message(Letter::Command(ServiceCommand::NoteWrite { id, text })) => book.write(id, text),
+                Wake::Message(Letter::Command(command)) => {
+                    book.save();
+                    break Some(command);
+                }
             }
-            Wake::Message(Letter::Command(command)) => command,
         };
+        let Some(command) = command else { continue };
         match command {
             ServiceCommand::NoteNew(text) => book.add(&text),
             ServiceCommand::NoteAppend(line) => book.append(&line),
@@ -97,5 +117,37 @@ fn edit(path: &std::path::Path) {
         && let Err(error) = Command::new("notepad.exe").arg(path).spawn()
     {
         eprintln!("mochi: cannot open {}: {error}", path.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[test]
+    fn typing_is_saved_after_a_pause_and_when_the_service_stops() {
+        let dir = std::env::temp_dir().join(format!("mochi-notes-typing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("plan.md");
+        std::fs::write(&file, "plan\n").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let notes = start(dir.to_string_lossy().into_owned(), Sink::detached(tx));
+        let heard = || match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Event::Notes(state)) => state,
+            other => panic!("unexpected {other:?}"),
+        };
+        let id = heard().notes[0].id;
+        notes.command(ServiceCommand::NoteShow(Some(id)));
+        heard();
+        let write = |text: &str| notes.command(ServiceCommand::NoteWrite { id, text: text.into() });
+        write("pla");
+        write("plan b");
+        assert_eq!(heard().notes[0].text, "plan b", "one save for both");
+        write("plan c");
+        drop(notes);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "plan c\n");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

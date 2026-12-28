@@ -507,6 +507,8 @@ pub struct Note {
     pub text: String,
     /// The file has more than `text`.
     pub cut: bool,
+    /// The Notes Bit can change it: `text` is all of it, and no longer than `notes::LONGEST`.
+    pub editable: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1225,6 +1227,11 @@ pub enum ServiceCommand {
     NoteAppend(String),
     /// Show a note in the Notes Bit, or the list.
     NoteShow(Option<u64>),
+    /// Replace a note's text.
+    NoteWrite {
+        id: u64,
+        text: String,
+    },
     /// Open a note in the program for its kind of file.
     NoteEdit(u64),
     /// Move a note to the Recycle Bin.

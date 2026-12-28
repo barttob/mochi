@@ -53,8 +53,14 @@ mod tests {
 
     #[test]
     fn previews_skip_the_title() {
-        let note =
-            |text: &str| Note { id: 1, title: "Plan_ B".into(), path: String::new(), text: text.into(), cut: false };
+        let note = |text: &str| Note {
+            id: 1,
+            title: "Plan_ B".into(),
+            path: String::new(),
+            text: text.into(),
+            cut: false,
+            editable: true,
+        };
         assert_eq!(preview(&note("# Plan: B\n\n---\ncall Ana")), Some("call Ana"));
         assert_eq!(preview(&note("Plan: B")), None);
         assert_eq!(preview(&note("")), None);

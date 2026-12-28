@@ -6,6 +6,7 @@
 use mochi_glaze::{Rgba, Scheme, TextSize, Theme};
 
 use crate::draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, Quiet, RectF};
+use crate::edit::{Editor, area};
 use crate::mark::Mark;
 use crate::node::{Align, GroupStyle, ItemState, ListItem, Node, Text, Tone};
 
@@ -237,10 +238,43 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
                 colour,
                 centre: false,
             });
-            let target =
-                HitTarget::Input { value: value.clone(), on_change: on_change.clone(), on_submit: on_submit.clone() };
+            let target = HitTarget::Input {
+                value: value.clone(),
+                on_change: on_change.clone(),
+                on_submit: on_submit.clone(),
+                area: None,
+            };
             let hit = Hit { rect, target, label: label.clone(), on: None, drag: None, quiet: None };
             Laid { width, height, ops, hits: vec![hit] }
+        }
+        Node::Area { value, placeholder, on_change, label, width, height, max } => {
+            let p = &ctx.theme.palette;
+            let rect = RectF::new(0.0, 0.0, width.min(max_width), *height);
+            let radius = button_radius(ctx.theme);
+            let mut ops = vec![DrawOp::Fill { rect, radius, colour: p.raised.with_alpha(20) }];
+            ops.extend(DrawOp::border(rect, radius, ctx.theme));
+            let shown = Editor::from(if value.is_empty() { placeholder.as_str() } else { value.as_str() });
+            let font = ctx.text_font(TextSize::Body, false);
+            let mut words = shown.draw_area(area::inside(rect), &font, ctx.theme, false, ctx.measure);
+            if value.is_empty() {
+                words.iter_mut().for_each(|op| {
+                    if let DrawOp::Text { colour, .. } = op {
+                        *colour = p.text_muted;
+                    }
+                });
+            }
+            ops.extend(words);
+            let (value, on_change) = (value.clone(), on_change.clone());
+            let target = HitTarget::Input { value, on_change, on_submit: None, area: Some(*max) };
+            let hit = Hit { rect, target, label: label.clone(), on: None, drag: None, quiet: None };
+            Laid { width: rect.w, height: rect.h, ops, hits: vec![hit] }
+        }
+        Node::Submit { content, label } => {
+            let mut laid = lay(content, max_width, ctx);
+            let rect = RectF::new(0.0, 0.0, laid.width, laid.height);
+            let target = HitTarget::Submit;
+            laid.hits = vec![Hit { rect, target, label: label.clone(), on: None, drag: None, quiet: None }];
+            laid
         }
         Node::List(items) => lay_list(items, max_width, ctx),
         Node::Grid { columns, cells } => lay_grid(usize::from((*columns).max(1)), cells, max_width, ctx),

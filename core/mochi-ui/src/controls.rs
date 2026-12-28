@@ -4,7 +4,7 @@ use mochi_core::command::{Action, Invocation};
 use mochi_glaze::Theme;
 
 use crate::aloud::is_switch;
-use crate::edit::{self, Change, Clipboard, Edit, Editor, Modifiers, Press};
+use crate::edit::{self, Change, Clipboard, Edit, Editor, Modifiers, Press, area};
 use crate::layout::BUTTON_PAD;
 use crate::{DrawOp, Hit, HitTarget, Laid, Measure, RectF};
 
@@ -114,6 +114,7 @@ pub fn remap_focus(old: &Laid, new: &Laid, focus: Option<usize>) -> Option<usize
         (HitTarget::Input { on_change: a, .. }, HitTarget::Input { on_change: b, .. }) => a == b,
         (HitTarget::Slider { command: a, .. }, HitTarget::Slider { command: b, .. }) => a == b,
         (HitTarget::Item { key: a }, HitTarget::Item { key: b }) => a == b,
+        (HitTarget::Submit, HitTarget::Submit) => old.hits[index].label == hit.label,
         _ => false,
     };
     if new.hits.get(index).is_some_and(same) {
@@ -150,7 +151,7 @@ pub fn draw(
     }
     let hovered = hover.and_then(|i| laid.hits.get(i));
     for hit in [hovered, focus.filter(|&i| Some(i) != hover).and_then(|i| laid.hits.get(i))].into_iter().flatten() {
-        if matches!(hit.target, HitTarget::Action(_) | HitTarget::Item { .. }) {
+        if matches!(hit.target, HitTarget::Action(_) | HitTarget::Item { .. } | HitTarget::Submit) {
             let rect = hit.rect.offset(dx, dy);
             // Under everything, or it would hide what is on the button; but over a fill that would hide it.
             let filled = ops.iter().rposition(|op| {
@@ -221,7 +222,7 @@ fn hide_quiet(laid: &Laid, row: Option<RectF>, focus: Option<usize>, (dx, dy): (
 /// What clicking or pressing Enter on a control does: a button's action, or a slider's command with the value
 /// under `at_x` (DIPs in the laid-out element) or, from the keyboard, its value moved by `step`. A text field does
 /// nothing (clicking it gives it focus; see `submit` for Enter), and neither does an item (its surface asks the
-/// item's Bit; see `item_key`).
+/// item's Bit; see `item_key`) or a field's button (see `enter`).
 pub fn action(hit: &Hit, at_x: Option<f32>, step: f32) -> Option<Action> {
     match &hit.target {
         HitTarget::Action(action) => Some(action.clone()),
@@ -233,7 +234,7 @@ pub fn action(hit: &Hit, at_x: Option<f32>, step: f32) -> Option<Action> {
             // A command may carry an argument of its own (an app's id); the value comes last.
             Some(Action::Command(Invocation::parse(&format!("{command} {:.3}", value.clamp(0.0, 1.0)))))
         }
-        HitTarget::Input { .. } | HitTarget::Item { .. } => None,
+        HitTarget::Input { .. } | HitTarget::Item { .. } | HitTarget::Submit => None,
     }
 }
 
@@ -284,7 +285,7 @@ impl Field {
         }
     }
 
-    /// The left button went down at `x` (DIPs in the laid-out element) on control `index`. A text field takes focus,
+    /// The left button went down at `at` (DIPs in the laid-out element) on control `index`. A text field takes focus,
     /// puts its caret there and follows the mouse until `release`: the surface captures the mouse and draws again.
     /// False when that is no text field.
     pub fn press(
@@ -292,7 +293,7 @@ impl Field {
         laid: &Laid,
         focus: &mut Option<usize>,
         index: Option<usize>,
-        x: f32,
+        at: (f32, f32),
         press: Press,
         measure: &dyn Measure,
     ) -> bool {
@@ -308,20 +309,46 @@ impl Field {
         } else {
             self.editor.rewind();
         }
-        self.editor.take_hold(x, Press { shift: press.shift && focused, ..press }, measure);
+        self.editor.take_hold(at, Press { shift: press.shift && focused, ..press }, measure);
         self.held = true;
         true
     }
 
-    /// The pointer moved to `x` with the button held on the field: whether to draw again; None when it is not held.
-    pub fn drag(&mut self, laid: &Laid, focus: Option<usize>, x: f32, measure: &dyn Measure) -> Option<bool> {
+    /// The pointer moved to `at` with the button held on the field: whether to draw again; None when it is not held.
+    pub fn drag(&mut self, laid: &Laid, focus: Option<usize>, at: (f32, f32), measure: &dyn Measure) -> Option<bool> {
         if !self.held {
             return None;
         }
         // The field may be gone, or have other text by now.
         let Some(hit) = focus.and_then(|i| laid.hits.get(i)).filter(|hit| self.is(hit)) else { return Some(false) };
         self.put(laid, hit);
-        Some(self.editor.drag(x, measure).unwrap_or(false))
+        Some(self.editor.drag_to(at.0, at.1, measure).unwrap_or(false))
+    }
+
+    /// The wheel turned by `lines` (down when positive) over control `index`: moves the text of a field of many lines,
+    /// which takes focus. False when it is none or has nothing more that way, and the surface scrolls.
+    pub fn wheel(
+        &mut self,
+        laid: &Laid,
+        focus: &mut Option<usize>,
+        index: Option<usize>,
+        lines: isize,
+        measure: &dyn Measure,
+    ) -> bool {
+        let Some((index, hit)) = index.and_then(|i| Some((i, laid.hits.get(i)?))) else { return false };
+        if !matches!(hit.target, HitTarget::Input { area: Some(_), .. }) {
+            return false;
+        }
+        self.follow(hit);
+        if *focus != Some(index) {
+            self.editor.rewind();
+        }
+        self.put(laid, hit);
+        let moved = self.editor.scroll(lines, measure);
+        if moved {
+            *focus = Some(index);
+        }
+        moved
     }
 
     /// The button went up, or something else took the mouse; false when the field was not held.
@@ -336,7 +363,11 @@ impl Field {
 
     /// Tells the editor where `laid` has the field `hit`.
     fn put(&self, laid: &Laid, hit: &Hit) {
-        if let Some(DrawOp::Text { rect, font, .. }) = words(&laid.ops, hit.rect).map(|at| &laid.ops[at]) {
+        if matches!(hit.target, HitTarget::Input { area: Some(_), .. }) {
+            if let Some(DrawOp::Text { font, .. }) = in_box(&laid.ops, hit.rect).next().map(|at| &laid.ops[at]) {
+                self.editor.put_area(area::inside(hit.rect), font);
+            }
+        } else if let Some(DrawOp::Text { rect, font, .. }) = words(&laid.ops, hit.rect).map(|at| &laid.ops[at]) {
             self.editor.put(*rect, font);
         }
     }
@@ -346,13 +377,16 @@ impl Field {
         if let HitTarget::Input { value, .. } = &mut hit.target {
             self.editor.as_str().clone_into(value);
         }
-        Action::Command(Invocation::with_arg(self.on_change.clone(), self.editor.as_str()))
+        typed(&self.on_change, &self.editor)
     }
 
     /// Types `ch` into text field `index`. Control characters type nothing.
     pub fn type_char(&mut self, laid: &mut Laid, index: usize, ch: char) -> Option<Action> {
         let hit = laid.hits.get_mut(index).filter(|hit| is_input(hit))?;
         self.follow(hit);
+        if matches!(hit.target, HitTarget::Input { area: Some(max), .. } if !self.editor.has_room(ch, max)) {
+            return None;
+        }
         self.editor.type_char(ch).then(|| self.changed(hit))
     }
 
@@ -366,6 +400,7 @@ impl Field {
         vk: u16,
         modifiers: Modifiers,
         clipboard: &dyn Clipboard,
+        measure: &dyn Measure,
     ) -> Option<Vec<Action>> {
         let edit = edit::key(vk, modifiers);
         let focused = focus.filter(|&i| laid.hits.get(i).is_some_and(is_input));
@@ -374,8 +409,14 @@ impl Field {
             focused => focused?,
         };
         *focus = Some(index);
+        self.follow(&laid.hits[index]);
+        if let HitTarget::Input { area: Some(max), .. } = laid.hits[index].target {
+            self.put(laid, &laid.hits[index]);
+            let change = self.editor.key_in_area(vk, modifiers, clipboard, max, measure)?;
+            let text = change == Change::Text;
+            return Some(if text { vec![self.changed(&mut laid.hits[index])] } else { Vec::new() });
+        }
         let hit = &mut laid.hits[index];
-        self.follow(hit);
         let text = match (edit, vk) {
             // Nothing to move in: the arrows go on to the next control.
             (Some(Edit::Move { .. }), _) if self.editor.is_empty() => return None,
@@ -407,8 +448,11 @@ impl Field {
         measure: &dyn Measure,
     ) {
         let Some(hit) = focus.and_then(|i| laid.hits.get(i)) else { return };
-        let HitTarget::Input { value, .. } = &hit.target else { return };
+        let HitTarget::Input { value, area, .. } = &hit.target else { return };
         let rect = hit.rect.offset(dx, dy);
+        if area.is_some() {
+            return self.draw_area(hit, value, ops, rect, theme, measure);
+        }
         let Some(at) = words(ops, rect) else { return };
         let DrawOp::Text { rect: inner, font, .. } = &ops[at] else { return };
         let fresh;
@@ -424,6 +468,55 @@ impl Field {
         let replaced = at..at + usize::from(!value.is_empty());
         ops.splice(replaced, edited);
     }
+
+    /// Puts the lines around the caret of the box `hit`, drawn at `rect`, in place of its first ones.
+    fn draw_area(
+        &self,
+        hit: &Hit,
+        value: &str,
+        ops: &mut Vec<DrawOp>,
+        rect: RectF,
+        theme: &Theme,
+        measure: &dyn Measure,
+    ) {
+        let written: Vec<usize> = in_box(ops, rect).collect();
+        let Some(&at) = written.first() else { return };
+        let DrawOp::Text { font, .. } = &ops[at] else { return };
+        let fresh;
+        let editor = if self.is(hit) {
+            &self.editor
+        } else {
+            fresh = Editor::from(value);
+            &fresh
+        };
+        let mut edited = editor.draw_area(area::inside(rect), font, theme, true, measure);
+        if value.is_empty() {
+            // The placeholder stays, under the caret.
+            edited.remove(0);
+            ops.splice(at + 1..at + 1, edited);
+            return;
+        }
+        for &old in written.iter().rev() {
+            ops.remove(old);
+        }
+        ops.splice(at..at, edited);
+    }
+}
+
+/// The ops of what is written in the box at `rect`: its own fill and outline are as big as it is.
+fn in_box(ops: &[DrawOp], rect: RectF) -> impl DoubleEndedIterator<Item = usize> {
+    let within =
+        move |r: RectF| r.x > rect.x && r.y > rect.y && r.right() < rect.right() + 0.5 && r.bottom() < rect.bottom();
+    ops.iter().enumerate().filter(move |(_, op)| within(op.rect())).map(|(at, _)| at)
+}
+
+/// The command that gives a text field's owner its `text`. `on_change` may carry an argument of its own, which goes
+/// first.
+pub(crate) fn typed(on_change: &str, text: &str) -> Action {
+    Action::Command(match on_change.split_once(' ') {
+        Some((name, first)) => Invocation::with_arg(name, format!("{first} {text}")),
+        None => Invocation::with_arg(on_change, text),
+    })
 }
 
 /// Windows delivers characters after key presses. Navigation and Space on a button must not start a search.
@@ -442,6 +535,13 @@ pub fn character_target(laid: &Laid, focus: Option<usize>, ch: char) -> Option<u
     first_input(laid)
 }
 
+/// How many lines of text a wheel turn moves.
+pub fn wheel_lines(delta: i32) -> isize {
+    let lines = -delta as f32 * 3.0 / 120.0;
+    // A touchpad sends small turns; each moves something.
+    if lines == 0.0 { 0 } else { (lines.abs().max(1.0).round() * lines.signum()) as isize }
+}
+
 /// Whether `hit` is a text field.
 pub fn is_input(hit: &Hit) -> bool {
     matches!(hit.target, HitTarget::Input { .. })
@@ -458,10 +558,15 @@ pub fn submit(hit: &Hit) -> Vec<Action> {
     if value.trim().is_empty() {
         return Vec::new();
     }
-    vec![
-        Action::Command(Invocation::with_arg(submit.clone(), value.trim())),
-        Action::Command(Invocation::with_arg(on_change.clone(), "")),
-    ]
+    vec![Action::Command(Invocation::with_arg(submit.clone(), value.trim())), typed(on_change, "")]
+}
+
+/// What pressing control `index` does when it is a text field's button (`Node::Submit`): the field, which takes focus,
+/// and what Enter runs there, which is nothing while it is empty.
+pub fn enter(laid: &Laid, index: usize) -> Option<(usize, Vec<Action>)> {
+    let field = index + 1;
+    let hit = laid.hits.get(field).filter(|hit| is_input(hit) && laid.hits[index].target == HitTarget::Submit)?;
+    Some((field, submit(hit)))
 }
 
 /// Whether an open look stays open after `action`: ones that change what it shows keep it; ones that leave for
@@ -655,6 +760,63 @@ mod tests {
     }
 
     #[test]
+    fn a_box_of_text_takes_lines_and_scrolls_by_itself() {
+        use std::cell::RefCell;
+
+        use crate::{Node, layout, layout::tests::FixedMeasure};
+        let m = &FixedMeasure;
+        let theme = Theme::default();
+        let laid = |value: &str| {
+            let (value, on_change) = (value.to_string(), "notes.write 3".to_string());
+            let (placeholder, label) = ("Write".into(), "Note".into());
+            let area = Node::Area { value, placeholder, on_change, label, width: 200.0, height: 60.0, max: 40 };
+            layout(&Node::column([Node::text("Title").into(), area]), 400.0, &theme, m)
+        };
+        let wrote = |text: &str| Action::Command(Invocation::with_arg("notes.write", format!("3 {text}")));
+        let look = |field: &Field, laid: &Laid| {
+            let mut ops = draw(laid, None, None, Some(0), (5.0, 5.0), 4.0, &theme);
+            field.draw(laid, Some(0), &mut ops, (5.0, 5.0), &theme, m);
+            let text = |op| if let DrawOp::Text { text, .. } = op { Some(text) } else { None };
+            ops.into_iter().filter_map(text).collect::<Vec<_>>()
+        };
+        let (mut field, clip) = (Field::default(), RefCell::new(String::new()));
+        let none = Modifiers::default();
+        let mut empty = laid("");
+        assert_eq!(look(&field, &empty), ["Title", "Write"], "the placeholder stays with the keyboard there");
+        assert_eq!(field.type_char(&mut empty, 0, 'a'), Some(wrote("a")));
+        assert_eq!(field.key(&mut empty, &mut Some(0), VK_RETURN, none, &clip, m), Some(vec![wrote("a\n")]));
+        let mut at = laid("a\n");
+        assert_eq!(field.type_char(&mut at, 0, 'b'), Some(wrote("a\nb")), "the line break is kept");
+        assert_eq!(field.key(&mut laid("a\nb"), &mut Some(0), VK_ESCAPE, none, &clip, m), None, "nothing is cleared");
+
+        let at = laid("1\n2\n3\n4\n5\n6");
+        let mut focus = None;
+        assert!(!field.wheel(&at, &mut focus, None, 1, m) && focus.is_none());
+        assert!(field.wheel(&at, &mut focus, Some(0), 1, m));
+        assert_eq!(focus, Some(0));
+        let shown = look(&field, &at);
+        assert_eq!(shown[..2], ["Title", "2"], "{shown:?}");
+        assert!(!field.wheel(&at, &mut focus, Some(0), -9, m) || !field.wheel(&at, &mut focus, Some(0), -1, m));
+        let mut full = laid(&"x".repeat(40));
+        assert_eq!(field.type_char(&mut full, 0, 'y'), None, "no more than it takes");
+    }
+
+    #[test]
+    fn a_fields_button_does_what_enter_does_there() {
+        use crate::{Node, layout, layout::tests::FixedMeasure};
+        let laid = |draft: &str| {
+            let add = Node::Submit { content: Box::new(Node::icon('+')), label: "Add".into() };
+            let field = Node::input(draft, "To do", "bit.todo.draft", 200.0).on_submit("todo.add");
+            layout(&Node::row([add, field]), 400.0, &Theme::default(), &FixedMeasure)
+        };
+        let run = |name: &str, arg: &str| Action::Command(Invocation::with_arg(name, arg));
+        assert_eq!(enter(&laid(" milk "), 0), Some((1, vec![run("todo.add", "milk"), run("bit.todo.draft", "")])));
+        assert_eq!(enter(&laid(" "), 0), Some((1, vec![])), "an empty field only takes the keyboard");
+        assert_eq!(enter(&laid("milk"), 1), None, "the field itself is no button");
+        assert_eq!(remap_focus(&laid("milk"), &laid(""), Some(0)), Some(0));
+    }
+
+    #[test]
     fn typing_in_a_text_field() {
         use std::cell::RefCell;
         const VK_BACK: u16 = 0x08;
@@ -670,6 +832,7 @@ mod tests {
                 value: value.into(),
                 on_change: "bit.clip.search".into(),
                 on_submit: submit.map(String::from),
+                area: None,
             },
             label: "Search".into(),
             on: None,
@@ -680,7 +843,8 @@ mod tests {
         let (none, ctrl) = (Modifiers::default(), Modifiers { ctrl: true, ..Modifiers::default() });
         let mut edited = Field::default();
         let mut at = laid("ca");
-        let press = |edited: &mut Field, laid: &mut Laid, vk, held| edited.key(laid, &mut Some(0), vk, held, &clip);
+        let m = &crate::layout::tests::FixedMeasure;
+        let press = |edited: &mut Field, laid: &mut Laid, vk, held| edited.key(laid, &mut Some(0), vk, held, &clip, m);
         assert_eq!(edited.type_char(&mut at, 0, 't'), Some(search("cat")));
         assert_eq!(edited.type_char(&mut at, 0, 's'), Some(search("cats")), "before the owner's new look");
         assert_eq!(edited.type_char(&mut at, 0, '\r'), None, "control characters type nothing");
@@ -699,8 +863,8 @@ mod tests {
         assert_eq!(press(&mut edited, &mut at, VK_SPACE, none), Some(vec![]));
         assert_eq!(press(&mut edited, &mut at, 0x28, none), None);
         let mut focus = None;
-        assert_eq!(edited.key(&mut at, &mut focus, VK_A, ctrl, &clip), None);
-        assert_eq!(edited.key(&mut at, &mut focus, VK_V, ctrl, &clip), Some(vec![search("dog")]));
+        assert_eq!(edited.key(&mut at, &mut focus, VK_A, ctrl, &clip, m), None);
+        assert_eq!(edited.key(&mut at, &mut focus, VK_V, ctrl, &clip, m), Some(vec![search("dog")]));
         assert_eq!(focus, Some(0), "pasting finds the field");
         assert_eq!(action(&field("cat", None), Some(3.0), 0.0), None, "clicking only focuses");
         assert_eq!(
@@ -724,7 +888,7 @@ mod tests {
         let Some(DrawOp::Text { rect, font, .. }) = words(&laid.ops, laid.hits[1].rect).map(|at| &laid.ops[at]) else {
             panic!("{:?}", laid.ops)
         };
-        let at = |chars: f32| rect.x + chars * M.text("a", font).0;
+        let at = |chars: f32| (rect.x + chars * M.text("a", font).0, rect.y);
         let (mut field, mut focus) = (Field::default(), Some(0));
         assert!(!field.press(&laid, &mut focus, None, at(1.0), CLICK, &M));
         assert_eq!((focus, field.drag(&laid, focus, at(2.0), &M), field.release()), (Some(0), None, false));
@@ -748,7 +912,7 @@ mod tests {
         const CLICK: Press = Press { clicks: 1, shift: false };
         let text = "0123456789".repeat(5);
         let laid = layout(&Node::input(text.as_str(), "", "one", 100.0), 100.0, &Theme::default(), &M);
-        let left = laid.hits[0].rect.x;
+        let left = (laid.hits[0].rect.x, 0.0);
         let mut field = Field::default();
         field.press(&laid, &mut None, Some(0), left, CLICK, &M);
         assert_eq!(field.editor.selection(), 0..0, "without the keyboard it shows its start");
@@ -765,7 +929,7 @@ mod tests {
             let mut laid = layout(&Node::input(value, "Search", "search", 100.0), 100.0, &theme, &FixedMeasure);
             let mut field = Field::default();
             let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
-            field.key(&mut laid, &mut Some(0), 0x41, ctrl, &std::cell::RefCell::default());
+            field.key(&mut laid, &mut Some(0), 0x41, ctrl, &std::cell::RefCell::default(), &FixedMeasure);
             let mut ops = draw(&laid, None, None, Some(0), (3.3, 7.7), 5.0, &theme);
             let before = ops.len();
             field.draw(&laid, Some(0), &mut ops, (3.3, 7.7), &theme, &FixedMeasure);

@@ -418,6 +418,14 @@ impl Popover {
     /// Activates control `index`, clicked at `at_x` DIPs from the content's left or, from the keyboard, with a slider
     /// moved by `step`.
     fn activate(&mut self, env: &Env, theme: &Theme, index: usize, at_x: Option<f32>, step: f32) -> Request {
+        if let Some((field, actions)) = controls::enter(&self.laid, index) {
+            self.focus = Some(field);
+            let _ = self.paint(env, theme);
+            for action in actions {
+                env.emit(Outgoing::Action(action));
+            }
+            return Request::Nothing;
+        }
         let Some(hit) = self.laid.hits.get(index) else { return Request::Nothing };
         match controls::action(hit, at_x, step) {
             Some(action) => self.run(env, action),
@@ -443,13 +451,13 @@ impl Popover {
             // there closes it again.
             WindowEvent::MouseDown { x, y, .. } if !self.on_panel(x, y) => Request::Close { lost_focus: true },
             WindowEvent::MouseDown { button: MouseButton::Left, x, y, press } => {
-                let (index, at) = (self.hit_at(x, y), self.in_content(x, y).0);
+                let (index, at) = (self.hit_at(x, y), self.in_content(x, y));
                 if self.field.press(&self.laid, &mut self.focus, index, at, press, env.painter.measurer()) {
                     self.window.capture();
                     let _ = self.paint(env, theme);
                     return Request::Nothing;
                 }
-                self.slider = index.and_then(|i| controls::SliderDrag::begin(&self.laid, i, at));
+                self.slider = index.and_then(|i| controls::SliderDrag::begin(&self.laid, i, at.0));
                 if self.slider.is_some() {
                     self.window.capture();
                     let _ = self.paint(env, theme);
@@ -490,7 +498,7 @@ impl Popover {
             }
             WindowEvent::MouseMove { x, y } => {
                 self.pointer = Some((self.frame.x + x, self.frame.y + y));
-                let at = self.in_content(x, y).0;
+                let at = self.in_content(x, y);
                 if let Some(changed) = self.field.drag(&self.laid, self.focus, at, env.painter.measurer()) {
                     if changed {
                         let _ = self.paint(env, theme);
@@ -498,7 +506,7 @@ impl Popover {
                     return Request::Nothing;
                 }
                 if let Some(drag) = &mut self.slider {
-                    if drag.move_to(at) {
+                    if drag.move_to(at.0) {
                         let _ = self.paint(env, theme);
                     }
                     return Request::Nothing;
@@ -544,7 +552,12 @@ impl Popover {
                     _ => Request::Nothing,
                 }
             }
-            WindowEvent::Wheel { delta, .. } => {
+            WindowEvent::Wheel { delta, x, y } => {
+                let (hit, lines, measure) = (self.hit_at(x, y), controls::wheel_lines(delta), env.painter.measurer());
+                if self.field.wheel(&self.laid, &mut self.focus, hit, lines, measure) {
+                    let _ = self.paint(env, theme);
+                    return Request::Nothing;
+                }
                 self.scroll_by(env, theme, -delta as f32 * 48.0 / 120.0);
                 Request::Nothing
             }
@@ -562,7 +575,10 @@ impl Popover {
                 Request::Nothing
             }
             WindowEvent::Key { vk, modifiers }
-                if let Some(actions) = self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &self.window) =>
+                if let Some(actions) = {
+                    let measure = env.painter.measurer();
+                    self.field.key(&mut self.laid, &mut self.focus, vk, modifiers, &self.window, measure)
+                } =>
             {
                 if actions.is_empty() {
                     let _ = self.paint(env, theme);
