@@ -1425,6 +1425,9 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # progress = true               # badges and progress from apps, by posing as the taskbar
 # labels = false                # true shows each running app's window title beside its icon
 
+# [bit.workspaces]              # add "workspaces" to a Bar zone; needs Mochi Tiles
+# slots = 5                     # 1 to 9: numbers that are always there, as dots while empty
+
 # [bit.system]
 # every = "2s"                  # at least 500ms
 # show = ["cpu", "memory"]      # any of cpu, memory, network, gpu, temperature (the graphics card's), disk

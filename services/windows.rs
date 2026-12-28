@@ -51,6 +51,15 @@ impl Wardrobe {
         })
     }
 
+    /// Forgets windows that are not among `ids` any more.
+    pub(crate) fn keep_only(&mut self, ids: &[isize]) {
+        self.dressed.retain(|id, _| ids.contains(id));
+    }
+
+    pub(crate) fn icon(&mut self, id: WindowId) -> Option<IconRef> {
+        self.dress(id)?.icon
+    }
+
     /// Looks a window's app name and icon up now, so that `describe` is quick later.
     pub(crate) fn prepare(&mut self, id: WindowId) {
         self.dress(id);

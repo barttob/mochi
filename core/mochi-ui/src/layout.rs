@@ -151,7 +151,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
         Node::Group { content, style } => {
             let pad = group_pad(*style, max_width);
             let on_fill = match style {
-                GroupStyle::Filled => Some(ctx.theme.palette.on_accent),
+                GroupStyle::Filled | GroupStyle::Disc(Tone::Accent) => Some(ctx.theme.palette.on_accent),
                 _ => ctx.on_fill,
             };
             let inner = lay(content, max_width - 2.0 * pad, &Ctx { on_fill, ..*ctx });
@@ -501,7 +501,7 @@ fn group_pad(style: GroupStyle, max_width: f32) -> f32 {
         GroupStyle::Card => 10.0,
         GroupStyle::Segments => 3.0,
         GroupStyle::Tile(_) => 6.0,
-        GroupStyle::Raised | GroupStyle::Cell | GroupStyle::Filled => 0.0,
+        GroupStyle::Raised | GroupStyle::Cell | GroupStyle::Filled | GroupStyle::Pill | GroupStyle::Disc(_) => 0.0,
     };
     pad.min(max_width / 2.0)
 }
@@ -518,6 +518,8 @@ fn frame(out: &mut Laid, rect: RectF, style: GroupStyle, ctx: &Ctx) {
         GroupStyle::Filled => (button_radius(theme), p.accent),
         GroupStyle::Raised => (button_radius(theme), p.raised),
         GroupStyle::Tile(tone) => (theme.radius, ctx.colour(tone).with_alpha(28)),
+        GroupStyle::Pill => (rect.h / 2.0, p.raised.with_alpha(34)),
+        GroupStyle::Disc(tone) => (rect.h / 2.0, ctx.colour(tone)),
     };
     out.ops.push(DrawOp::Fill { rect, radius, colour });
     if matches!(style, GroupStyle::Card | GroupStyle::Segments) {

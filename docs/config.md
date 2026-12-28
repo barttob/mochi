@@ -1256,12 +1256,21 @@ open Spread; a middle click adds a desktop, and the wheel goes to the next one. 
 
 ### workspaces
 
-The workspaces of [Mochi Tiles](https://github.com/barttob/mochi-tiles), the tiling window manager beside Mochi. The one in
-use is marked, those other screens show are bold, and one with a window that asks for attention stands out. Click a
-workspace to go there, or the one in use for a picture of all of them; the wheel goes to the next one on the screen in use,
-and resting on one says what is on it. Without Mochi Tiles the Bit is a grey icon. No options. Not on by default: add
+The workspaces of [Mochi Tiles](https://github.com/barttob/mochi-tiles), the tiling window manager beside Mochi, each in its
+place: a dot while it is empty, else the icon of the window used last there. Neighbours with windows share a lighter pill. The
+one in use has a circle in the accent colour, those that other screens show a lighter circle, and one with a window that asks for
+attention a mark at its corner. If Mochi Tiles gives every screen its own numbers, each has a row of its own.
+
+Click a workspace to go there, or the one in use for a picture of all of them; the wheel goes to the next one on the screen in
+use, and resting on one says which it is and what is on it. Without Mochi Tiles the Bit is a grey icon. Not on by default: add
 `"workspaces"` to a Bar zone, or switch it on in Tune. If you had `[bit.workspaces]` with `type = "custom"` for this, delete
 that table.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `slots` | `5` | 1 to 9: the numbers that are always there; higher ones show while there are such workspaces |
+
+An icon changes at once with a Mochi Tiles from after 28 December 2026; an older one tells only when a workspace changes.
 
 `tiles.run <command>` has Mochi Tiles do any of its commands from a shortcut or a click: `tiles.run workspace.show 2`,
 `tiles.run window.float`. `mochi-tiles commands` lists them.

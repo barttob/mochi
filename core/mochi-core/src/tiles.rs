@@ -1,5 +1,6 @@
 //! The workspaces of Mochi Tiles, the tiling window manager beside Mochi, as its pipe describes them for `state`.
 
+use crate::events::IconRef;
 use crate::json::Json;
 use crate::poke::Fields;
 
@@ -27,6 +28,10 @@ pub struct Workspace {
     pub layout: String,
     /// The program of each window, e.g. `Code.exe`.
     pub programs: Vec<String>,
+    /// The windows themselves, the one used last first.
+    pub windows: Vec<isize>,
+    /// The icon of the first that has one. Tiles does not send it: Mochi's service looks it up.
+    pub icon: Option<IconRef>,
 }
 
 impl Tiles {
@@ -57,6 +62,8 @@ impl Workspace {
             urgent: is("urgent"),
             layout: text(json, "layout"),
             programs: windows.iter().map(|window| text(window, "program")).collect(),
+            windows: windows.iter().filter_map(|window| Some(window.get("id")?.as_f64()? as isize)).collect(),
+            icon: None,
         })
     }
 }
@@ -78,7 +85,10 @@ mod tests {
         assert_eq!(tiles.workspaces.len(), 2, "the nameless one is left out");
         let first = tiles.in_use().unwrap();
         assert_eq!((first.name.as_str(), first.shown, first.urgent), ("1", true, false));
-        assert_eq!(first.programs, ["Code.exe", ""]);
+        assert_eq!(
+            (first.programs.clone(), first.windows.clone()),
+            (vec!["Code.exe".into(), String::new()], vec![7, 8])
+        );
         let mail = &tiles.workspaces[1];
         assert_eq!((mail.screen, mail.shown, mail.urgent), (2, false, true));
         assert_eq!(Tiles::read(&Vec::new()), Tiles::default());

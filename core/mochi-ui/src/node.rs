@@ -109,6 +109,11 @@ pub enum GroupStyle {
     Filled,
     /// Compact tinted backing for a glyph or status label.
     Tile(Tone),
+    /// Fully round and lighter than what it is on: holds what belongs together in a row.
+    Pill,
+    /// Fully round and filled, a circle around something square. On an accent one the content has the colour that reads
+    /// there.
+    Disc(Tone),
 }
 
 #[derive(Clone, Debug, PartialEq)]

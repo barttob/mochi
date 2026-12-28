@@ -423,6 +423,7 @@ pub fn of_bit(kind: &str) -> &'static [Field] {
         "system" => SYSTEM,
         "status" => STATUS,
         "tasks" => TASKS,
+        "workspaces" => WORKSPACES,
         "launcher" => LAUNCHER,
         "custom" => CUSTOM,
         "mod" => MOD,
@@ -580,6 +581,13 @@ const TASKS: &[Field] = &[
     field("progress", "Badges and progress", "As apps give them to the taskbar", Kind::Switch, "true"),
     field("labels", "Window titles", "Beside the icons of running apps", Kind::Switch, "false"),
 ];
+const WORKSPACES: &[Field] = &[field(
+    "slots",
+    "Numbers always there",
+    "As dots while empty; with separate numbers, on each screen",
+    Kind::Number { min: 1.0, max: 9.0, step: 1.0, unit: "", zero: None },
+    "5",
+)];
 const LAUNCHER: &[Field] = &[
     field("opens", "Opens", "", Kind::Pick(&[("pop", "Pop"), ("box", "Box")]), "\"pop\""),
     field("text", "Words beside the icon", "", Kind::Text("Search"), ""),

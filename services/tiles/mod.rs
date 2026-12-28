@@ -1,5 +1,5 @@
 //! The Tiles service: the workspaces of Mochi Tiles, for the Workspaces Bit. Tiles writes its `status.json` whenever a
-//! workspace changes, which wakes this; the answer to what there is now comes from its pipe.
+//! workspace or the window in front on one changes, which wakes this; the answer to what there is now comes from its pipe.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -7,7 +7,9 @@ use std::time::Duration;
 use mochi_core::events::{Event, ServiceCommand};
 use mochi_windows::filewatch::FileWatch;
 use mochi_windows::tiles;
+use mochi_windows::toplevel::WindowId;
 
+use crate::windows::Wardrobe;
 use crate::worker::{Inbox, Wake, Worker};
 use crate::{Service, Sink};
 
@@ -36,6 +38,7 @@ fn run(sink: &Sink, inbox: &Inbox<()>) {
     let mut watch = None;
     let mut sent = None;
     let mut again = AGAIN;
+    let mut wardrobe = Wardrobe::default();
     loop {
         if watch.is_none()
             && let Some(file) = &file
@@ -51,8 +54,15 @@ fn run(sink: &Sink, inbox: &Inbox<()>) {
                 again = LOOK.min(again * 2);
                 Some(wait)
             }
-            Ok(now) => {
+            Ok(mut now) => {
                 again = AGAIN;
+                let workspaces = now.iter_mut().flat_map(|tiles| &mut tiles.workspaces);
+                let mut known = Vec::new();
+                for workspace in workspaces {
+                    workspace.icon = workspace.windows.iter().find_map(|id| wardrobe.icon(WindowId::from_raw(*id)));
+                    known.extend_from_slice(&workspace.windows);
+                }
+                wardrobe.keep_only(&known);
                 if sent.as_ref() != Some(&now) {
                     sink.send(Event::Tiles(now.clone()));
                     sent = Some(now);
