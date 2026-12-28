@@ -2,7 +2,7 @@
 //! would show an app's icon.
 
 use mochi_glaze::{Rgba, Theme};
-use mochi_ui::{DrawOp, Font, Hit, Mark, RectF, glyph};
+use mochi_ui::{DrawOp, Font, Mark, RectF, glyph};
 
 const CODE: char = '\u{E943}';
 const GAME: char = '\u{E7FC}';
@@ -31,9 +31,9 @@ const APPS: [(&str, Rgba, char); 14] = [
 const OFFICE: [Rgba; 3] = [Rgba::rgb(43, 108, 206), Rgba::rgb(34, 140, 84), Rgba::rgb(206, 88, 50)];
 const MOCHI: Rgba = Rgba::rgb(72, 100, 190);
 
-/// `ops` with an icon in place of each plain app glyph whose app is known: from the control it is on, else from the
-/// words after it.
-pub fn dress(ops: Vec<DrawOp>, hits: &[Hit], theme: &Theme) -> Vec<DrawOp> {
+/// `ops` with an icon in place of each plain app glyph whose app is known: from the `places` it is in, which are
+/// controls or windows with their names, else from the words after it.
+pub fn dress(ops: Vec<DrawOp>, places: &[(RectF, &str)], theme: &Theme) -> Vec<DrawOp> {
     let plain = glyph::APP.to_string();
     let mut in_folder = 0;
     let mut out = Vec::with_capacity(ops.len());
@@ -47,7 +47,7 @@ pub fn dress(ops: Vec<DrawOp>, hits: &[Hit], theme: &Theme) -> Vec<DrawOp> {
             continue;
         }
         let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-        let labels = hits.iter().filter(|hit| hit.rect.contains(x, y)).map(|hit| hit.label.as_str());
+        let labels = places.iter().filter(|(place, _)| place.contains(x, y)).map(|(_, name)| *name);
         let words = ops[i + 1..].iter().filter_map(|op| match op {
             DrawOp::Text { text, font, .. } if font.family != theme.icon_font => Some(text.as_str()),
             _ => None,
@@ -78,4 +78,48 @@ pub fn dress(ops: Vec<DrawOp>, hits: &[Hit], theme: &Theme) -> Vec<DrawOp> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use mochi_core::geometry::Rect;
+    use mochi_glaze::Scheme;
+    use mochi_windows::paint::TextMeasurer;
+
+    use super::*;
+    use crate::roles::render::{flip_looks, sample_theme};
+
+    #[test]
+    fn every_window_in_flip_has_the_icon_of_its_own_app() {
+        let theme = sample_theme(Scheme::Dark);
+        let measure = TextMeasurer::new().unwrap();
+        let expected = [CODE, glyph::GLOBE, glyph::TERMINAL, MAIL, glyph::FOLDER, glyph::MUSIC, glyph::NOTE];
+        let looks = flip_looks(&theme, &measure, Rect::new(0, 0, 1920, 1032), 1.0);
+        for (name, look, apps) in looks.into_iter().filter(|(name, ..)| ["icons", "list", "grid"].contains(name)) {
+            let tiles = look.tiles.clone();
+            let places: Vec<_> = apps.iter().map(|(rect, app)| (*rect, app.as_str())).collect();
+            let ops = dress(look.ops, &places, &theme);
+            assert_eq!(tiles.len(), expected.len(), "{name}");
+            for (tile, glyph) in tiles.iter().zip(expected) {
+                // The made-up icons are the only white glyphs; a minimised window in the grid has two.
+                let drawn: Vec<&str> = ops
+                    .iter()
+                    .filter_map(|op| match op {
+                        DrawOp::Text { rect, text, font, colour, .. }
+                            if font.family == theme.icon_font
+                                && *colour == Rgba::rgb(255, 255, 255)
+                                && tile.rect.contains(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0) =>
+                        {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let own = glyph.to_string();
+                assert!(drawn.contains(&own.as_str()), "{name}: window {} has {drawn:?}", tile.index);
+                let others = expected.iter().filter(|other| **other != glyph).map(char::to_string);
+                assert!(others.into_iter().all(|other| !drawn.contains(&other.as_str())), "{name}: {drawn:?}");
+            }
+        }
+    }
 }

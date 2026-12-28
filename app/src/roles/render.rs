@@ -362,17 +362,24 @@ fn render_pop(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> c
     Ok(paths)
 }
 
-/// Flip's sample looks, named, as Flip's window on `work` at `scale` would show them.
+/// Where a window is in a look, and its app's name.
+type AppPlace = (RectF, String);
+
+/// Flip's sample looks, named, as Flip's window on `work` at `scale` would show them, each with its windows' apps.
 pub fn flip_looks(
     theme: &Theme,
     measure: &dyn Measure,
     work: Rect,
     scale: f32,
-) -> Vec<(&'static str, mochi_flip::view::Look)> {
+) -> Vec<(&'static str, mochi_flip::view::Look, Vec<AppPlace>)> {
     let room = mochi_flip::geometry::room(work, scale);
     mochi_flip::view::samples()
         .into_iter()
-        .map(|(name, s)| (name, mochi_flip::view::look(&s.state, s.layout, s.hover, room, theme, measure)))
+        .map(|(name, s)| {
+            let look = mochi_flip::view::look(&s.state, s.layout, s.hover, room, theme, measure);
+            let apps = look.tiles.iter().map(|tile| (tile.rect, s.state.windows[tile.index].app.clone())).collect();
+            (name, look, apps)
+        })
         .collect()
 }
 
@@ -387,12 +394,13 @@ fn stand_ins(ops: Vec<DrawOp>, colour: Rgba) -> impl Iterator<Item = DrawOp> {
 fn render_flip(theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     let work = Rect::new(0, 0, (1920.0 * scale) as i32, (1032.0 * scale) as i32);
-    for (name, look) in flip_looks(theme, measure, work, scale) {
+    for (name, look, apps) in flip_looks(theme, measure, work, scale) {
+        let places: Vec<_> = apps.iter().map(|(rect, app)| (*rect, app.as_str())).collect();
         let bounds = RectF::new(0.0, 0.0, look.width, look.height);
         let p = &theme.palette;
         let mut ops = vec![DrawOp::Fill { rect: bounds, radius: theme.radius, colour: p.surface.with_alpha(255) }];
         ops.extend(DrawOp::wash(bounds, theme.radius, theme));
-        ops.extend(stand_ins(dress(look.ops, &[], theme), p.text_muted.with_alpha(60)));
+        ops.extend(stand_ins(dress(look.ops, &places, theme), p.text_muted.with_alpha(60)));
         ops.extend(DrawOp::border(bounds, theme.radius, theme));
         let path = out.join(format!("flip-{name}@{}.png", (scale * 100.0).round()));
         render_png(&ops, look.width, look.height, scale, None, &path)?;
@@ -503,7 +511,8 @@ fn render(
     out: &Path,
 ) -> crate::Result<Option<PathBuf>> {
     let Some(mut laid) = sample_look(kind, open, page, theme, measure) else { return Ok(None) };
-    laid.ops = dress(laid.ops, &laid.hits, theme);
+    let places: Vec<_> = laid.hits.iter().map(|hit| (hit.rect, hit.label.as_str())).collect();
+    laid.ops = dress(laid.ops, &places, theme);
     let pad = if open { POPOVER_PAD } else { PILL_PAD };
     let (w, h) = (laid.width + 2.0 * pad, if open { laid.height + 2.0 * pad } else { BLOB_BASE });
     let bounds = RectF::new(0.0, 0.0, w, h);
@@ -798,7 +807,7 @@ mod tests {
             for scheme in [Scheme::Dark, Scheme::Light] {
                 let theme = sample_theme(scheme);
                 for scale in [1.0, 1.5, 2.0] {
-                    for (name, look) in flip_looks(&theme, &measure, work, scale) {
+                    for (name, look, _) in flip_looks(&theme, &measure, work, scale) {
                         let rect = mochi_flip::geometry::place(work, scale, look.width, look.height);
                         assert!(
                             rect.x >= work.x && rect.right() <= work.right() && rect.bottom() <= work.bottom(),
