@@ -7,9 +7,9 @@ use mochi_glaze::{Palette, Rgba, Scheme, TextSize, Theme};
 use mochi_ui::{DrawOp, Font, Hit, HitTarget, Laid, Measure, Node, RectF, Tone, glyph, layout};
 
 /// Between a panel's edge and what is in it, DIPs.
-const INSET: f32 = 16.0;
+const INSET: f32 = 18.0;
 /// Above and below each setting.
-const PAD: f32 = 11.0;
+const PAD: f32 = 13.0;
 /// The least a setting's name needs beside its control.
 const NAME: f32 = 190.0;
 /// How tall a preview's picture is when it shows colours alone.
@@ -155,17 +155,24 @@ impl<'a> Page<'a> {
         layout(node, width, self.theme, self.measure)
     }
 
+    /// The way back to the page this one belongs to, above its name.
+    pub fn top(&mut self, node: &Node) {
+        let laid = self.lay(node, self.out.width);
+        self.out.height = laid.height + 4.0;
+        place(&mut self.out, laid, 0.0, 0.0);
+    }
+
     /// The page's name with a line about it, and buttons at the right.
     pub fn header(&mut self, title: &str, about: &str, buttons: Node) {
-        let width = self.out.width;
+        let (width, top) = (self.out.width, self.out.height);
         let buttons = self.lay(&buttons, width);
         let title = self.lay(&Node::text(title).size(TextSize::Title).heading().into(), width - buttons.width);
         let (x, y) = (width - buttons.width, ((title.height - buttons.height) / 2.0).max(0.0));
-        self.out.height = title.height;
-        place(&mut self.out, title, 0.0, 0.0);
-        place(&mut self.out, buttons, x, y);
+        self.out.height = top + title.height;
+        place(&mut self.out, title, 0.0, top);
+        place(&mut self.out, buttons, x, top + y);
         self.paragraph(about, 0.0, width, 3.0);
-        self.out.height += 6.0;
+        self.out.height += 4.0;
     }
 
     /// Muted small text over as many lines as it takes, at `x`, `gap` below what is there.
@@ -181,7 +188,7 @@ impl<'a> Page<'a> {
 
     pub fn line(&mut self, node: &Node) {
         let laid = self.lay(node, self.out.width);
-        let y = self.out.height + 8.0;
+        let y = self.out.height + 12.0;
         self.out.height = y + laid.height;
         place(&mut self.out, laid, 0.0, y);
     }
@@ -191,12 +198,13 @@ impl<'a> Page<'a> {
             return;
         }
         let width = self.out.width;
-        self.out.height += 14.0;
+        // A title is nearer to its own panel than to the one above.
+        self.out.height += if group.title.is_empty() { 16.0 } else { 24.0 };
         if !group.title.is_empty() {
             let laid = self.lay(&Node::text(&group.title).heading().into(), width);
             let (y, height) = (self.out.height, laid.height);
-            place(&mut self.out, laid, 2.0, y);
-            self.out.height = y + height + 7.0;
+            place(&mut self.out, laid, 0.0, y);
+            self.out.height = y + height + 9.0;
         }
         let p = self.theme.palette;
         let mut rows = Page::new(width, self.theme, self.measure);
@@ -223,7 +231,7 @@ impl<'a> Page<'a> {
         let (first_op, first_hit) = (self.out.ops.len(), self.out.hits.len());
         if !row.title.is_empty() {
             let reset = row.reset.as_ref().map(|reset| {
-                let icon = Node::icon_sized(glyph::REFRESH, TextSize::Caption, Tone::Accent);
+                let icon = Node::icon_sized(glyph::REFRESH, TextSize::Caption, Tone::Muted);
                 let label = format!("Reset {}", row.title.to_lowercase());
                 self.lay(&Node::button(icon, label, reset.clone()), words)
             });
@@ -267,7 +275,7 @@ impl<'a> Page<'a> {
 
     /// Puts `laid` below what is there, inside the panel.
     fn push(&mut self, laid: Laid) {
-        let y = self.out.height + 7.0;
+        let y = self.out.height + 9.0;
         self.out.height = y + laid.height;
         place(&mut self.out, laid, INSET, y);
     }

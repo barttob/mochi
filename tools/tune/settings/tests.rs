@@ -303,7 +303,7 @@ fn new_things_are_chosen_and_go_away_again() {
     assert!(s.message.is_some(), "a command is needed");
     s.type_in("new-source", "vpn.cmd");
     s.enter("new-source");
-    assert_eq!((s.message.as_deref(), s.bit.as_str()), (None, "vpn"));
+    assert_eq!((s.message.as_deref(), s.bit.as_deref()), (None, Some("vpn")));
     assert_eq!(edits::zones(&s.config, "second")[2], ["vpn"]);
     s.pick(&["bit", "vpn"], "file", "C:\\status.txt");
     assert!(s.message.is_none() && !s.file().contains("vpn.cmd"), "{}", s.file());
@@ -315,7 +315,7 @@ fn new_things_are_chosen_and_go_away_again() {
     assert_eq!((s.message.as_deref(), s.config.snap.layout.get_ref().as_str()), (None, "coding"));
     s.run("remove-bit", &["vpn"]);
     s.run("remove-bar", &["second"]);
-    assert_eq!((s.message.as_deref(), s.bar.as_str(), s.bit.as_str()), (None, "main", "clock"));
+    assert_eq!((s.message.as_deref(), s.bar.as_str(), s.bit.as_deref()), (None, "main", None));
     assert!(!s.file().contains("vpn"), "{}", s.file());
 }
 
@@ -360,7 +360,8 @@ fn search_finds_settings_in_every_section() {
     assert_eq!(found(&mut s, "quiet_hours"), ["Bits  ›  Pings: Quiet hours"], "the name in mochi.toml works too");
     assert!(found(&mut s, "crash").contains(&"General  ›  Problems: Crash reports".to_string()));
     assert!(found(&mut s, "lyrics").contains(&"Bits  ›  Media: Lyrics".to_string()));
-    assert!(found(&mut s, "Alt+Space").iter().any(|row| row.ends_with("pop.open")));
+    assert!(found(&mut s, "Alt+Space").iter().any(|row| row.ends_with("Open Pop")));
+    assert!(found(&mut s, "pop.open").iter().any(|row| row.ends_with("Open Pop")), "its name in mochi.toml works too");
     assert!(found(&mut s, "kumquat").is_empty());
 }
 
@@ -393,6 +394,42 @@ fn dragging_and_selecting_move_bits() {
     assert!(!tabs(&s).contains(&"pocket".to_string()) && s.config.blob.priority.is_empty());
     s.dropped("tab:0", "2:0");
     assert_eq!(s.message, None, "a tab dropped on the Bar does nothing");
+}
+
+#[test]
+fn a_bit_is_added_where_the_plus_was_pressed() {
+    let mut s = on_file("adding", "");
+    s.section = Section::Bar;
+    let offers = |s: &Test| s.lay().hits.iter().filter(|hit| hit.label.starts_with("Add Weather")).count();
+    assert_eq!(offers(&s), 0, "the list waits until it is asked for");
+    s.item(&Spot::Bar(0, usize::MAX).key());
+    press(&mut s, "Add Weather to the left");
+    press(&mut s, "Add Notes to the left");
+    assert_eq!(edits::zones(&s.config, "main")[0], ["launcher", "tasks", "weather", "notes"]);
+    press(&mut s, "Done");
+    assert_eq!((offers(&s), s.adding), (0, None));
+
+    s.section = Section::Blob;
+    s.item(&Spot::Tab(usize::MAX).key());
+    press(&mut s, "Add Weather to the Blob");
+    assert_eq!(edits::ids(&s.config.blob.bits).last().map(String::as_str), Some("weather"));
+    s.item(&Spot::Tab(0).key());
+    assert_eq!(s.adding, None, "choosing a tab ends adding");
+}
+
+#[test]
+fn a_bit_has_a_page_and_a_way_back() {
+    let mut s = on_file("bit-page", "");
+    s.section = Section::Bits;
+    press(&mut s, "Options of Weather");
+    press(&mut s, "Weather on the Bar");
+    assert!(edits::zones(&s.config, "main").concat().contains(&"weather".to_string()));
+    assert_eq!(s.bit.as_deref(), Some("weather"), "a change stays on the page");
+    press(&mut s, "All Bits");
+    assert!(find(&s.lay(), "Options of Clock").is_some());
+    s.act(Invocation::with_arg("bit", "clock"));
+    s.key(VK_ESCAPE, Modifiers::default(), None);
+    assert_eq!((s.section, s.bit.as_deref()), (Section::Bits, None));
 }
 
 #[test]
@@ -730,12 +767,19 @@ fn every_section_fits_the_window() {
                 _ => None,
             };
             check(&s, &format!("{section:?} in {:?}", s.scope));
+            s.selected = None;
+            for spot in [Spot::Bar(2, usize::MAX), Spot::Tab(usize::MAX)] {
+                s.adding = Some(spot);
+                check(&s, &format!("adding in {section:?}"));
+            }
+            s.adding = None;
         }
         s.section = Section::Bits;
         for id in s.bit_ids().collect::<Vec<_>>() {
-            s.bit = id.clone();
+            s.bit = Some(id.clone());
             check(&s, &format!("the options of {id}"));
         }
+        s.bit = None;
         s.section = Section::Effects;
         s.target = Target::Bar("main".into());
         check(&s, "effects of a Bar");

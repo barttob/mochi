@@ -19,6 +19,7 @@ use mochi_fresh::update::Manifest;
 use mochi_fresh::{backup, crash, install, update};
 use mochi_glaze::{Palette, Rgba, TextSize, Theme, dominants, templates};
 use mochi_services::{mods, store};
+use mochi_ui::layout::BUTTON_PAD;
 use mochi_ui::{Align, HitTarget, Laid, ListItem, Mark, Measure, Node, Tone, glyph};
 use mochi_windows::filewatch::FileWatch;
 use mochi_windows::fonts::{self, Family};
@@ -230,6 +231,11 @@ impl Spot {
         if zone == "tab" { Some(Self::Tab(index)) } else { Some(Self::Bar(zone.parse().ok()?, index)) }
     }
 
+    /// Whether the two are in the same list, so that one can move to the other.
+    fn beside(self, other: Self) -> bool {
+        matches!((self, other), (Self::Bar(..), Self::Bar(..)) | (Self::Tab(_), Self::Tab(_)))
+    }
+
     fn is_end(self) -> bool {
         matches!(self, Self::Bar(_, usize::MAX) | Self::Tab(usize::MAX))
     }
@@ -366,9 +372,36 @@ fn button(text: &str, action: Action, filled: bool) -> Node {
     if filled { button } else { Node::raised(button) }
 }
 
-/// A choice: filled while it is the one in use.
-fn chip(text: &str, label: String, action: Action, on: bool) -> Node {
+/// A choice in a strip of a few (`Node::segments`): filled while it is the one in use.
+fn segment(text: &str, label: String, action: Action, on: bool) -> Node {
     Node::Button { content: Box::new(Node::text(text).into()), action, label, filled: on, on: Some(on) }
+}
+
+/// A choice that stands on its own, with a back also while it is not the one in use.
+fn chip(text: &str, label: String, action: Action, on: bool) -> Node {
+    let chip = segment(text, label, action, on);
+    if on { chip } else { Node::raised(chip) }
+}
+
+/// Between chips and tiles, DIPs.
+const CHIPS: f32 = 6.0;
+
+fn chips(children: Vec<Node>) -> Node {
+    Node::Wrap { children, gap: Some(CHIPS) }
+}
+
+/// How wide each of many buttons is in `room`, so that they line up in columns.
+fn tile_width(room: f32) -> f32 {
+    let columns = ((room + CHIPS) / (150.0 + CHIPS)).floor().max(1.0);
+    ((room - CHIPS * (columns - 1.0)) / columns).floor()
+}
+
+/// A button `width` DIPs wide with `content` at its left.
+fn tile(width: f32, content: Node, label: String, action: Action, on: Option<bool>) -> Node {
+    let content = Box::new(lane(width - 2.0 * BUTTON_PAD, content));
+    let filled = on == Some(true);
+    let button = Node::Button { content, action, label, filled, on };
+    if filled { button } else { Node::raised(button) }
 }
 
 fn icon_button(icon: char, label: String, action: Action) -> Node {
@@ -428,9 +461,10 @@ pub(crate) struct Settings {
     values: toml::Table,
     scope: Scope,
     target: Target,
-    /// The Bar and the Bit whose options show.
+    /// The Bar whose options show.
     bar: String,
-    bit: String,
+    /// The Bit whose page shows in Bits; None for the list of them all.
+    bit: Option<String>,
     /// What a new Bit would be, one of `NEW_BITS`.
     new_kind: String,
     /// What is wrong with mochi.toml when it cannot be read or does not parse.
@@ -451,6 +485,8 @@ pub(crate) struct Settings {
     redo: Vec<Step>,
     /// The item chosen in the Bar's layout or among the Blob's tabs, for moving it with buttons.
     selected: Option<Spot>,
+    /// The end of the zone or the tabs that the Bits there still are can be added to; they show while it is set.
+    adding: Option<Spot>,
     /// Each Bit's look, with sample data.
     looks: BTreeMap<String, Node>,
     locale: LocaleNames,
@@ -499,7 +535,7 @@ impl Settings {
             scope: Scope::Everyday,
             target: Target::Everything,
             bar: "main".into(),
-            bit: "clock".into(),
+            bit: None,
             new_kind: NEW_BITS[0].0.into(),
             broken: None,
             section: Section::General,
@@ -512,6 +548,7 @@ impl Settings {
             undo: Vec::new(),
             redo: Vec::new(),
             selected: None,
+            adding: None,
             looks: BTreeMap::new(),
             locale,
             review: None,
@@ -636,8 +673,8 @@ impl Settings {
         if !self.config.bar.contains_key(&self.bar) {
             self.bar = edits::main_bar(&self.config);
         }
-        if !self.bit_ids().any(|id| id == self.bit) {
-            self.bit = "clock".into();
+        if self.bit.as_ref().is_some_and(|bit| !self.bit_ids().any(|id| id == *bit)) {
+            self.bit = None;
         }
         let gone = match &self.target {
             Target::Bar(name) => !self.config.bar.contains_key(name),
@@ -791,6 +828,9 @@ impl Settings {
 
     fn open_section(&mut self, section: Section) {
         self.section = section;
+        self.bit = None;
+        self.selected = None;
+        self.adding = None;
         self.focus = Some(Focus::Top);
         self.message = None;
         self.notice = None;
@@ -1044,7 +1084,10 @@ impl Settings {
                         self.drafts.remove(key);
                     }
                 }
-                "tile" => self.add_tile(&Place::new(&["bit", &self.bit], "custom").id()),
+                "tile" => {
+                    let bit = self.bit.as_deref().unwrap_or("status");
+                    self.add_tile(&Place::new(&["bit", bit], "custom").id());
+                }
                 _ => {}
             }
             return;
@@ -1094,7 +1137,7 @@ impl Settings {
             fields.iter().for_each(|field| drop(self.drafts.remove(*field)));
             match key {
                 "new-bar" => self.bar = bar,
-                "new-bit" | "new-source" => self.bit = bit,
+                "new-bit" | "new-source" => self.bit = Some(bit),
                 _ => {}
             }
         }
@@ -1210,7 +1253,7 @@ impl Settings {
         }
         let everyday =
             chip("Everyday", "Edit the everyday settings".into(), command("scope", ""), self.scope == Scope::Everyday);
-        let mut children = vec![Node::text("Settings for").tone(Tone::Muted).into(), everyday];
+        let mut children = vec![Node::text("Settings for").tone(Tone::Muted).into(), Node::Spacer(0.0), everyday];
         children.extend(self.base.profiles().iter().map(|profile| {
             let on = self.scope == Scope::Profile(profile.name.clone());
             chip(
@@ -1220,7 +1263,7 @@ impl Settings {
                 on,
             )
         }));
-        Some(Node::Wrap { children, gap: Some(4.0) })
+        Some(chips(children))
     }
 
     /// Moves the item at `from` to where `onto` is.
@@ -1267,6 +1310,24 @@ impl Settings {
         }
     }
 
+    /// Adds the Bit `id` where `adding` says.
+    fn put(&mut self, id: &str) {
+        let edit = match self.adding {
+            Some(Spot::Bar(zone, _)) => {
+                let mut zones = edits::zones(&self.config, &self.bar);
+                zones[zone].push(id.to_string());
+                Ok(edits::set_zones(&self.config, &self.scope, &self.bar, &zones, format!("Adding {id} to the Bar")))
+            }
+            Some(Spot::Tab(_)) => {
+                let mut tabs = edits::ids(&self.config.blob.bits);
+                tabs.push(id.to_string());
+                edits::set_tabs(&self.config, &self.scope, tabs, format!("{id} tab on"))
+            }
+            None => return,
+        };
+        self.change(edit);
+    }
+
     fn unplace(&mut self) {
         let edit = match self.selected {
             Some(Spot::Bar(zone, index)) => {
@@ -1303,8 +1364,11 @@ pub fn samples(themes: ThemeFor, theme: &Theme, measure: &dyn Measure) -> (f32, 
     let mut out = Vec::new();
     for section in Section::ALL {
         settings.section = section;
+        settings.adding = (section == Section::Blob).then_some(Spot::Tab(usize::MAX));
         out.push((section.name().to_lowercase(), look(&settings)));
     }
+    (settings.section, settings.bit) = (Section::Bits, Some("clock".into()));
+    out.push(("bit".into(), look(&settings)));
     settings.section = Section::Look;
     let mut laid = look(&settings);
     let families = ["Arial", "Bahnschrift", "Consolas", "Georgia", "Segoe UI", "Segoe UI Variable Text", "Verdana"];
@@ -1406,12 +1470,21 @@ impl App for Settings {
             history.push(icon_button(glyph::REDO, format!("Redo: {}", step.label), Action::command("redo")));
         }
         let found = if searching { self.results(Page::room(width)) } else { Vec::new() };
+        let bit = self.bit.as_deref().filter(|_| !searching && self.section == Section::Bits);
         let (title, about) = match (searching, found.is_empty()) {
-            (true, true) => ("Search", format!("No setting matches \"{}\".", self.query.trim())),
-            (true, false) => ("Search", String::new()),
-            _ => (self.section.name(), self.section.about().to_string()),
+            (true, true) => ("Search".into(), format!("No setting matches \"{}\".", self.query.trim())),
+            (true, false) => ("Search".into(), String::new()),
+            _ if bit.is_some() => (bit.map(sections::bit_name).unwrap_or_default(), String::new()),
+            _ => (self.section.name().to_string(), self.section.about().to_string()),
         };
-        page.header(title, &about, Node::row(history));
+        if bit.is_some() {
+            let face = Node::row([
+                Node::icon_sized(glyph::CHEVRON_LEFT, TextSize::Caption, Tone::Accent),
+                Node::text("All Bits").tone(Tone::Accent).into(),
+            ]);
+            page.top(&Node::button(face, "All Bits", command("bit", "")));
+        }
+        page.header(&title, &about, Node::row(history));
         if let Some(problem) = &self.broken {
             page.line(&Node::row([
                 Node::icon_sized(glyph::WARNING, TextSize::Body, Tone::Warning),
@@ -1510,6 +1583,10 @@ impl App for Settings {
             self.focus = Some(Focus::Field("draft:import".into()));
         } else if self.selected.is_some() {
             self.selected = None;
+        } else if self.adding.is_some() {
+            self.adding = None;
+        } else if self.section == Section::Bits && self.bit.is_some() {
+            self.open_section(Section::Bits);
         } else {
             return None;
         }
@@ -1519,12 +1596,20 @@ impl App for Settings {
 
     fn item(&mut self, key: &str) -> Flow {
         self.message = None;
-        match (Spot::parse(key), self.selected) {
+        let spot = Spot::parse(key);
+        match (spot, self.selected.filter(|now| spot.is_none_or(|spot| now.beside(spot)))) {
             // The end of a zone moves the chosen item there.
             (Some(spot), Some(selected)) if spot.is_end() => self.move_to(selected, spot),
-            (Some(spot), _) if spot.is_end() => {}
+            // With nothing chosen, it offers what can be added there.
+            (Some(spot), None) if spot.is_end() => {
+                self.adding = (self.adding != Some(spot)).then_some(spot);
+                self.selected = None;
+            }
             (Some(spot), Some(selected)) if spot == selected => self.selected = None,
-            (spot, _) => self.selected = spot,
+            (spot, _) => {
+                self.selected = spot;
+                self.adding = None;
+            }
         }
         Flow::Stay
     }
@@ -1588,10 +1673,11 @@ impl App for Settings {
             "bar" => {
                 self.bar = arg;
                 self.selected = None;
+                self.adding = None;
             }
             "bit" => {
                 self.open_section(Section::Bits);
-                self.bit = arg;
+                self.bit = (!arg.is_empty()).then_some(arg);
             }
             "new-kind" => self.new_kind = arg,
             "pick" => self.write(first, second),
@@ -1650,6 +1736,8 @@ impl App for Settings {
             "tab" => {
                 self.change(edits::tab(&self.config, &self.scope, first, second == "on"));
             }
+            "put" => self.put(&arg),
+            "added" => self.adding = None,
             "unplace" => self.unplace(),
             "step" => self.step(arg.parse().unwrap_or(0)),
             "remove-bar" => {

@@ -17,10 +17,17 @@ use mochi_ui::{ItemState, Node, Tone, glyph};
 use toml::Value;
 
 use super::page::{Desk, Group, Preview, Row};
-use super::{SEP, Section, Settings, Spot, Target, Updating, args, button, capital, chip, command, icon_button, line};
+use super::{
+    CHIPS, SEP, Section, Settings, Spot, Target, Updating, args, button, capital, chip, chips, command, icon_button,
+    line, segment, tile, tile_width,
+};
 use crate::edits::{self, Place, Scope, ZONES};
 use crate::fields::{self, Field, Kind, Source};
 
+/// Room at the end of a line for its Add or remove button, DIPs, so that the fields before them end in one place.
+const END: f32 = 42.0;
+/// How wide the button that saves a typed text is, with the gap before it.
+const TICK: f32 = 38.0;
 /// Crash reports listed; the rest stay in the folder.
 const MAX_REPORTS: usize = 6;
 /// Lines of what an imported flavour would run, shown at once; Next shows the rest.
@@ -88,6 +95,13 @@ impl Settings {
         out
     }
 
+    /// `text_field` with the tick inside `width`, so that what comes after it stays in its place.
+    fn text_field_in(&self, key: &str, saved: &str, hint: &str, width: f32) -> Node {
+        let typed = self.drafts.get(key).is_some_and(|typed| typed != saved);
+        let children = self.text_field(key, saved, hint, if typed { width - TICK } else { width });
+        Node::Row { children, gap: Some(CHIPS) }
+    }
+
     /// A field that adds something: its text goes once it is added.
     fn add_field(&self, key: &str, hint: &str, width: f32) -> Node {
         let typed = self.drafts.get(key).map_or("", String::as_str);
@@ -108,11 +122,12 @@ impl Settings {
         let pick = |value: &str| command("pick", args(&[&id, value]));
         let picks = |options: &[(String, String)]| {
             let wide: usize = options.iter().map(|(_, words)| words.chars().count() + 3).sum();
-            let buttons = options
-                .iter()
-                .map(|(option, words)| chip(words, format!("{}: {words}", field.name), pick(option), *option == text));
+            let button = if wide > 44 { chip } else { segment };
+            let buttons = options.iter().map(|(option, words)| {
+                button(words, format!("{}: {words}", field.name), pick(option), *option == text)
+            });
             if wide > 44 {
-                Node::Wrap { children: buttons.collect(), gap: Some(4.0) }
+                chips(buttons.collect())
             } else {
                 Node::segments(Node::Row { children: buttons.collect(), gap: Some(2.0) })
             }
@@ -130,7 +145,7 @@ impl Settings {
             Kind::Choose(source) => row.control = Some(picks(&self.choices(source, &text))),
             Kind::Colour(options) => {
                 let hex = if text.starts_with('#') { text.as_str() } else { "" };
-                let custom = Node::Row { children: self.text_field(&id, hex, "#rrggbb", 92.0), gap: Some(2.0) };
+                let mut custom = self.text_field(&id, hex, "#rrggbb", 92.0);
                 if place.key() == "colour" {
                     row.previews = options
                         .iter()
@@ -143,11 +158,10 @@ impl Settings {
                             desk: None,
                         })
                         .collect();
-                    row.control = Some(custom);
                 } else {
-                    row.control = Some(picks(&owned(options)));
-                    row.below = vec![custom];
+                    custom.push(picks(&owned(options)));
                 }
+                row.control = Some(Node::Row { children: custom, gap: Some(CHIPS) });
             }
             Kind::Number { min, max, step, unit, zero } => {
                 row.control = Some(self.stepper(&id, field, &text, (min, max, step), unit, zero));
@@ -173,7 +187,7 @@ impl Settings {
                     let label = format!("{words}: {}", if on { "on" } else { "off" });
                     chip(words, label, command("toggle", args(&[&id, word])), on)
                 });
-                row.below = vec![Node::Wrap { children: chips.collect(), gap: Some(4.0) }];
+                row.below = vec![super::chips(chips.collect())];
             }
             Kind::Words(hint) => row.below = self.words(&id, value.as_ref(), hint, room),
             Kind::Map(key, text) => row.below = self.entries(&place, key, text, room),
@@ -207,7 +221,11 @@ impl Settings {
             Some(next) => {
                 icon_button(icon, format!("{word} {}", field.name), command("pick", args(&[id, &next.to_string()])))
             }
-            None => Node::icon_sized(icon, TextSize::Body, Tone::Muted),
+            // As wide as the button it takes the place of.
+            None => {
+                let icon = Node::icon_sized(icon, TextSize::Body, Tone::Muted);
+                Node::Row { children: vec![Node::Spacer(8.0), icon, Node::Spacer(8.0)], gap: Some(0.0) }
+            }
         };
         let (saved, hint) = match zero {
             Some(words) if now == Some(0.0) => ("", words),
@@ -215,12 +233,12 @@ impl Settings {
             _ => (text, ""),
         };
         let mut children = vec![press(false, glyph::SUBTRACT, "Less")];
-        children.extend(self.text_field(id, saved, hint, if zero.is_some() { 84.0 } else { 62.0 }));
+        children.extend(self.text_field(id, saved, hint, if zero.is_some() { 84.0 } else { 56.0 }));
         if !unit.is_empty() {
-            children.push(Node::text(unit).tone(Tone::Muted).into());
+            children.push(super::lane(14.0, Node::text(unit).tone(Tone::Muted).into()));
         }
         children.push(press(true, glyph::ADD, "More"));
-        Node::Row { children, gap: Some(4.0) }
+        Node::segments(Node::Row { children, gap: Some(4.0) })
     }
 
     /// What a `Kind::Choose` offers, with `now` among them even when nothing else would offer it.
@@ -263,26 +281,29 @@ impl Settings {
             .map(|(i, item)| {
                 let words = word(item);
                 let label = format!("Remove {words}");
-                Node::Row {
-                    children: vec![
-                        icon_button(glyph::CLOSE, label, command("drop", args(&[id, &i.to_string()]))),
-                        Node::text(words).max_width(room - 40.0).into(),
-                    ],
-                    gap: Some(4.0),
-                }
+                let width = room - END - CHIPS;
+                let children = vec![
+                    super::lane(width, Node::text(words).max_width(width).into()),
+                    icon_button(glyph::CLOSE, label, command("drop", args(&[id, &i.to_string()]))),
+                ];
+                Node::Row { children, gap: Some(CHIPS) }
             })
             .collect();
         let key = format!("add{SEP}{id}");
-        out.push(Node::row([
-            self.add_field(&key, hint, 260.0_f32.min(room - 60.0)),
-            button("Add", Action::command(format!("save:{key}")), false),
-        ]));
+        out.push(Node::Row {
+            children: vec![
+                self.add_field(&key, hint, room - END - CHIPS),
+                button("Add", Action::command(format!("save:{key}")), false),
+            ],
+            gap: Some(CHIPS),
+        });
         out
     }
 
     /// A table of the user's own: each name with its text to change, and two fields to add one.
     fn entries(&self, place: &Place, key_hint: &str, text_hint: &str, room: f32) -> Vec<Node> {
         let wide = 116.0;
+        let rest = room - wide - END - 2.0 * CHIPS;
         let table = match place.0[..] {
             [ref pop, ref web] if pop == "pop" && web == "web" => {
                 self.config.pop.web.iter().map(|(k, v)| (k.clone(), v.get_ref().clone())).collect()
@@ -295,20 +316,22 @@ impl Settings {
                 let mut path = place.0.clone();
                 path.push(name.clone());
                 let id = Place(path).id();
-                let mut children = vec![super::lane(wide, Node::text(name).bold().max_width(wide).into())];
-                children.extend(self.text_field(&id, text, text_hint, room - wide - 72.0));
-                children.push(icon_button(glyph::CLOSE, format!("Remove {name}"), command("unmap", &id)));
-                Node::Row { children, gap: Some(4.0) }
+                let children = vec![
+                    super::lane(wide, Node::text(name).bold().max_width(wide).into()),
+                    self.text_field_in(&id, text, text_hint, rest),
+                    icon_button(glyph::CLOSE, format!("Remove {name}"), command("unmap", &id)),
+                ];
+                Node::Row { children, gap: Some(CHIPS) }
             })
             .collect();
         let (key, text) = (format!("mapkey{SEP}{}", place.id()), format!("maptext{SEP}{}", place.id()));
         out.push(Node::Row {
             children: vec![
                 self.add_field(&key, key_hint, wide),
-                self.add_field(&text, text_hint, room - wide - 72.0),
+                self.add_field(&text, text_hint, rest),
                 button("Add", Action::command(format!("save:{text}")), false),
             ],
-            gap: Some(4.0),
+            gap: Some(CHIPS),
         });
         out
     }
@@ -488,7 +511,7 @@ impl Settings {
         });
         let choose = Row::new("Change", "Everything, or one part of the shell on its own")
             .words("target effects bar bit blob pop puff")
-            .below(vec![Node::Wrap { children: chips.collect(), gap: Some(4.0) }]);
+            .below(vec![super::chips(chips.collect())]);
         let table = self.target.table();
         let table: Vec<&str> = table.iter().map(String::as_str).collect();
         let mut rows = Vec::new();
@@ -601,7 +624,7 @@ impl Settings {
             .keys()
             .map(|name| chip(&capital(name), format!("Bar {name}"), command("bar", name), *name == self.bar));
         let mut which = Row::new("Bars", "Each has its own edge, screens and Bits").words("new second add");
-        which.below = vec![Node::Wrap { children: bars.collect(), gap: Some(4.0) }];
+        which.below = vec![chips(bars.collect())];
         if self.scope == Scope::Everyday {
             which.below.push(Node::row([
                 self.add_field("new-bar", "Name, e.g. bottom", 160.0),
@@ -622,7 +645,7 @@ impl Settings {
         let of = |what: &str| if several { format!("{what} of {}", capital(&self.bar)) } else { what.into() };
         vec![
             Group::new("", vec![which]),
-            Group::new(of("Layout"), vec![self.layout_row()]),
+            Group::new(of("Layout"), vec![self.layout_row(room)]),
             Group::new(of("Size and place"), rows),
             Group::new(of("Look"), look),
         ]
@@ -633,19 +656,42 @@ impl Settings {
         self.looks.get(id).cloned().unwrap_or_else(|| Node::text(bit_name(id)).into())
     }
 
-    fn layout_row(&self) -> Row {
+    /// What `adding` can still get, in columns, with a button to be done.
+    fn offered(&self, to: &str, ids: impl Iterator<Item = String>, room: f32) -> Node {
+        let width = tile_width(room - 20.0);
+        let tiles = ids.map(|id| {
+            let name = bit_name(&id);
+            let face = vec![
+                Node::icon_sized(glyph::ADD, TextSize::Caption, Tone::Accent),
+                Node::text(&name).max_width(width - 40.0).into(),
+            ];
+            let face = Node::Row { children: face, gap: Some(CHIPS) };
+            tile(width, face, format!("Add {name} to {to}"), command("put", &id), None)
+        });
+        let title = super::lane(room - 80.0, Node::text(format!("Add to {to}")).bold().into());
+        let head =
+            Node::Row { children: vec![title, button("Done", Action::command("added"), false)], gap: Some(CHIPS) };
+        let children = vec![head, chips(tiles.collect())];
+        Node::card(Node::Column { children, gap: Some(10.0), align: mochi_ui::Align::Start })
+    }
+
+    fn layout_row(&self, room: f32) -> Row {
         let zones = edits::zones(&self.config, &self.bar);
         let mut below = Vec::new();
         for (z, ids) in zones.iter().enumerate() {
-            let mut lane = vec![super::lane(48.0, Node::text(capital(ZONES[z])).tone(Tone::Muted).into())];
-            lane.extend(ids.iter().enumerate().map(|(i, id)| {
-                let chosen = self.selected == Some(Spot::Bar(z, i));
-                let state = if chosen { ItemState::Active } else { ItemState::Plain };
-                let label = format!("{} in {}", bit_name(id), ZONES[z]);
-                Node::raised(Node::item(self.look_of(id), Spot::Bar(z, i).key(), label, state))
-            }));
-            lane.push(end_of(Spot::Bar(z, usize::MAX), ZONES[z]));
-            below.push(Node::Wrap { children: lane, gap: None });
+            let mut lane: Vec<Node> = ids
+                .iter()
+                .enumerate()
+                .map(|(i, id)| {
+                    let chosen = self.selected == Some(Spot::Bar(z, i));
+                    let state = if chosen { ItemState::Active } else { ItemState::Plain };
+                    let label = format!("{} in {}", bit_name(id), ZONES[z]);
+                    Node::raised(Node::item(padded(self.look_of(id)), Spot::Bar(z, i).key(), label, state))
+                })
+                .collect();
+            lane.push(self.end_of(Spot::Bar(z, usize::MAX), &format!("the {}", ZONES[z])));
+            let name = super::lane(50.0, Node::text(capital(ZONES[z])).tone(Tone::Muted).into());
+            below.push(Node::Row { children: vec![name, chips(lane)], gap: Some(CHIPS) });
         }
         if let Some(Spot::Bar(z, i)) = self.selected
             && let Some(id) = zones[z].get(i)
@@ -660,24 +706,18 @@ impl Settings {
             if id != BLOB {
                 row.push(button("Options", command("bit", id), false));
             }
-            below.push(Node::row(row));
+            below.push(Node::card(Node::row(row)));
         }
-        let placed: Vec<&String> = zones.iter().flatten().collect();
-        let offered: Vec<Node> = std::iter::once(BLOB.to_string())
-            .chain(self.bit_ids())
-            .filter(|id| !placed.contains(&id) && id != "home")
-            .map(|id| {
-                let action = command("place", args(&[&id, "on"]));
-                let face = Node::row([
-                    Node::icon_sized(glyph::ADD, TextSize::Caption, Tone::Accent),
-                    Node::text(bit_name(&id)).into(),
-                ]);
-                Node::button(face, format!("Add {} to the Bar", bit_name(&id)), action)
-            })
-            .collect();
-        below.push(Node::Wrap { children: offered, gap: Some(2.0) });
+        if let Some(Spot::Bar(zone, _)) = self.adding {
+            let placed: Vec<&String> = zones.iter().flatten().collect();
+            // The Blob has one place, which may be on another Bar.
+            let blob = edits::blob_bar(&self.config).is_none().then(|| BLOB.to_string());
+            let left = blob.into_iter().chain(self.bit_ids()).filter(|id| !placed.contains(&id) && id != "home");
+            below.push(self.offered(&format!("the {}", ZONES[zone]), left, room));
+        }
         let places: Vec<Place> = ZONES.iter().map(|zone| Place::new(&["bar", &self.bar], zone)).collect();
-        let mut row = Row::new("What is where", "Drag a Bit to another place, or click it to move or remove it")
+        let help = "Drag a Bit to another place, click it to move or remove it, or add one with +";
+        let mut row = Row::new("What is where", help)
             .words("bar layout zones left centre right order bits add remove")
             .below(below);
         row.reset = self.reset_all(&places);
@@ -712,7 +752,7 @@ impl Settings {
         }
         let mut out = vec![
             Group::new("", vec![on]),
-            Group::new("Tabs", vec![self.tabs_row()]),
+            Group::new("Tabs", vec![self.tabs_row(room)]),
             Group::new("Look", rows),
             Group::new("At rest", rest),
             Group::new("Opening and news", news),
@@ -723,7 +763,7 @@ impl Settings {
         out
     }
 
-    fn tabs_row(&self) -> Row {
+    fn tabs_row(&self, room: f32) -> Row {
         let blob = &self.config.blob;
         let tabs = edits::ids(&blob.bits);
         let (first, quiet) = (edits::ids(&blob.priority), edits::ids(&blob.mute));
@@ -739,11 +779,11 @@ impl Settings {
                     face.push(Node::icon_sized(glyph::ARROW_UP, TextSize::Caption, Tone::Accent));
                 }
                 let label = format!("{} tab", bit_name(id));
-                Node::raised(Node::item(Node::row(face), Spot::Tab(i).key(), label, state))
+                Node::raised(Node::item(padded(Node::row(face)), Spot::Tab(i).key(), label, state))
             })
             .collect();
-        items.push(end_of(Spot::Tab(usize::MAX), "tabs"));
-        let mut below = vec![Node::Wrap { children: items, gap: None }];
+        items.push(self.end_of(Spot::Tab(usize::MAX), "the tabs"));
+        let mut below = vec![chips(items)];
         if let Some(Spot::Tab(i)) = self.selected
             && let Some(id) = tabs.get(i)
         {
@@ -768,24 +808,15 @@ impl Settings {
             ));
             row.push(button("Remove", Action::command("unplace"), false));
             row.push(button("Options", command("bit", id), false));
-            below.push(Node::Wrap { children: row, gap: None });
+            below.push(Node::card(chips(row)));
         }
-        let offered: Vec<Node> = self
-            .bit_ids()
-            .filter(|id| !tabs.contains(id))
-            .map(|id| {
-                let face = Node::row([
-                    Node::icon_sized(glyph::ADD, TextSize::Caption, Tone::Accent),
-                    Node::text(bit_name(&id)).into(),
-                ]);
-                Node::button(face, format!("Add {} to the Blob", bit_name(&id)), command("tab", args(&[&id, "on"])))
-            })
-            .collect();
-        below.push(Node::Wrap { children: offered, gap: Some(2.0) });
+        if let Some(Spot::Tab(_)) = self.adding {
+            below.push(self.offered("the Blob", self.bit_ids().filter(|id| !tabs.contains(id)), room));
+        }
         let places = ["bits", "priority", "mute"].map(|key| Place::new(&["blob"], key));
-        let mut row = Row::new("What it holds", "Drag a tab to another place, or click it for more")
-            .words("blob tabs bits order priority mute quiet first")
-            .below(below);
+        let help = "Drag a tab to another place, click it for more, or add one with +";
+        let mut row =
+            Row::new("What it holds", help).words("blob tabs bits order priority mute quiet first").below(below);
         row.reset = self.reset_all(&places);
         row
     }
@@ -796,38 +827,68 @@ impl Settings {
         KINDS.iter().map(|kind| kind.name.to_string()).filter(|name| !needs_setup(name)).chain(own.cloned())
     }
 
+    /// The place after the last item of a zone or the tabs: things are dropped, moved or added there.
+    fn end_of(&self, spot: Spot, of: &str) -> Node {
+        let (face, label) = if self.selected.is_some_and(|now| now.beside(spot)) {
+            (Node::text("Move here").tone(Tone::Accent).into(), format!("Move to the end of {of}"))
+        } else {
+            (Node::icon_sized(glyph::ADD, TextSize::Caption, Tone::Accent), format!("Add to {of}"))
+        };
+        let state = if self.adding == Some(spot) { ItemState::Active } else { ItemState::Plain };
+        Node::item(padded(face), spot.key(), label, state)
+    }
+
     fn uses(&self, id: &str) -> (bool, bool) {
         let bar = self.config.bar.values().any(|bar| bar.bit_ids().any(|other| other.get_ref() == id));
         (bar, self.config.blob.bits.iter().any(|other| other.get_ref() == id))
     }
 
     fn bits_section(&self, room: f32) -> Vec<Group> {
+        if let Some(bit) = &self.bit {
+            let mut groups = self.bit_groups(bit, room);
+            // The page is named after it already.
+            groups[0].title.clear();
+            return groups;
+        }
         let (used, spare): (Vec<String>, Vec<String>) = self.bit_ids().partition(|id| {
             let (bar, blob) = self.uses(id);
             bar || blob
         });
-        let chips = |ids: &[String]| {
-            let chips = ids.iter().map(|id| {
+        let width = tile_width(room);
+        let tiles = |ids: &[String]| {
+            let tiles = ids.iter().map(|id| {
                 let name = bit_name(id);
-                chip(&name, format!("Options of {name}"), command("bit", id), *id == self.bit)
+                let mut lines = vec![Node::text(&name).max_width(width - 16.0).into()];
+                let place = match self.uses(id) {
+                    (true, true) => "Bar and Blob",
+                    (true, false) => "Bar",
+                    (false, true) => "Blob",
+                    (false, false) => "",
+                };
+                if !place.is_empty() {
+                    lines.push(Node::text(place).size(TextSize::Caption).tone(Tone::Muted).into());
+                }
+                let face = Node::Column { children: lines, gap: Some(1.0), align: mochi_ui::Align::Start };
+                tile(width, face, format!("Options of {name}"), command("bit", id), None)
             });
-            vec![Node::Wrap { children: chips.collect(), gap: Some(4.0) }]
+            vec![chips(tiles.collect())]
         };
         let mut out = vec![Group::new(
             "",
             vec![
-                Row::new("In use", "On a Bar or in the Blob").words("bits widgets").below(chips(&used)),
-                Row::new("Not in use", "").words("bits widgets").below(chips(&spare)),
+                Row::new("In use", "Click one for its options").words("bits widgets").below(tiles(&used)),
+                Row::new("Not in use", "Click one to see it and switch it on")
+                    .words("bits widgets")
+                    .below(tiles(&spare)),
             ],
         )];
-        out.extend(self.bit_groups(&self.bit, room));
         if self.scope == Scope::Everyday {
             let kinds = NEW_BITS.iter().map(|(id, words, _)| {
                 chip(words, format!("New Bit from: {words}"), command("new-kind", *id), *id == self.new_kind)
             });
             let mut fields = vec![self.add_field("new-bit", "Name, e.g. vpn", 130.0)];
             if let Some((_, _, hint)) = NEW_BITS.iter().find(|(id, _, hint)| *id == self.new_kind && !hint.is_empty()) {
-                fields.push(self.add_field("new-source", hint, room - 130.0 - 84.0));
+                fields.push(self.add_field("new-source", hint, room - 130.0 - END - 2.0 * CHIPS));
             }
             fields.push(button("Add", Action::command("save:new-bit"), false));
             out.push(Group::new(
@@ -838,10 +899,7 @@ impl Settings {
                         "What a command, a file or a web address says, or another of Mochi's Bits with its own options",
                     )
                     .words("new custom bit command file url add")
-                    .below(vec![
-                        Node::Wrap { children: kinds.collect(), gap: Some(4.0) },
-                        Node::Row { children: fields, gap: Some(4.0) },
-                    ]),
+                    .below(vec![chips(kinds.collect()), Node::Row { children: fields, gap: Some(CHIPS) }]),
                 ],
             ));
         }
@@ -854,7 +912,8 @@ impl Settings {
         let name = bit_name(id);
         let about = KINDS.iter().find(|k| k.name == kind).map_or("", |k| k.summary);
         let (bar, blob) = self.uses(id);
-        let mut rows = vec![Row::new("", about).words(format!("{id} {kind}")).below(vec![self.look_of(id)])];
+        let look = Node::card(self.look_of(id));
+        let mut rows = vec![Row::new("", about).words(format!("{id} {kind}")).below(vec![look])];
         if id != "home" {
             let help = if self.config.bar.len() > 1 { format!("The Bar {}", self.bar) } else { String::new() };
             let here = self.config.bar.get(&self.bar).is_some_and(|b| b.bit_ids().any(|other| other.get_ref() == id));
@@ -957,6 +1016,7 @@ impl Settings {
 
     /// Snap's layouts of the user's own, zone by zone.
     fn snap_layouts(&self, room: f32) -> Row {
+        let third = (room - END - 3.0 * CHIPS) / 3.0;
         let mut below = Vec::new();
         for name in self.config.snap.layouts.keys() {
             let mut path: Vec<String> = ["snap", "layouts"].map(String::from).into();
@@ -964,13 +1024,14 @@ impl Settings {
             below.push(Node::text(capital(name)).bold().into());
             for (zone, place) in self.table(&path) {
                 let id = Place([path.clone(), vec![zone.clone()]].concat()).id();
-                let mut children = vec![super::lane(130.0, Node::text(&zone).max_width(130.0).into())];
-                children.extend(self.text_field(&id, &place, "0 0 50 100", 130.0));
-                children.push(icon_button(glyph::CLOSE, format!("Remove {zone}"), command("unmap", &id)));
-                below.push(Node::Row { children, gap: Some(4.0) });
+                let children = vec![
+                    super::lane(2.0 * third + CHIPS, Node::text(&zone).max_width(2.0 * third).into()),
+                    self.text_field_in(&id, &place, "0 0 50 100", third),
+                    icon_button(glyph::CLOSE, format!("Remove {zone}"), command("unmap", &id)),
+                ];
+                below.push(Node::Row { children, gap: Some(CHIPS) });
             }
         }
-        let third = ((room - 70.0) / 3.0).min(150.0);
         below.push(Node::Row {
             children: vec![
                 self.add_field("zone-layout", "Layout, e.g. coding", third),
@@ -978,7 +1039,7 @@ impl Settings {
                 self.add_field("zone-place", "0 0 65 100", third),
                 button("Add", Action::command("save:zone-place"), false),
             ],
-            gap: Some(4.0),
+            gap: Some(CHIPS),
         });
         let help = "Each zone has a name and its left, top, width and height in percent of the screen";
         Row::new("Zones of your own", help).words("snap layouts custom").below(below)
@@ -988,11 +1049,15 @@ impl Settings {
         let mut rows = Vec::new();
         for (name, saved) in edits::shortcuts(&self.config) {
             let about = BUILT_IN.iter().find(|(n, _)| n == name).map_or(name.as_str(), |(_, about)| about);
-            let mut children = self.text_field(&format!("key{SEP}{name}"), saved.get_ref(), "Shortcut", 160.0);
             let remove = command("unkey", name);
-            children.push(icon_button(glyph::CLOSE, format!("Remove the shortcut for {name}"), remove));
-            let mut row = Row::new(name, if about == name { "" } else { about })
-                .words(format!("shortcut keys hotkey {}", saved.get_ref()))
+            let children = vec![
+                self.text_field_in(&format!("key{SEP}{name}"), saved.get_ref(), "Shortcut", 170.0),
+                icon_button(glyph::CLOSE, format!("Remove the shortcut for {name}"), remove),
+            ];
+            // What it does in a few words; the command below it is what mochi.toml and `mochi run` call it.
+            let title = about.split([',', ';']).next().unwrap_or(about);
+            let mut row = Row::new(title, if about == name { "" } else { name })
+                .words(format!("shortcut keys hotkey {} {about}", saved.get_ref()))
                 .control(Node::Row { children, gap: Some(2.0) });
             if edits::reset_shortcut(&self.text, &self.base, &self.config, &self.scope, name).is_some() {
                 row.reset = Some(command("reset-key", name));
@@ -1002,7 +1067,7 @@ impl Settings {
         if rows.is_empty() {
             rows.push(Row::new("No shortcuts", "").words("keys hotkey"));
         }
-        let width = ((room - 70.0) / 2.0).min(220.0);
+        let width = (room - END - 2.0 * CHIPS) / 2.0;
         let mut add = Row::new("Add one", "Any command `mochi commands` lists, such as tune.open or bit.clock.open")
             .words("new shortcut keys hotkey command")
             .below(vec![Node::Row {
@@ -1011,7 +1076,7 @@ impl Settings {
                     self.add_field("new-keys", "Keys, e.g. Win+Alt+T", width),
                     button("Add", Action::command("save:new-keys"), false),
                 ],
-                gap: Some(4.0),
+                gap: Some(CHIPS),
             }]);
         if edits::reset_shortcuts(&self.text, &self.scope).is_some() {
             add.control = Some(button("Reset them all", Action::command("reset-keys"), false));
@@ -1025,11 +1090,15 @@ impl Settings {
             let name = profile.name.as_str();
             let editing = self.scope == Scope::Profile(name.to_string());
             let edit = if editing { "Editing" } else { "Change its settings" };
-            let mut rows =
-                vec![Row::new("", profile.summary()).words(format!("profile {name}")).below(vec![Node::row([
-                    chip(edit, format!("Change the settings of {name}"), command("scope", name), editing),
-                    button("Remove", command("unprofile", name), false),
-                ])])];
+            let buttons = vec![
+                chip(edit, format!("Change the settings of {name}"), command("scope", name), editing),
+                button("Remove", command("unprofile", name), false),
+            ];
+            let mut rows = vec![
+                Row::new("When it applies", profile.summary())
+                    .words(format!("profile {name}"))
+                    .control(Node::Row { children: buttons, gap: Some(CHIPS) }),
+            ];
             rows.extend(self.rows(&["profile", name], fields::PROFILE, room));
             out.push(Group::new(capital(name), rows));
         }
@@ -1091,10 +1160,9 @@ pub(super) fn sample_mods() -> (Vec<Found>, Vec<Report>) {
     (vec![found("builds", &builds, true), broken, found("words", &words, false)], vec![report])
 }
 
-/// The place after the last item of a zone or the tabs.
-fn end_of(spot: Spot, of: &str) -> Node {
-    let icon = Node::icon_sized(glyph::CHEVRON_LEFT, TextSize::Caption, Tone::Muted);
-    Node::item(icon, spot.key(), format!("End of the {of}"), ItemState::Plain)
+/// `node` with the room at its sides that a pill has.
+fn padded(node: Node) -> Node {
+    Node::Row { children: vec![Node::Spacer(5.0), node, Node::Spacer(5.0)], gap: Some(0.0) }
 }
 
 /// A value as a control shows it.
