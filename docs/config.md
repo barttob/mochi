@@ -480,7 +480,7 @@ that colour for contrast. This also applies to the colours exported from Tune.
 | `border_opacity` | `18` | 0 to 100 percent; 0 hides decorative borders |
 | `border_colour` | `"auto"` | `auto` (white on dark, black on light), `accent`, `white`, `black` or `"#rrggbb"` |
 | `radius` | `16` | 0 to 48 DIPs |
-| `gap` | `6` | 0 to 32 DIPs between pills |
+| `gap` | `6` | 0 to 32 DIPs between pills; panels keep their own spacing |
 | `font` | `"Nunito Sans"` | the font of everything but headings: `Nunito Sans` and `Fredoka`, which come with Mochi, or any installed font family. Letters Mochi's fonts lack come from Segoe UI Variable. |
 | `heading_font` | `"Fredoka"` | the font of headings, such as the names of panels and of Tune's sections; the same choices |
 | `font_size` | `13` | 9 to 24 DIPs |

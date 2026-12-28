@@ -114,7 +114,7 @@ pub struct Theme {
     pub border_width: f32,
     /// Corner radius of pills and popovers, DIPs.
     pub radius: f32,
-    /// Space between pills and between elements, DIPs.
+    /// Space between a Bar's pills, DIPs; 0 joins them.
     pub gap: f32,
     pub font: String,
     pub heading_font: String,

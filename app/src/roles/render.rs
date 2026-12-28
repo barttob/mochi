@@ -417,7 +417,7 @@ pub fn box_looks(
 
 /// Tune's sections, one picture each, as tall as what they hold.
 fn render_tune(measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<Vec<PathBuf>> {
-    let theme = Theme { gap: 6.0, ..sample_theme(Scheme::Dark) };
+    let theme = sample_theme(Scheme::Dark);
     let system = SystemColours { dark: true, accent: Rgba::rgb(0, 120, 212), wallpaper: Some(WALLPAPER) };
     let themes: mochi_tune::ThemeFor = Box::new(move |glaze, _| crate::theme::theme(glaze, &system, false));
     let (margin, sections) = mochi_tune::samples(themes, &theme, measure);

@@ -9,6 +9,9 @@ use crate::draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, Quiet, RectF};
 use crate::mark::Mark;
 use crate::node::{Align, GroupStyle, ItemState, ListItem, Node, Text, Tone};
 
+/// Between a row's, column's or wrap's children that asks for no gap of its own, DIPs. `Theme::gap` is not for this: it
+/// is the space between a Bar's pills, which may be 0.
+pub const GAP: f32 = 6.0;
 /// Padding inside buttons and list items, DIPs.
 pub const BUTTON_PAD: f32 = 8.0;
 /// Padding around an item's content, DIPs: small, so a row of icons stays inside a Bar.
@@ -139,8 +142,8 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             out.ops.push(DrawOp::Glow { rect, colour: soft(*colour, ctx.theme.palette.scheme), within: None });
             out
         }
-        Node::Row { children, gap } => lay_row(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
-        Node::Wrap { children, gap } => lay_wrap(children, gap.unwrap_or(ctx.theme.gap), max_width, ctx),
+        Node::Row { children, gap } => lay_row(children, gap.unwrap_or(GAP), max_width, ctx),
+        Node::Wrap { children, gap } => lay_wrap(children, gap.unwrap_or(GAP), max_width, ctx),
         Node::Quiet { row, buttons, gap } => lay_quiet(row, buttons, *gap, max_width, ctx),
         Node::LeaveRoom { content, room } => lay(content, (max_width - room).max(0.0), ctx),
         Node::Column { children, gap, align } => {
@@ -556,7 +559,7 @@ fn lay_list(items: &[ListItem], max_width: f32, ctx: &Ctx) -> Laid {
 }
 
 fn lay_grid(columns: usize, cells: &[Node], max_width: f32, ctx: &Ctx) -> Laid {
-    let gap = (ctx.theme.gap / 2.0).round();
+    let gap = GAP / 2.0;
     let cell_max = ((max_width - gap * (columns - 1) as f32) / columns as f32).max(0.0);
     let laid: Vec<Laid> = cells.iter().map(|c| lay(c, cell_max, ctx)).collect();
     let cell_w = laid.iter().map(|c| c.width).fold(0.0, f32::max);
@@ -743,7 +746,7 @@ pub(crate) mod tests {
         let rects = text_rects(&laid);
         let (icon, text) = (rects[0], rects[1]);
         assert_eq!(icon.y + icon.h / 2.0, laid.height / 2.0);
-        assert_eq!(text.x, icon.w + Theme::default().gap);
+        assert_eq!(text.x, icon.w + GAP);
         assert!((text.y + text.h / 2.0 - laid.height / 2.0).abs() <= 0.5);
 
         let narrow = run(&row, 40.0);

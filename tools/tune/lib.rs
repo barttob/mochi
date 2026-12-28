@@ -28,9 +28,6 @@ pub fn choose_flavour(text: &str, name: &str) -> Result<String, String> {
     edits::apply(text, &edits::flavour(name))
 }
 
-/// Between things in these windows, DIPs. The user's `[glaze] gap` is for pills on a Bar, and may be 0.
-const GAP: f32 = 6.0;
-
 /// Runs the settings window for `config` (mochi.toml) until it is closed. A second Tune brings the first to the
 /// front instead.
 pub fn run_tune(config: PathBuf, mut theme: Theme, themes: ThemeFor) -> Result<(), String> {
@@ -38,16 +35,14 @@ pub fn run_tune(config: PathBuf, mut theme: Theme, themes: ThemeFor) -> Result<(
         toplevel::bring_to_front(open);
         return Ok(());
     }
-    // Keep Tune's fixed sidebar and rows usable even at the shell's largest text and gaps.
+    // Keep Tune's fixed sidebar and rows usable even at the shell's largest text.
     theme.font_size = theme.font_size.min(13.0);
-    theme.gap = GAP;
     kit::run(&TUNE, theme, settings::Settings::new(config, mochi_windows::locale::names(), themes))
 }
 
 /// Runs the setup window: Install (with "Start Mochi when I sign in"), then Start Mochi. With `update`, installs at
 /// once without asking (an update the user already chose in Tune) and starts the shell again.
 pub fn run_setup(update: bool, theme: Theme) -> Result<(), String> {
-    let theme = Theme { gap: GAP, ..theme };
     kit::run(&SETUP, theme, setup::Setup::new(update))
 }
 

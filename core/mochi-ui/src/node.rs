@@ -151,7 +151,7 @@ pub enum Node {
         centre: (f32, f32),
         reach: f32,
     },
-    /// Children side by side, centred vertically. `gap` None takes the theme's gap.
+    /// Children side by side, centred vertically. `gap` None takes `layout::GAP`.
     Row {
         children: Vec<Node>,
         gap: Option<f32>,
