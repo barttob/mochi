@@ -753,6 +753,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_template_says_what_each_line_does() {
+        let lines: Vec<&str> = TEMPLATE.lines().collect();
+        let mut seen = 0;
+        for (at, line) in lines.iter().enumerate() {
+            let inner = line.trim_start_matches('#').trim_start();
+            let table = inner.starts_with('[');
+            let option = inner.split_once(" = ").is_some_and(|(key, _)| !key.contains(' ')) && !inner.starts_with('`');
+            if !table && !option {
+                continue;
+            }
+            seen += 1;
+            // Words after it, or in the line above for one too long to have them.
+            let prose = |line: &str| line.len() > 2 && !line.contains(" = ") && !line.starts_with("# [");
+            let above = at > 0 && prose(lines[at - 1]);
+            assert!(inner.contains("  # ") || above, "line {}: {line}", at + 1);
+        }
+        assert!(seen > 150, "{seen}");
+        for kind in mochi_bits::KINDS.iter().filter(|kind| !["custom", "mod"].contains(&kind.name)) {
+            let id = format!("  {}  ", kind.name);
+            let listed = lines.iter().any(|line| line.starts_with("#   ") && line.contains(&id));
+            assert!(listed, "{} is not in the list of Bits", kind.name);
+        }
+    }
+
     /// A text with `value` for `field` in `table`, and what that needs around it.
     fn with(table: &str, key: &str, value: &str) -> String {
         match table.strip_prefix("bit.") {

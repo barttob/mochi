@@ -1175,289 +1175,365 @@ pub fn parse_hex(text: &str) -> Option<[u8; 3]> {
 
 /// The file `config.open` writes when there is none yet: every option at its default, commented out.
 pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes apply at once.
-# Lines starting with # are off: remove the # to use one, and the # before its [table] too.
-# Every option is here with its default, or an example where it has none. Sizes are DIPs (pixels at 100% scale),
-# lengths of time are like "500ms", "30s", "5m" or "2h". Tune (`mochi tune`) changes all of this with buttons too.
+#
+# How to read this file:
+# - Lines starting with # are off: remove the # to use one, and the # before its [table] too.
+# - Every option is here with its default, or an example where it has none. What is left out keeps its default.
+# - After each option: what it does, then the values it takes, with | between them.
+# - Sizes are DIPs: pixels on a screen at 100% scale. Lengths of time are like "500ms", "30s", "5m" or "2h".
+# - A mistake breaks nothing: Mochi keeps the last settings that worked and shows a warning on the Bar with the line.
+# - Tune (`mochi tune`) changes all of this with buttons too, and keeps your comments.
 # More about each option: https://github.com/barttob/mochi/blob/main/docs/config.md
 
-# flavour = "mochi"             # mochi | matcha | sakura | kuro | yuzu | an imported one; your settings go over it
+# The whole look, laid under your own settings: mochi | matcha | sakura | kuro | yuzu | an imported one.
+# flavour = "mochi"             # what you write yourself below goes over it
 
-# Bits for left, centre and right:
-#   window  clock  system  power  status  tasks  tray  pings  launcher  desktops  workspaces  keyboard  snap  ai
-#   media  calendar  weather  todo  notes  timers  world  clipboard  pocket  capture  wallpapers  mirror
-#   (these are also the Blob's tabs; so is home, only there)
-#   and "blob", the Blob's place, in one zone. Add your own with type = "custom" (end of this file).
-# [bar.main]
-# edge = "top"                  # top | bottom | left | right
-# screens = "all"               # all | main
-# left = ["launcher", "tasks"]  # Bit ids, in order (see the list above)
-# centre = ["blob"]             # "blob" enables the Blob; any zone of one Bar
-# right = ["tray", "system", "status", "clock"]
-# rail = "transparent"          # behind the whole Bar: transparent | solid | glass
-# pills = "separate"            # separate | joined: a pill for each Bit, or one for all Bits of a zone
-# reserve = true                # keep maximised windows out of the Bar's space
-# thickness = 36                # height on top/bottom, width on left/right (24 to 96 DIPs)
-# max_width = 0                 # top/bottom: 0 for full width, or 320 to 32768 to keep the Bits in the middle
-# margin = 0                    # 0 to 48, between the Bar and the screen edge
-# radius = 12                   # 0 to 48: corners of this Bar only; left out, as [glaze] radius
-# [bar.second]                  # more Bars, each with a name of its own and the same options. Once any [bar.…] is
-# edge = "bottom"               #   on, only those written are there: turn on [bar.main] too
-# left = []
-# centre = ["clock"]
-# right = []
+# ---------------------------------------------------------------------------------------------------------------------
+# The Bar
+# ---------------------------------------------------------------------------------------------------------------------
 
-# [blob]
-# style = "pill"                # pill | notch | hidden
-# surface = "black"             # black | glaze: plain black, or the colour, glass and border of [glaze]
-# edge = "top"                  # top | bottom when the Bar is on the left or right
-# bits = ["home", "media", "calendar", "timers", "clipboard", "pocket"]   # tabs, in order; their activities and peeks show too
-# rest = "home"                 # a Bit id, shown at rest (home: the date and time) | line
-# keep_rest = false             # true keeps it at the right of a song or whatever else runs, where it fits
-# width = 160                   # 60 to 400: at rest, and the gap the Bar keeps
-# priority = []                 # Bit ids whose activities win, first first
-# mute = []                     # Bit ids whose activities and peeks never show
-# peek = "4s"                   # 1s to 60s: how long a peek stays
-# open_on_hover = false         # true opens the Blob when the pointer rests on it
+# Bits are the pieces on a Bar and the tabs of the Blob. These ids go into left, centre and right, or into [blob] bits:
+#   launcher    a button that opens Pop or Box          tasks       the taskbar's apps: pinned and running
+#   window      the window in front                     desktops    a dot for each virtual desktop
+#   workspaces  the workspaces of Mochi Tiles           snap        saved sets of windows
+#   clock       the time and date, with a month         calendar    events from links, and reminders
+#   weather     the weather now and in five days        world       the time in other places
+#   timers      timer, stopwatch and focus sessions     todo        a list of things to do
+#   notes       notes in text files, with an editor     clipboard   what you copied, to copy again
+#   pocket      files and texts you drag onto it        capture     screenshots, recording, text from the screen
+#   media       what plays, with its controls           wallpapers  change the wallpaper, also by itself
+#   status      network, sound and battery; quick settings when open
+#   system      processor, memory, network, graphics    power       battery, lock, sleep and shut down
+#   tray        the icons of the notification area      pings       Windows' notifications, by app
+#   keyboard    the keyboard language                   ai          how much of Codex and Claude Code is used
+#   mirror      your camera, for a look before a call   home        the Blob's first tab; only for the Blob
+#   blob        not a Bit but the Blob's place; in one zone of one Bar
+# Add your own with type = "custom" or "mod" (end of this file).
 
-# [puff]
-# show = ["volume", "microphone", "brightness", "caps_lock", "battery", "devices"]   # [] switches Puff off
+# [bar.main]                    # the Bar; `main` is its name
+# edge = "top"                  # the side of the screen it is on: top | bottom | left | right
+# screens = "all"               # which screens have it: all | main (only Windows' main screen)
+# left = ["launcher", "tasks"]  # Bits at the left (the top of a Bar at a side), in order
+# centre = ["blob"]             # Bits in the middle; "blob" switches the Blob on, in any zone of one Bar
+# right = ["tray", "system", "status", "clock"]  # Bits at the right (the bottom of a Bar at a side), in order
+# rail = "transparent"          # the background behind the whole Bar: transparent (none) | solid | glass
+# pills = "separate"            # separate (a pill for each Bit) | joined (one pill for all Bits of a zone)
+# reserve = true                # true keeps maximised windows off the Bar; false lets them go under it
+# thickness = 36                # height at the top or bottom, width at a side: 24 to 96
+# max_width = 0                 # how much of the width the Bits take, in the middle: 0 (all) | 320 to 32768; not at a side
+# margin = 0                    # space between the Bar and the edge of the screen: 0 to 48
+# radius = 12                   # round corners of this Bar only: 0 (square) to 48; left out, as [glaze] radius
+# [bar.second]                  # another Bar, with a name of its own and the same options. Once any [bar.…]
+# edge = "bottom"               #   is on, only those written are there: turn on [bar.main] too
+# left = []                     # nothing in this zone
+# centre = ["clock"]            # only the clock
+# right = []                    # nothing in this zone
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The Blob: the island in the Bar, which opens into tabs
+# ---------------------------------------------------------------------------------------------------------------------
+
+# [blob]                        # how the Blob looks and what it holds
+# style = "pill"                # its shape: pill (floats) | notch (hangs from the edge) | hidden (until you point there)
+# surface = "black"             # black (plain) | glaze (the colour, glass and border of [glaze])
+# edge = "top"                  # only when its Bar is at the left or right: top | bottom of the screen
+# bits = ["home", "media", "calendar", "timers", "clipboard", "pocket"]  # tabs, in order; their activities and peeks show too
+# rest = "home"                 # what shows while nothing runs: a Bit's id (home: the date and time) | line
+# keep_rest = false             # true keeps that at the right of a song or whatever else runs, where it fits
+# width = 160                   # width at rest, and the gap the Bar keeps for it: 60 to 400
+# priority = []                 # Bits whose activities win when there is no room for all, the first one first
+# mute = []                     # Bits whose activities and peeks never show; their tabs stay
+# peek = "4s"                   # how long news stays: 1s to 60s
+# open_on_hover = false         # true opens it when the pointer rests on it, not only with a click
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Puff: what pops up for volume, brightness and the like
+# ---------------------------------------------------------------------------------------------------------------------
+
+# [puff]                        # the pop-ups
+# What they show for; take out what you do not want. [] switches Puff off.
+# show = ["volume", "microphone", "brightness", "caps_lock", "battery", "devices"]
 # position = "blob"             # blob | bar | top-left | top | top-right | bottom-left | bottom | bottom-right
-# stay = "2s"                   # 500ms to 10s
-# hide_windows = true           # take the volume keys, so Windows' own volume pop-up stays hidden
+# stay = "2s"                   # how long one stays: 500ms to 10s
+# hide_windows = true           # true takes the volume keys, so Windows' own volume pop-up stays hidden
 
-# [pop]                         # the launcher, on the pop.open shortcut (Alt+Space)
-# enabled = true
-# files = "auto"                # auto (Everything when it runs, else Windows' index) | everything | windows | off
-# browsers = true               # bookmarks, history and profiles of the browsers installed
-# learn = true                  # rank what you pick higher next time
-# currency = false              # true converts money (`100 eur in pln`): asks the European Central Bank for its rates
-# search = "g"                  # the web shortcut offered when little matches; "" for none
+# ---------------------------------------------------------------------------------------------------------------------
+# Pop: the launcher
+# ---------------------------------------------------------------------------------------------------------------------
+
+# [pop]                         # opens with the pop.open shortcut (Alt+Space)
+# enabled = true                # false switches Pop off, with its shortcut
+# files = "auto"                # finds files with: auto (Everything if it runs, else Windows) | everything | windows | off
+# browsers = true               # finds bookmarks, history and profiles of the browsers installed
+# learn = true                  # ranks what you pick higher next time
+# currency = false              # true converts money (`100 eur in pln`); online: the European Central Bank's rates
+# search = "g"                  # the web shortcut below offered as the last result; "" for none
 # width = 640                   # 480 to 960
-# rows = 8                      # 4 to 12 results shown at once
-# [pop.web]                     # keyword = address; `gh mochi` searches for mochi. Turning this on replaces the defaults below
-# ddg = "https://duckduckgo.com/?q={query}"
-# g = "https://www.google.com/search?q={query}"
-# gh = "https://github.com/search?q={query}"
-# w = "https://en.wikipedia.org/w/index.php?search={query}"
-# yt = "https://www.youtube.com/results?search_query={query}"
-# [pop.snippets]                # name = text, pasted into the window in front
-# regards = "Kind regards, Ana"
-# [pop.scripts]                 # keyword = command line; {args} is what you type after the keyword
-# deploy = "pwsh -File C:\\tools\\deploy.ps1 {args}"
+# rows = 8                      # results shown at once: 4 to 12; more scroll
+# [pop.web]                     # web shortcuts, keyword = address: `gh mochi` searches GitHub for mochi
+#                               # {query} is what you type after the keyword. Turning this on replaces all of these:
+# ddg = "https://duckduckgo.com/?q={query}"  # DuckDuckGo
+# g = "https://www.google.com/search?q={query}"  # Google
+# gh = "https://github.com/search?q={query}"  # GitHub
+# w = "https://en.wikipedia.org/w/index.php?search={query}"  # Wikipedia
+# yt = "https://www.youtube.com/results?search_query={query}"  # YouTube
+# [pop.snippets]                # texts to paste into the window in front, name = text; none by default
+# regards = "Kind regards, Ana"  # an example: type its name in Pop and press Enter
+# [pop.scripts]                 # command lines to run without a window, keyword = command; none by default
+# deploy = "pwsh -File C:\\tools\\deploy.ps1 {args}"  # an example; {args} is what you type after the keyword
 
-# [flip]                        # the window switcher on Alt+Tab (Ctrl+Alt+Tab stays open)
+# ---------------------------------------------------------------------------------------------------------------------
+# Windows: Flip (Alt+Tab), Box (the start menu), Spread (Win+Tab) and Snap (zones)
+# ---------------------------------------------------------------------------------------------------------------------
+
+# [flip]                        # the window switcher on Alt+Tab; Ctrl+Alt+Tab keeps it open
 # enabled = true                # false leaves Alt+Tab to Windows
-# layout = "grid"               # grid | strip | list | icons
-# delay = "100ms"               # 0ms to 1s; a quicker Alt+Tab switches without showing Flip
-# desktops = "all"              # all | current: windows of every virtual desktop, or only this one
-# screens = "all"               # all | current: windows on every screen, or only the one in front
+# layout = "grid"               # grid and strip (live previews) | list (a line for each) | icons
+# delay = "100ms"               # how long Alt+Tab is held before it shows: 0ms to 1s; quicker just switches
+# desktops = "all"              # all | current: windows of every virtual desktop, or only of this one
+# screens = "all"               # all | current: windows on every screen, or only on the one in use
 
 # [box]                         # the start menu, on the Win key
 # enabled = true                # false leaves Win to Windows' Start
-# win_key = true                # false: only the box.open shortcut and the launcher Bit open it
-# recent = true                 # the files opened last
+# win_key = true                # false: only the box.open command and the launcher Bit open it
+# recent = true                 # shows the files opened last
 # position = "centre"           # centre | top-left | top | top-right | bottom-left | bottom | bottom-right
-# width = 720                   # 480 to 1200
-# height = 560                  # 360 to 1000
+# width = 720                   # 480 to 1200; less on a smaller screen
+# height = 560                  # 360 to 1000; less on a smaller screen
 
 # [spread]                      # every window at once, on Win+Tab
 # enabled = true                # false leaves Win+Tab to Windows' Task View
-# win_tab = true                # false: only the spread.open command and the Desktops Bit open it
-# edge = "top"                  # top | bottom | left | right: where the virtual desktops are
-# desktops = "all"              # all | current: windows of every virtual desktop, or only this one
-# move_windows = false          # experimental: drag a window onto a desktop to move it there
+# win_tab = true                # false: only the spread.open command and the desktops Bit open it
+# edge = "top"                  # the side the virtual desktops are listed on: top | bottom | left | right
+# desktops = "all"              # all | current: windows of every virtual desktop, or only of this one
+# move_windows = false          # true: drag a window onto a desktop to move it there; a Windows update can break it
 
 # [snap]                        # zones for windows, and saved sets of windows
-# enabled = true
-# drag = true                   # hold Shift while dragging a window to see the zones
-# layout = "halves"             # halves | thirds | quarters | focus | main | one of your own below
-#                               # an upright screen is divided from top to bottom, but for your own
-# gap = 8                       # 0 to 64
-# [snap.screens]                # screen = layout, where it is not the one above; 1 is the main screen (up to 16)
-# 2 = "thirds"
-# [snap.layouts.coding]         # zone name = "x y width height", in percent of the screen
-# editor = "0 0 65 100"
-# terminal = "65 0 35 100"
+# enabled = true                # false switches zones, sets and their shortcuts off
+# drag = true                   # shows the zones while you drag a window with Shift held
+# Side by side, or one above the other on an upright screen: halves | thirds | quarters | focus (a big middle) |
+# main (one big, two small) | one of your own below.
+# layout = "halves"             # the zones of every screen without its own below
+# gap = 8                       # space between the zones and around them: 0 to 64
+# [snap.screens]                # other zones for one screen, number = layout; 1 is the main screen, up to 16
+# 2 = "thirds"                  # an example: the second screen; none by default
+# [snap.layouts.coding]         # zones of your own, here called "coding"; none by default
+# editor = "0 0 65 100"         # zone name = "x y width height", in percent of the screen without the Bar
+# terminal = "65 0 35 100"      # a second zone, right of it
 
-# [fresh]
-# check = "manual"              # manual | daily: look for a newer Mochi on GitHub once a day
+# ---------------------------------------------------------------------------------------------------------------------
+# Updates
+# ---------------------------------------------------------------------------------------------------------------------
 
-# [glaze]
-# colour = "wallpaper"          # wallpaper | accent | system | dark | light | "#rrggbb"
-# accent = "auto"               # auto (goes with colour) | "#rrggbb": switches, sliders and whatever is chosen
-# glow = "auto"                 # auto (goes with colour) | none | "#rrggbb": the light on panels
-# surface = "glass"             # glass | solid | transparent
-# blur = 18                     # 0 to 60 DIPs of extra blur over Windows' backdrop
-# tint_opacity = 84             # 0 to 100 percent; 100 is opaque
-# border_width = 0              # 0 to 4 DIPs; 0 hides borders
-# border_opacity = 18           # 0 to 100 percent
-# border_colour = "auto"        # auto | accent | white | black | "#rrggbb"
-# radius = 16                   # 0 to 48
-# gap = 6                       # 0 to 32, between pills
-# font = "Nunito Sans"          # comes with Mochi; or any installed font
-# heading_font = "Fredoka"      # for headings; comes with Mochi, or any installed font
-# font_size = 13                # 9 to 24
+# [fresh]                       # updates install only after you click Install in Tune
+# check = "manual"              # looks for a newer Mochi on GitHub: manual (when you ask) | daily
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Look: colours, glass, shape, text and motion of everything
+# ---------------------------------------------------------------------------------------------------------------------
+
+# [glaze]                       # the look of everything; the Blob's own is under [blob] surface
+# colour = "wallpaper"          # the surfaces: wallpaper | accent (Windows') | system | dark | light | "#rrggbb"
+# accent = "auto"               # switches, sliders and whatever is chosen: auto (goes with colour) | "#rrggbb"
+# glow = "auto"                 # the light on panels: auto (goes with colour) | none | "#rrggbb"
+# surface = "glass"             # what pills and panels are made of: glass | solid | transparent
+# blur = 18                     # 0 to 60 of extra blur over Windows' backdrop
+# tint_opacity = 84             # how much the colour covers the glass, percent: 0 to 100 (opaque)
+# border_width = 0              # lines around pills and panels: 0 (none) to 4
+# border_opacity = 18           # how much of those lines shows, percent: 0 to 100
+# border_colour = "auto"        # their colour: auto (white on dark, black on light) | accent | white | black | "#rrggbb"
+# radius = 16                   # round corners: 0 (square) to 48
+# gap = 6                       # space between pills: 0 (joins the pills of a zone) to 32
+# font = "Nunito Sans"          # the font of text: Nunito Sans and Fredoka come with Mochi; or any installed one
+# heading_font = "Fredoka"      # the font of headings, such as the names of panels; the same choices
+# font_size = 13                # the size of text, which all other sizes follow: 9 to 24
 # motion = true                 # false switches animations off
 
-# Effects of one part only: any of these five in any of these tables. Those left out follow [glaze].
+# Glass and borders of one part only: any of these five in any of these tables. Those left out follow [glaze].
 # [glaze.bar.main]              # behind [bar.main]; set rail = "glass" there to see its blur
 # blur = 32                     # 0 to 60
-# tint_opacity = 60             # 0 to 100
+# tint_opacity = 60             # percent, 0 to 100
 # border_width = 1              # 0 to 4
-# border_opacity = 25           # 0 to 100
+# border_opacity = 25           # percent, 0 to 100
 # border_colour = "accent"      # auto | accent | white | black | "#rrggbb"
-# [glaze.bit.clock]             # the pill of any Bit on a Bar, your own too
-# border_width = 0
-# [glaze.blob]                  # needs [blob] surface = "glaze"
-# blur = 24
-# [glaze.pop]
-# tint_opacity = 90
-# [glaze.puff]
-# border_width = 1
+# [glaze.bit.clock]             # the pill of one Bit on a Bar, here the clock; your own Bits too
+# border_width = 0              # an example: no line around it
+# [glaze.blob]                  # the Blob; needs [blob] surface = "glaze"
+# blur = 24                     # an example
+# [glaze.pop]                   # Pop
+# tint_opacity = 90             # an example
+# [glaze.puff]                  # Puff's bubble
+# border_width = 1              # an example
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Shortcuts
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Each line is a command and its keys: Win, Ctrl, Alt and Shift joined by + with a letter, a digit, F1 to F24 or a key
+# such as Space or Left. `mochi commands` lists every command. These are the defaults, then three examples.
 
 # [keys]                        # replaces every default shortcut: turn on the lines you want to keep too
-# "bar.focus" = "Win+Alt+Z"
-# "blob.open" = "Win+Alt+O"
-# "pop.open" = "Alt+Space"
-# "snap.left" = "Win+Ctrl+Alt+Left"
-# "snap.right" = "Win+Ctrl+Alt+Right"
-# "snap.up" = "Win+Ctrl+Alt+Up"
-# "snap.down" = "Win+Ctrl+Alt+Down"
-# "media.play_pause" = "Ctrl+Alt+P"   # any command: `mochi commands` lists them all
-# "bit.clock.open" = "Win+Alt+C"       # or one of a Bit in use
-# "power.lock" = ""             # "" for no shortcut
+# "bar.focus" = "Win+Alt+Z"     # the keyboard goes to the Bar: arrows move, Enter clicks, Escape leaves
+# "blob.open" = "Win+Alt+O"     # opens or closes the Blob
+# "pop.open" = "Alt+Space"      # opens or closes Pop
+# "snap.left" = "Win+Ctrl+Alt+Left"  # the window in front goes to the zone at the left
+# "snap.right" = "Win+Ctrl+Alt+Right"  # to the zone at the right
+# "snap.up" = "Win+Ctrl+Alt+Up"  # to the zone above
+# "snap.down" = "Win+Ctrl+Alt+Down"  # to the zone below
+# "media.play_pause" = "Ctrl+Alt+P"  # an example: any command
+# "bit.clock.open" = "Win+Alt+C"  # an example: opens a Bit in use
+# "power.lock" = ""             # an example: "" for no shortcut
 
-# A profile changes some settings while all its conditions hold (later profiles win):
-# [profile.laptop]
-# screens = 1                   # exactly this many screens
-# time = "09:00-17:00"          # may cross midnight
-# apps = ["code", "Teams.exe"]  # one of these apps in front
-# [profile.laptop.bar.main]     # then any table of this file but [fresh]: [bar.*], [blob], [glaze], [keys], [bit.*] …
-# edge = "bottom"
-# [profile.desk]
-# screens = 2
-# windows = "Work"              # windows saved with the snap Bit go in place as it starts; not with `apps`
+# ---------------------------------------------------------------------------------------------------------------------
+# Profiles: settings that change by themselves
+# ---------------------------------------------------------------------------------------------------------------------
 
-# A look of your own, for `flavour` above. Tune imports and exports them as files:
-# [flavours.night]
-# description = "Dark and quiet"
-# [flavours.night.glaze]        # also bar (under every Bar), blob, puff, pop, bit and keys (which only adds shortcuts)
-# colour = "dark"
+# A profile changes some settings while all its conditions hold. When several do, later ones win. None by default.
+# [profile.laptop]              # an example called "laptop"; it needs one condition at least:
+# screens = 1                   # exactly this many screens are connected: 1 to 16
+# time = "09:00-17:00"          # the time of day; may cross midnight
+# apps = ["code", "Teams.exe"]  # one of these apps is in front, by the name of its program
+# [profile.laptop.bar.main]     # then what changes: any table of this file but [fresh], [profile.…] and [flavours.…]
+# edge = "bottom"               # an example: the Bar goes to the bottom
+# [profile.desk]                # a second example
+# screens = 2                   # with two screens
+# windows = "Work"              # puts this set of windows, saved with the snap Bit, in place; not with `apps`
 
-# Options of a Bit: its id after "bit.". Every Bit also takes these, for what clicks on it do instead of its own:
-# a command, a link, a settings page or a command line.
-# [bit.power]
-# on_click = "bit.power.open"
-# on_right_click = "ms-settings:powersleep"
-# on_middle_click = "power.lock"
-# on_wheel_up = "https://example.com"
-# on_wheel_down = "notepad"
-# window, tray, todo, pocket, power, desktops, workspaces, keyboard, snap and home have no options besides.
+# ---------------------------------------------------------------------------------------------------------------------
+# Flavours of your own
+# ---------------------------------------------------------------------------------------------------------------------
+
+# A whole look for `flavour` at the top. Tune imports and exports them as files. None by default.
+# [flavours.night]              # an example called "night"
+# description = "Dark and quiet"  # what Tune says about it
+# [flavours.night.glaze]        # its settings, in tables as in this file: glaze, bar (for every Bar), blob, puff, pop,
+# colour = "dark"               #   flip, box, spread, snap, bit and keys (which only adds shortcuts)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Options of single Bits: a table with the Bit's id after "bit."
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Every Bit takes these five, for what the mouse does on it instead of what the Bit does by itself. Each is a command,
+# a link, a page of Windows' settings or a command line. None by default; the power Bit is only an example.
+# [bit.power]                   # the Bit they are for
+# on_click = "bit.power.open"   # a left click; here a command
+# on_right_click = "ms-settings:powersleep"  # a right click; here a settings page
+# on_middle_click = "power.lock"  # a click with the wheel
+# on_wheel_up = "https://example.com"  # each step of the wheel up; here a link
+# on_wheel_down = "notepad"     # each step down; here a command line
+# window, tray, todo, pocket, power, desktops, keyboard, snap and home have no options besides.
+
+# [bit.launcher]                # the button that opens Pop or Box
+# opens = "pop"                 # pop | box (the start menu)
+# text = "Search"               # words beside the icon; none by default
+# query = ">"                   # what Pop starts with, such as ">" for commands or "/" for files; none by default
+
+# [bit.tasks]                   # the taskbar's apps
+# numbers = true                # Win+1 … Win+0 bring up (or start) the first ten apps
+# progress = true               # shows badges and progress from apps, by posing as the taskbar
+# labels = false                # true shows each running app's window title beside its icon
+
+# [bit.workspaces]              # needs Mochi Tiles; add "workspaces" to a Bar zone
+# slots = 5                     # the numbers always there, as dots while empty: 1 to 9
+
+# [bit.clock]                   # the time and date
+# How to write them, with Windows' letters: H or h, mm, ss, tt, d to dddd, M to MMMM, yyyy; text in single quotes.
+# format = "HH:mm  ddd d MMM"   # an example; left out, as Windows writes the time and date
+
+# [bit.status]                  # network, sound and battery; open, the quick settings
+# The switches shown, in order; take out what you do not want.
+# tiles = ["wifi", "bluetooth", "vpn", "hotspot", "airplane", "night_light", "dark", "projection", "power_mode", "keep_awake"]
+# sliders = ["volume", "microphone", "brightness"]  # the sliders shown, in order
+# Switches of your own; none by default. Each has:
+#   name    what it is called                           glyph   its icon: bolt, shield, globe, lock, home, terminal,
+#   on      what a click does                                   code, cloud, sync, link, eye, bulb, music, bell, flag,
+#   off     what the next click does; needs check               star, coffee, power
+#   check   a command line that says whether it is on: its first line is on, true, yes or 1
+#   every   how often check runs, at least 1s; left out, when the panel opens. Only name and on are needed.
+# custom = [{ name = "Work VPN", glyph = "shield", on = "rasdial Work", off = "rasdial Work /disconnect", check = "pwsh -File vpn-on.ps1", every = "30s" }]
+
+# [bit.system]                  # processor, memory and more
+# every = "2s"                  # how often it measures: at least 500ms
+# show = ["cpu", "memory"]      # on the Bar: cpu, memory, network, gpu, temperature (the graphics card's), disk
 
 # [bit.ai]                      # add "ai" to a Bar zone; open it to sign in or turn on Auto refresh
-# period = "5h"                 # 5h | week
+# period = "5h"                 # which limit the Bar shows: 5h | week
 
-# [bit.clock]
-# format = "HH:mm  ddd d MMM"   # Windows' letters: H or h, mm, ss, tt, d to dddd, M to MMMM, yyyy; text in single
-#                               # quotes. Left out, as Windows writes the time and date
+# [bit.media]                   # what plays
+# bars = true                   # shows bars that move beside what plays
+# lyrics = false                # true shows the words of songs; online: sends artist, title, album and length to lrclib.net
 
-# [bit.media]
-# bars = true                   # bars that move beside what plays
-# lyrics = false                # true sends artist, title, album and length to lrclib.net
-
-# [bit.calendar]
-# links = []                    # ICS feeds: https:// or webcal:// addresses, fetched every `every`
-# every = "15m"
+# [bit.calendar]                # events and reminders
+# links = []                    # calendars to show (ICS): https:// or webcal:// addresses; online: fetches them
+# every = "15m"                 # how often they are fetched: at least 1m
 
 # [bit.weather]                 # add "weather" to a Bar zone or to the Blob's bits
-# place = ""                    # a city ("Springfield, Illinois") or "50.06, 19.94"; asks open-meteo.com once set
+# place = ""                    # a city ("Springfield, Illinois") or "50.06, 19.94"; online: asks open-meteo.com once set
 # units = "celsius"             # celsius | fahrenheit
-# every = "30m"                 # at least 10m
+# every = "30m"                 # how often the forecast is fetched: at least 10m
 
 # [bit.world]                   # add "world" to a Bar zone or to the Blob's bits
-# places = ["London", "New York", "Tokyo"]   # or { name = "Ana", zone = "Lisbon" }
+# places = ["London", "New York", "Tokyo"]  # 1 to 8 large cities or countries, or { name = "Ana", zone = "Lisbon" }
 
 # [bit.notes]                   # add "notes" to a Bar zone or to the Blob's bits
-# folder = 'C:\Users\Ana\Notes' # .md and .txt files, such as an Obsidian vault; left out, Mochi keeps them itself
+# folder = 'C:\Users\Ana\Notes'  # .md and .txt files, such as an Obsidian vault; left out, a folder of Mochi's own
 
 # [bit.capture]                 # screenshots; add "capture" to a Bar zone or to the Blob's bits
-# folder = 'D:\Screenshots'     # left out, Windows' own Screenshots folder
-# copy = true                   # put each picture on the clipboard too
+# folder = 'D:\Screenshots'     # where pictures are saved; left out, Windows' own Screenshots folder
+# copy = true                   # puts each picture on the clipboard too
 
 # [bit.wallpapers]              # add "wallpapers" to a Bar zone or to the Blob's bits
-# folder = 'D:\Wallpapers'      # and the folders in it; left out, the pictures that come with Windows
-# every = "24h"                 # a new one this often, at least 1m; left out, only when you ask
-# shuffle = false               # true picks any, false goes by name
+# folder = 'D:\Wallpapers'      # your pictures, with the folders in it; left out, those that come with Windows
+# every = "24h"                 # shows a new one this often, at least 1m; left out, only when you ask
+# shuffle = false               # true picks any, false the next by name
 
 # [bit.mirror]                  # add "mirror" to a Bar zone or to the Blob's bits; the camera is on while it is open
 # camera = "Logitech"           # part of the camera's name; left out, the first one
-# flip = true                   # false shows you as others see you
+# flip = true                   # true is like a mirror; false shows you as others see you
 
-# [bit.timers]
-# focus = "25m"                 # each 1m to 4h
-# short_break = "5m"
-# long_break = "15m"
-# rounds = 4                    # focus sessions before a long break, 1 to 12
+# [bit.timers]                  # timer, stopwatch and focus sessions
+# focus = "25m"                 # length of a focus session: 1m to 4h
+# short_break = "5m"            # the break after each: 1m to 4h
+# long_break = "15m"            # the break after the last one of a round: 1m to 4h
+# rounds = 4                    # focus sessions before a long break: 1 to 12
 
-# [bit.clipboard]
-# keep = 50                     # 1 to 500 entries, not counting pinned ones
-# secrets = "skip"              # skip | encrypt: what password managers copy
-# save = false                  # keep the history between runs, encrypted for you
+# [bit.clipboard]               # what you copied
+# keep = 50                     # how many entries, not counting pinned ones: 1 to 500
+# secrets = "skip"              # what password managers copy: skip | encrypt (kept, hidden and encrypted)
+# save = false                  # true keeps the history when Mochi quits, encrypted for you
 
 # [bit.pings]                   # Windows' notifications, by app, with history and quiet times
-# keep = 100                    # 1 to 500 past notifications kept as history
-# save = false                  # keep the history between runs, encrypted for you
-# quiet_hours = "22:00-07:00"   # no peeks then; also none in focus sessions and fullscreen apps
-# quiet_in_focus = true
-# quiet_in_fullscreen = true
+# keep = 100                    # past notifications kept as history: 1 to 500
+# save = false                  # true keeps the history when Mochi quits, encrypted for you
+# quiet_hours = "22:00-07:00"   # nothing pops up in the Blob then; none by default
+# quiet_in_focus = true         # nor during a focus session of the timers Bit
+# quiet_in_fullscreen = true    # nor while a fullscreen app is in front
 
-# [bit.status]                  # the Panel: quick settings
-# tiles = ["wifi", "bluetooth", "vpn", "hotspot", "airplane", "night_light", "dark", "projection", "power_mode", "keep_awake"]
-# sliders = ["volume", "microphone", "brightness"]
-# custom = [{ name = "Work VPN", glyph = "shield", on = "rasdial Work", off = "rasdial Work /disconnect", check = "pwsh -File vpn-on.ps1", every = "30s" }]
-#                               # tiles of your own, none by default. `on` runs on a click, `off` on the next, `check` says
-#                               # whether it is on (its first line: on, true, 1 …) every `every`; only name and on are needed.
-#                               # glyph: bolt, shield, globe, lock, home, terminal, code, cloud, sync, link, eye, bulb,
-#                               # music, bell, flag, star, coffee, power
+# ---------------------------------------------------------------------------------------------------------------------
+# Bits of your own
+# ---------------------------------------------------------------------------------------------------------------------
 
-# [bit.tasks]
-# numbers = true                # Win+1 … Win+0 bring up (or start) the first ten apps
-# progress = true               # badges and progress from apps, by posing as the taskbar
-# labels = false                # true shows each running app's window title beside its icon
-
-# [bit.workspaces]              # add "workspaces" to a Bar zone; needs Mochi Tiles
-# slots = 5                     # 1 to 9: numbers that are always there, as dots while empty
-
-# [bit.system]
-# every = "2s"                  # at least 500ms
-# show = ["cpu", "memory"]      # any of cpu, memory, network, gpu, temperature (the graphics card's), disk
-
-# [bit.launcher]                # add "launcher" to a Bar zone
-# opens = "pop"                 # pop | box (the start menu)
-# text = "Search"               # words beside the icon; none by default
-# query = ">"                   # what Pop starts with, e.g. ">" commands or "/" files; none by default
-
-# A Bit of your own: any name after "bit.", then put that name in a Bar zone or in the Blob's bits.
-# type is custom, or one of Mochi's own Bits to have it twice with other options.
-# [bit.vpn]
-# type = "custom"
-# source = "pwsh -File vpn-status.ps1"   # a command whose output it shows, or instead:
-#   file = "C:\\builds\\status.txt"      # a file, or
-#   url = "https://example.com/status"   # a web address (online)
-# every = "30s"                 # how often, at least 1s; left out, only once
-# text = "{output}"             # {output}, {line1}, {line2} … or a field of JSON output, such as {name}
-# icon = "E705"                 # a Segoe Fluent Icons code or any character
-# tooltip = "{output}"
-# details = false               # true: a click lists every line; else a click runs it again
-# title = "VPN"                 # its tab's name in the Blob
+# Any name after "bit.", then put that name in a Bar zone or in the Blob's bits.
+# type is custom, mod, or one of Mochi's own Bits to have it twice with other options.
+# [bit.vpn]                     # an example called "vpn", which shows what a command says
+# type = "custom"               # shows a command's output, a file or a web address
+# source = "pwsh -File vpn-status.ps1"  # the command line, or instead of it one of these two:
+#   file = "C:\\builds\\status.txt"  # a file
+#   url = "https://example.com/status"  # a web address; online: fetches it
+# every = "30s"                 # how often it looks again: at least 1s; left out, only once
+# text = "{output}"             # what the pill shows: {output}, {line1}, {line2} … or a field of JSON, such as {name}
+# icon = "E705"                 # a Segoe Fluent Icons code or any character; none by default
+# tooltip = "{output}"          # what shows when the pointer rests on it, written like text
+# details = false               # true: a click lists every line; false: a click looks again
+# title = "VPN"                 # the name of its tab in the Blob; left out, its id
 # live = false                  # true shows it in the Blob while there is some text
 # peek = false                  # true pops up in the Blob when the text changes
 
 # A Mod: a Bit from a program in %APPDATA%\MochiShell\mods. It runs only once you have switched it on in Tune.
-# [bit.builds]
-# type = "mod"
+# [bit.builds]                  # an example called "builds"
+# type = "mod"                  # a program of somebody else's, fenced in
 # mod = "builds"                # the name of its folder
-# options = { repository = "barttob/mochi" }   # the Mod's own options; its description says which
+# options = { repository = "barttob/mochi" }  # the Mod's own options; its description says which
 "##;
 
 #[cfg(test)]

@@ -269,13 +269,19 @@ fn table_range(lines: &[String], table: &str) -> Option<(usize, usize)> {
 }
 
 /// Where the lines that are about the table at `start` end: before a commented-out table and the comments on top of
-/// it, or at `end`.
+/// it, headings with blank lines around them too, or at `end`.
 fn own_end(lines: &[String], start: usize, end: usize) -> usize {
-    let Some(next) = (start + 1..end).find(|&i| commented_header(&lines[i]).is_some()) else { return end };
-    let above = (start + 1..next).rev().find(|&i| !lines[i].trim_start().starts_with('#'));
-    match above {
-        Some(i) if lines[i].trim().is_empty() => i + 1,
-        _ => next,
+    let mut own = (start + 1..end).find(|&i| commented_header(&lines[i]).is_some()).unwrap_or(end);
+    // Up over one block of comments after another, as long as it has only words in it.
+    let mut below = own;
+    loop {
+        let top = (start + 1..below).rev().find(|&i| !lines[i].trim_start().starts_with('#'));
+        let Some(blank) = top.filter(|&i| lines[i].trim().is_empty()) else { return own };
+        if lines[blank + 1..below].iter().any(|line| commented_name(line).is_some()) {
+            return own;
+        }
+        own = blank + 1;
+        below = blank;
     }
 }
 
@@ -549,13 +555,26 @@ mod tests {
         let out = set(TEMPLATE, "glaze", "blur", "30");
         assert!(out.contains("backdrop\nblur = 30\n# tint_opacity"), "{out}");
         let out = set(TEMPLATE, "keys", "\"tune.open\"", "\"Win+Alt+T\"");
-        assert!(out.contains("for no shortcut\n\"tune.open\" = \"Win+Alt+T\"\n\n# A profile"), "{out}");
+        assert!(out.contains("for no shortcut\n\"tune.open\" = \"Win+Alt+T\"\n\n# ---"), "{out}");
         let out = remove_table(&out, "keys");
         assert!(out.contains("\n# A profile changes") && out.contains("\n# [bit.ai]"), "{out}");
         assert_eq!(Config::parse(&out).unwrap(), Config::default());
         let out = set_root(TEMPLATE, "flavour", "\"kuro\"");
-        assert!(out.contains("go over it\nflavour = \"kuro\"\n\n"), "{out}");
+        assert!(out.contains("goes over it\nflavour = \"kuro\"\n\n"), "{out}");
         assert_eq!(remove_root(&out, "flavour"), TEMPLATE);
+    }
+
+    #[test]
+    fn headings_stay_with_what_is_below_them() {
+        let text = "[a]\nx = 1\n# y = 2\n\n# ---\n# Second part\n# ---\n\n# About it.\n[b]\nz = 3\n";
+        let below = "\n# ---\n# Second part\n# ---\n\n# About it.\n[b]\nz = 3\n";
+        assert_eq!(set(text, "a", "w", "4"), format!("[a]\nx = 1\n# y = 2\nw = 4\n{below}"));
+        assert_eq!(remove_table(text, "a"), below.trim_start());
+        let off = text.replace("[b]\nz", "# [b]\n# z");
+        assert!(set(&off, "a", "w", "4").starts_with("[a]\nx = 1\n# y = 2\nw = 4\n\n# ---"));
+        // A commented-out setting further down is still the table's own.
+        let text = "[a]\nx = 1\n\n# Or this:\n# y = 2\n\n[b]\nz = 3\n";
+        assert_eq!(set(text, "a", "w", "4"), "[a]\nx = 1\n\n# Or this:\n# y = 2\nw = 4\n\n[b]\nz = 3\n");
     }
 
     #[test]
