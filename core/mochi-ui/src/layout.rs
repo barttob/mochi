@@ -146,9 +146,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
         Node::Wrap { children, gap } => lay_wrap(children, gap.unwrap_or(GAP), max_width, ctx),
         Node::Quiet { row, buttons, gap } => lay_quiet(row, buttons, *gap, max_width, ctx),
         Node::LeaveRoom { content, room } => lay(content, (max_width - room).max(0.0), ctx),
-        Node::Column { children, gap, align } => {
-            lay_column(children, gap.unwrap_or(ctx.theme.gap), *align, max_width, ctx)
-        }
+        Node::Column { children, gap, align } => lay_column(children, gap.unwrap_or(GAP), *align, max_width, ctx),
         Node::Group { content, style } => {
             let pad = group_pad(*style, max_width);
             let on_fill = match style {
