@@ -48,26 +48,65 @@ impl Zone {
 /// The layouts Mochi has, by name.
 pub const LAYOUTS: [&str; 5] = ["halves", "thirds", "quarters", "focus", "main"];
 
-/// The zones of one of `LAYOUTS`.
-pub fn built_in(layout: &str) -> Option<Vec<Zone>> {
-    let zones: &[(&str, &str)] = match layout {
-        "halves" => &[("left", "0 0 50 100"), ("right", "50 0 50 100")],
-        "thirds" => &[("left", "0 0 33.33 100"), ("centre", "33.33 0 33.34 100"), ("right", "66.67 0 33.33 100")],
-        "quarters" => &[
+/// A layout's zones in the order they are numbered, for screens of either shape.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Layout {
+    wide: Vec<Zone>,
+    /// For a screen that is higher than wide.
+    upright: Vec<Zone>,
+}
+
+impl Layout {
+    /// One of `LAYOUTS`. On an upright screen it divides the height where it would divide the width.
+    pub fn built_in(name: &str) -> Option<Self> {
+        type Places = &'static [(&'static str, &'static str)];
+        const QUARTERS: Places = &[
             ("top left", "0 0 50 50"),
             ("top right", "50 0 50 50"),
             ("bottom left", "0 50 50 50"),
             ("bottom right", "50 50 50 50"),
-        ],
-        "focus" => &[("left", "0 0 25 100"), ("centre", "25 0 50 100"), ("right", "75 0 25 100")],
-        "main" => &[("main", "0 0 65 100"), ("top", "65 0 35 50"), ("bottom", "65 50 35 50")],
-        _ => return None,
-    };
-    Some(zones.iter().map(|(name, place)| Zone::parse(name, place).expect("built-in zones are right")).collect())
+        ];
+        let (wide, upright): (Places, Places) = match name {
+            "halves" => (
+                &[("left", "0 0 50 100"), ("right", "50 0 50 100")],
+                &[("top", "0 0 100 50"), ("bottom", "0 50 100 50")],
+            ),
+            "thirds" => (
+                &[("left", "0 0 33.33 100"), ("centre", "33.33 0 33.34 100"), ("right", "66.67 0 33.33 100")],
+                &[("top", "0 0 100 33.33"), ("centre", "0 33.33 100 33.34"), ("bottom", "0 66.67 100 33.33")],
+            ),
+            "quarters" => (QUARTERS, QUARTERS),
+            "focus" => (
+                &[("left", "0 0 25 100"), ("centre", "25 0 50 100"), ("right", "75 0 25 100")],
+                &[("top", "0 0 100 25"), ("centre", "0 25 100 50"), ("bottom", "0 75 100 25")],
+            ),
+            "main" => (
+                &[("main", "0 0 65 100"), ("top", "65 0 35 50"), ("bottom", "65 50 35 50")],
+                &[("main", "0 0 100 65"), ("left", "0 65 50 35"), ("right", "50 65 50 35")],
+            ),
+            _ => return None,
+        };
+        let zones = |places: Places| {
+            let zone = |(name, place): &(&str, &str)| Zone::parse(name, place).expect("built-in zones are right");
+            in_order(places.iter().map(zone).collect())
+        };
+        Some(Self { wide: zones(wide), upright: zones(upright) })
+    }
+
+    /// The user's own zones, which stay as written on every screen.
+    pub fn own(zones: Vec<Zone>) -> Self {
+        let wide = in_order(zones);
+        Self { upright: wide.clone(), wide }
+    }
+
+    /// The zones for a screen of the shape of `screen`.
+    pub fn on(&self, screen: Rect) -> &[Zone] {
+        if screen.height > screen.width { &self.upright } else { &self.wide }
+    }
 }
 
 /// Zones in the order they are numbered: rows from the top, each from the left.
-pub fn in_order(mut zones: Vec<Zone>) -> Vec<Zone> {
+fn in_order(mut zones: Vec<Zone>) -> Vec<Zone> {
     zones.sort_by_key(|zone| (zone.y, zone.x));
     zones
 }
@@ -292,19 +331,49 @@ mod tests {
 
     const WORK: Rect = Rect::new(-1000, 40, 1000, 600);
 
+    const UPRIGHT: Rect = Rect::new(1920, 0, 600, 1000);
+
     fn rects(layout: &str, work: Rect) -> Vec<Rect> {
-        in_order(built_in(layout).unwrap()).iter().map(|zone| zone.rect(work, 8)).collect()
+        spaced(layout, work, 8)
+    }
+
+    fn spaced(layout: &str, work: Rect, gap: i32) -> Vec<Rect> {
+        Layout::built_in(layout).unwrap().on(work).iter().map(|zone| zone.rect(work, gap)).collect()
+    }
+
+    #[test]
+    fn an_upright_screen_is_divided_from_top_to_bottom() {
+        assert_eq!(rects("halves", UPRIGHT), [Rect::new(1928, 8, 584, 488), Rect::new(1928, 504, 584, 488)]);
+        for layout in ["halves", "thirds", "focus"] {
+            assert!(rects(layout, UPRIGHT).iter().all(|zone| zone.width == 584), "{layout} takes the whole width");
+        }
+        // A square screen counts as wide, and the user's own zones never turn.
+        let halves = Layout::built_in("halves").unwrap();
+        assert_eq!(halves.on(Rect::new(0, 0, 900, 900)), halves.on(WORK));
+        let own = Layout::own(vec![Zone::parse("a", "0 0 50 100").unwrap()]);
+        assert_eq!(own.on(UPRIGHT), own.on(WORK));
+    }
+
+    #[test]
+    fn keys_move_within_an_upright_screen_and_beside_it() {
+        let screens = [rects("halves", Rect::new(0, 0, 1920, 1080)), rects("halves", UPRIGHT)];
+        let zone = |s: usize, z: usize| screens[s][z];
+        assert_eq!(toward(&screens, 1, zone(1, 0), Dir::Down), Some((1, 1)));
+        assert_eq!(toward(&screens, 1, zone(1, 1), Dir::Up), Some((1, 0)));
+        assert_eq!(toward(&screens, 1, zone(1, 1), Dir::Down), None);
+        assert_eq!(toward(&screens, 1, zone(1, 1), Dir::Left), Some((0, 1)), "the near half of the wide screen");
+        assert!(matches!(toward(&screens, 0, zone(0, 1), Dir::Right), Some((1, _))));
     }
 
     #[test]
     fn zones_fill_the_work_area_with_even_gaps() {
         assert_eq!(rects("halves", WORK), [Rect::new(-992, 48, 488, 584), Rect::new(-496, 48, 488, 584)]);
-        for layout in LAYOUTS {
+        for (layout, work) in LAYOUTS.into_iter().flat_map(|layout| [(layout, WORK), (layout, UPRIGHT)]) {
             for gap in [0, 7, 16] {
-                let zones: Vec<Rect> = built_in(layout).unwrap().iter().map(|zone| zone.rect(WORK, gap)).collect();
+                let zones = spaced(layout, work, gap);
                 for (i, a) in zones.iter().enumerate() {
-                    assert!(a.x >= WORK.x + gap / 2 && a.right() <= WORK.right() - gap / 2, "{layout} {gap} {a:?}");
-                    assert!(a.y >= WORK.y + gap / 2 && a.bottom() <= WORK.bottom() - gap / 2, "{layout} {gap} {a:?}");
+                    assert!(a.x >= work.x + gap / 2 && a.right() <= work.right() - gap / 2, "{layout} {gap} {a:?}");
+                    assert!(a.y >= work.y + gap / 2 && a.bottom() <= work.bottom() - gap / 2, "{layout} {gap} {a:?}");
                     for b in &zones[i + 1..] {
                         let apart = a.right() + gap <= b.x + 1
                             || b.right() + gap <= a.x + 1

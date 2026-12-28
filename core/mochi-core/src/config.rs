@@ -595,14 +595,11 @@ impl Default for SnapConfig {
 }
 
 impl SnapConfig {
-    /// The zones of layout `name`, in the order they are numbered; the user's own layouts win over built-in ones.
-    fn zones(&self, name: &str) -> Option<Vec<crate::snap::Zone>> {
-        use crate::snap::{Zone, built_in, in_order};
-        let zones = match self.layouts.get(name) {
-            Some(zones) => zones.iter().filter_map(|(name, place)| Zone::parse(name, place.get_ref()).ok()).collect(),
-            None => built_in(name)?,
-        };
-        Some(in_order(zones))
+    /// The layout `name`; the user's own win over built-in ones.
+    fn zones(&self, name: &str) -> Option<crate::snap::Layout> {
+        use crate::snap::{Layout, Zone};
+        let Some(own) = self.layouts.get(name) else { return Layout::built_in(name) };
+        Some(Layout::own(own.iter().filter_map(|(name, place)| Zone::parse(name, place.get_ref()).ok()).collect()))
     }
 
     /// What the Snap service does; `Config::parse` has checked the names.
@@ -1274,6 +1271,7 @@ pub const TEMPLATE: &str = r##"# mochi.toml: Mochi Shell settings. Saved changes
 # enabled = true
 # drag = true                   # hold Shift while dragging a window to see the zones
 # layout = "halves"             # halves | thirds | quarters | focus | main | one of your own below
+#                               # an upright screen is divided from top to bottom, but for your own
 # gap = 8                       # 0 to 64
 # [snap.screens]                # screen = layout, where it is not the one above; 1 is the main screen (up to 16)
 # 2 = "thirds"
@@ -1782,10 +1780,11 @@ radius = 14
     #[test]
     fn spread_and_snap_options() {
         use crate::events::SpreadSettings;
+        let screen = crate::geometry::Rect::new(0, 0, 1920, 1080);
         let config = Config::default();
         assert_eq!(config.spread.settings(), SpreadSettings { win_tab: true, all_desktops: true });
         assert!(!config.spread.move_windows, "undocumented interfaces are asked for");
-        assert_eq!(config.snap.settings().zones.len(), 2);
+        assert_eq!(config.snap.settings().zones.on(screen).len(), 2);
         assert!(config.shortcut_active("snap.left") && config.shortcut_active("spread.open"));
 
         let config = Config::parse(concat!(
@@ -1796,9 +1795,9 @@ radius = 14
         .unwrap();
         assert_eq!(config.spread.settings(), SpreadSettings::default());
         let settings = config.snap.settings();
-        let names: Vec<&str> = settings.zones.iter().map(|zone| zone.name.as_str()).collect();
+        let names: Vec<&str> = settings.zones.on(screen).iter().map(|zone| zone.name.as_str()).collect();
         assert_eq!(names, ["editor", "terminal"], "numbered from the left, not by name");
-        assert_eq!((settings.screens[0].0, settings.screens[0].1.len()), (2, 3));
+        assert_eq!((settings.screens[0].0, settings.screens[0].1.on(screen).len()), (2, 3));
 
         for (text, line, message) in [
             ("[spread]\ndesktops = \"mine\"\n", 2, "all or current"),

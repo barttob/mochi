@@ -177,15 +177,15 @@ impl Run {
         self.tell();
     }
 
-    /// The zones of screen `index` (0 is the main one).
-    fn zones(&self, index: usize) -> &[Zone] {
+    /// The zones of screen `index` (0 is the main one), which is `monitor`.
+    fn zones(&self, index: usize, monitor: &Monitor) -> &[Zone] {
         let own = self.settings.screens.iter().find(|(number, _)| *number == index + 1);
-        own.map_or(&self.settings.zones, |(_, zones)| zones)
+        own.map_or(&self.settings.zones, |(_, layout)| layout).on(monitor.rect)
     }
 
     fn rects(&self, index: usize, monitor: &Monitor) -> Vec<Rect> {
         let gap = (f32::from(self.settings.gap) * monitor.scale()).round() as i32;
-        self.zones(index).iter().map(|zone| zone.rect(monitor.work, gap)).collect()
+        self.zones(index, monitor).iter().map(|zone| zone.rect(monitor.work, gap)).collect()
     }
 
     /// Puts a window at `rect`, now and once more when it has settled.
@@ -236,7 +236,8 @@ impl Run {
                 Some((here, next))
             }
             SnapMove::Zone(name) => {
-                let named = self.zones(here).iter().position(|zone| zone.name.eq_ignore_ascii_case(name.trim()));
+                let zones = self.zones(here, &screens[here]);
+                let named = zones.iter().position(|zone| zone.name.eq_ignore_ascii_case(name.trim()));
                 let numbered = || name.trim().parse::<usize>().ok()?.checked_sub(1);
                 let zone = named.or_else(numbered).filter(|zone| *zone < rects[here].len());
                 if zone.is_none() {
@@ -291,7 +292,7 @@ impl Run {
         let index = monitors::all().iter().position(|other| other.name == screen.name)?;
         let rects = self.rects(index, &screen);
         let active = snap::at(&rects, x, y);
-        let names = self.zones(index).iter().map(|zone| zone.name.clone());
+        let names = self.zones(index, &screen).iter().map(|zone| zone.name.clone());
         Some(SnapNews::Show {
             work: screen.work,
             zones: rects.into_iter().zip(names).collect(),

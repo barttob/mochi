@@ -351,8 +351,12 @@ direction, then on to the next screen. Mochi moves a window only when you ask.
 | `layout` | `"halves"` | `halves`, `thirds`, `quarters`, `focus` (a wide middle), `main` (one large, two small), or one of your own |
 | `gap` | `8` | 0 to 64 DIPs between and around zones |
 
+On an upright screen, one higher than it is wide, `halves`, `thirds`, `focus` and `main` divide the height instead of
+the width: `halves` are `top` and `bottom` there, not `left` and `right`. Zone numbers work on both.
+
 `[snap.screens]` gives a screen its own layout, by number; 1 is the main screen. `[snap.layouts.<name>]` is a layout of
-your own: a name for each zone and its place, `x y width height` in percent of the screen without the Bar.
+your own: a name for each zone and its place, `x y width height` in percent of the screen without the Bar. Your own
+layouts are the same on every screen.
 
 ```toml
 [snap]

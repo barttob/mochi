@@ -350,7 +350,13 @@ pub const SPREAD: &[Field] = &[
 pub const SNAP: &[Field] = &[
     field("enabled", "Snap", "Zones for windows, and saved sets of windows", Kind::Switch, "true"),
     field("drag", "Zones while dragging", "Hold Shift while you drag a window", Kind::Switch, "true"),
-    field("layout", "Zones", "", Kind::Choose(Source::SnapLayout), "\"halves\""),
+    field(
+        "layout",
+        "Zones",
+        "Side by side, or one above the other on an upright screen",
+        Kind::Choose(Source::SnapLayout),
+        "\"halves\"",
+    ),
     field("gap", "Gap", "Between the zones and around them", number(0.0, 64.0, 2.0, "px"), "8"),
     field(
         "screens",

@@ -1014,9 +1014,9 @@ pub struct SnapSettings {
     /// Between zones and around them, DIPs.
     pub gap: u16,
     /// The zones of screens that have none of their own.
-    pub zones: Vec<crate::snap::Zone>,
+    pub zones: crate::snap::Layout,
     /// Zones by screen, counted from 1, the main one.
-    pub screens: Vec<(usize, Vec<crate::snap::Zone>)>,
+    pub screens: Vec<(usize, crate::snap::Layout)>,
 }
 
 /// Where to move the window in front.

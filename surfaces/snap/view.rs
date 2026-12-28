@@ -34,7 +34,7 @@ pub fn samples(width: f32, height: f32, theme: &Theme) -> Vec<(&'static str, Vec
         let config = SnapConfig { layout: toml_text(layout), ..SnapConfig::default() };
         let settings = config.settings();
         let mut ops = Vec::new();
-        for (i, zone) in settings.zones.iter().enumerate() {
+        for (i, zone) in settings.zones.on(work).iter().enumerate() {
             let r = zone.rect(work, i32::from(settings.gap));
             let rect = RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32);
             ops.push(DrawOp::Fill { rect, radius: theme.radius, colour: colour(i == 1, theme) });

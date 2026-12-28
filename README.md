@@ -78,7 +78,8 @@ and copies login codes with a click. Crumbs lets you choose which tray icons sta
 ### Flip and Snap
 
 Flip lists windows across screens and virtual desktops as a grid with live previews, a strip, a list or icons. Snap
-offers halves, thirds, quarters, two wider layouts or zones of your own, set per screen.
+offers halves, thirds, quarters, two wider layouts or zones of your own, set per screen. An upright screen is divided
+from top to bottom.
 
 <img src="docs/screenshots/windows.png" alt="Flip's list layout, beside Snap's zones with one chosen" width="100%">
 
