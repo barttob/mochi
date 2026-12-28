@@ -80,7 +80,11 @@ impl Icons {
                 self.live[at].version = message.version.unwrap_or_default();
                 (false, false)
             }
-            (IconAction::Add | IconAction::Modify, Some(at)) => (self.apply(at, &mut message, now, false), false),
+            // Apps add their icons again when asked to; that is no change of theirs.
+            (IconAction::Add | IconAction::Modify, Some(at)) => {
+                let again = message.action == IconAction::Add;
+                (self.apply(at, &mut message, now, again), false)
+            }
             // A change to an icon added while Explorer's taskbar was first is as good as adding it.
             (IconAction::Add | IconAction::Modify, None)
                 if message.action == IconAction::Add || message.icon_source.is_some() =>
@@ -120,8 +124,9 @@ impl Icons {
         }
     }
 
-    /// Applies an add or modify to a known icon; true when what the Bar shows changed.
-    fn apply(&mut self, at: usize, message: &mut IconMessage, now: Instant, new: bool) -> bool {
+    /// Applies an add or modify to a known icon; true when what the Bar shows changed. One that is `added` does not
+    /// count as recent.
+    fn apply(&mut self, at: usize, message: &mut IconMessage, now: Instant, added: bool) -> bool {
         let live = &mut self.live[at];
         let was_hidden = live.hidden;
         let mut shown = false;
@@ -158,7 +163,7 @@ impl Icons {
             live.tip = tip;
             changed = true;
         }
-        if changed && !new {
+        if changed && !added {
             live.changed = Some(now);
         }
         shown |= changed;
@@ -316,6 +321,8 @@ mod tests {
         assert!(state.icons[1].recent);
         assert_eq!(next, Some(later + RECENT));
         assert!(!icons.state(&saved, later + RECENT).0.icons[1].recent);
+        icons.receive(add(2, 1, "Two again"), &mut saved, later, &resolve);
+        assert!(!icons.state(&saved, later).0.icons[0].recent, "added again is not a change");
 
         assert_eq!(
             icons.receive(IconMessage::new(IconAction::Delete, 2, 1), &mut saved, later, &resolve),

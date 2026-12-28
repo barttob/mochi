@@ -196,6 +196,35 @@ pub(crate) fn parse(data: &[u8]) -> Option<IconMessage> {
     })
 }
 
+/// How much of the record behind a button of Explorer's classic tray is read.
+pub(crate) const RECORD: usize = 1108;
+
+/// The message that adds the icon a button of Explorer's classic tray stands for. None when it names no window.
+///
+/// The record holds what the app gave: its window, id and callback, the version, the icon, the tip and the GUID.
+pub(crate) fn from_record(data: &[u8; RECORD]) -> Option<IconMessage> {
+    const TIP: usize = 568;
+    const GUID: usize = 1092;
+    let at = |offset: usize| u32::from_le_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]);
+    let owner = at(0) as i32 as isize;
+    if owner == 0 {
+        return None;
+    }
+    let icon = at(24) as i32 as isize;
+    let guid = &data[GUID..GUID + 16];
+    Some(IconMessage {
+        guid: guid.iter().any(|&b| b != 0).then(|| guid_text(guid)),
+        callback: Some(at(12)),
+        version: Some(at(20)),
+        tip: Some(utf16z(&data[TIP..TIP + TIP_CHARS * 2])),
+        // Not in the record. Without it a version 4 icon would have no tooltip until its app changes it.
+        show_tip: true,
+        icon_source: Some(icon),
+        icon: Some((icon != 0).then_some(IconRef::borrowed(icon))),
+        ..IconMessage::new(IconAction::Add, owner, at(8))
+    })
+}
+
 /// UTF-16 little-endian bytes up to the first NUL.
 fn utf16z(bytes: &[u8]) -> String {
     let units = bytes.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).take_while(|&c| c != 0);

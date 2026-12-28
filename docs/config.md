@@ -1222,8 +1222,9 @@ last: `tray.click <left|right|middle|double|key>`, `tray.hover <on|off>`, `tray.
 
 Mochi receives the icons by posing as the taskbar to the apps and passes everything on to Windows' tray, so icons
 come back after Explorer restarts and nothing is lost when Mochi stops. Limits: icons of programs running as
-administrator may not answer clicks. Rules and order are kept in `%LOCALAPPDATA%\MochiShell`. Nothing is sent
-online.
+administrator may not answer clicks. A few programs show their icon only once: with Windows 11's own taskbar, one of
+those started before Mochi is missing until it changes its icon or starts again; with the classic taskbar
+(ExplorerPatcher), Mochi finds it. Rules and order are kept in `%LOCALAPPDATA%\MochiShell`. Nothing is sent online.
 
 ### launcher
 

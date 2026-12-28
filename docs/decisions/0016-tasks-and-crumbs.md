@@ -8,8 +8,13 @@
     the `TaskbandHWND` property pointing at a child window of its own.
   - It forwards every message to Explorer's taskbar, so Windows' tray and taskbar stay complete and nothing is lost
     when Mochi stops.
-  - It raises itself again after `TaskbarCreated`, after a change of the window in front, and once a second while
-    Explorer's taskbar exists.
+  - It raises itself again after `TaskbarCreated`, after a change of the window in front or of the order of top
+    windows (`EVENT_OBJECT_REORDER` of the desktop), and once a second while Explorer's taskbar exists.
+  - It asks apps for their icons with `TaskbarCreated` when it is made and when a holder joins later. Icons that still
+    are only Explorer's are read from the toolbars of the classic tray (`classic_tray`), where a taskbar has them
+    (ExplorerPatcher's does): at once, after 20 s and 60 s, and half a second after Mochi's window had to be raised.
+    Without those toolbars, apps are asked again after 20 s and 60 s, as those still starting at sign-in miss the
+    first time.
   - The Bars' own `SHAppBarMessage` calls reach it too. Windows puts their rectangle in memory shared with the taskbar's
     process, which is then Mochi itself, so Explorer would get a pointer it cannot read, answer that all is well and keep
     no space. Those calls get a block of Explorer's own, and its answer is copied back (`own_app_bar`).
@@ -40,8 +45,9 @@
 
 - **Hooking into Explorer** (DLL injection, as ExplorerPatcher and others do): breaks with Windows updates, and
   Mochi would crash with Explorer.
-- **Reading Explorer's tray** through UI Automation or `TB_GETBUTTON` on its toolbar: Windows 11's tray is XAML,
-  gives no icon handles, and cannot post the app's own callback message.
+- **Reading Explorer's tray** instead of posing as the taskbar, through UI Automation or `TB_GETBUTTON` on its
+  toolbar: Windows 11's tray is XAML, gives no icon handles, and cannot post the app's own callback message. The
+  classic tray's toolbars are read only for icons missed.
 - **Replacing Explorer as the shell** (the `Shell` registry value): too much to rebuild (desktop, file dialogs'
   hosts), and no way back without a sign-out.
 - **Store apps' badges** through `BadgeNotification`: needs package identity (see Pings), so for now only
@@ -49,9 +55,10 @@
 
 ## Limits
 
-- Messages apps send while Explorer's taskbar is briefly first in Z order (right after it is clicked, until the
-  next check raises Mochi's window) reach only Explorer; a later change of the icon recovers it.
-- Apps that do not add their icons again on `TaskbarCreated` are missing until they change their icon. Mochi refuses
+- Messages apps send while Explorer's taskbar is briefly first in Z order (right after it is raised, until Mochi's
+  window is) reach only Explorer; without a classic tray to read, a later change of the icon recovers it.
+- Without a classic tray to read, apps that do not add their icons again on `TaskbarCreated` (NVIDIA's, Focusrite's,
+  Proton VPN's, Windows' Bluetooth icon) are missing until they change their icon. Mochi refuses
   that change, as Windows refuses one for an icon it does not have, so the app adds the icon again with its callback
   message and version; without those, clicks reached nothing. Explorer's own volume icon changes without ever adding
   itself again, so it does not answer clicks.

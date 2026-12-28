@@ -6,6 +6,7 @@ pub mod audio;
 pub mod bluetooth;
 pub mod camera;
 pub mod capture;
+mod classic_tray;
 pub mod clipboard;
 pub mod colours;
 mod com;

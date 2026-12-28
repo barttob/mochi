@@ -9,7 +9,9 @@
 //! window is topmost and raised again whenever Explorer's gets above it (after `TaskbarCreated`, a change of the
 //! window in front, and once a second while Explorer's taskbar exists). Messages sent while Explorer's was briefly
 //! first reach only Explorer. A change to an icon Mochi never saw added is refused, as Windows does, so its app adds
-//! it again with what clicks need (callback message, version).
+//! it again with what clicks need (callback message, version). Icons missed for good, because their app adds them only
+//! once, are read from Explorer's tray where it can be read (`classic_tray`); elsewhere apps are asked again while
+//! the desktop starts, as those still starting miss the first time.
 //!
 //! `ITaskbarList3` reads the `TaskbandHWND` property of that window to find where to send button updates; Mochi's
 //! points at a child window of its own. Mochi's window carries the `MochiTaskband` property so every Mochi process
@@ -20,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use mochi_core::events::{IconRef, ProgressState};
 use windows::Win32::Foundation::{HANDLE, HMODULE, HWND, LPARAM, LRESULT, WPARAM};
@@ -32,17 +35,17 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    EVENT_SYSTEM_FOREGROUND, FindWindowExW, FindWindowW, GetMessageW, GetPropW, GetWindowThreadProcessId,
-    HWND_BROADCAST, HWND_TOPMOST, IsWindow, KillTimer, MSG, MSGFLT_ALLOW, PostMessageW, RegisterClassExW,
-    RegisterWindowMessageW, RemovePropW, SMTO_ABORTIFHUNG, SMTO_BLOCK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SendMessageTimeoutW, SendNotifyMessageW, SetPropW, SetTimer, SetWindowPos, TranslateMessage, WINEVENT_OUTOFCONTEXT,
-    WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_QUIT, WM_TIMER, WM_USER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, FindWindowExW, FindWindowW, GetDesktopWindow, GetMessageW, GetPropW,
+    GetWindowThreadProcessId, HWND_BROADCAST, HWND_TOPMOST, IsWindow, KillTimer, MSG, MSGFLT_ALLOW, PostMessageW,
+    PostThreadMessageW, RegisterClassExW, RegisterWindowMessageW, RemovePropW, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW, SetPropW, SetTimer, SetWindowPos,
+    TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_QUIT, WM_TIMER, WM_USER,
+    WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
 use crate::tray::IconAction;
-use crate::{icons, tray, window};
+use crate::{classic_tray, icons, tray, window};
 
 /// What apps sent to the taskbar.
 #[derive(Debug)]
@@ -91,6 +94,16 @@ const REGISTERED: u32 = 0xC000;
 
 const KEEP_TIMER: usize = 1;
 const KEEP_MS: u32 = 1000;
+/// Reads Explorer's tray once it has taken what came while its window was first.
+const CATCH_UP_TIMER: usize = 2;
+const CATCH_UP_MS: u32 = 500;
+/// Looks for missing icons while the desktop starts: after each of these times.
+const SETTLE_TIMER: usize = 3;
+const SETTLE_MS: [u32; 2] = [20_000, 40_000];
+/// Two programs that both want to be first must not raise themselves in turn without a pause.
+const RAISE_PAUSE: Duration = Duration::from_millis(100);
+/// Posted to the taskband thread when a holder joins it later, having seen none of the icons.
+const JOINED: u32 = WM_APP;
 /// How long Explorer may take to answer what is passed on to it.
 const FORWARD_MS: u32 = 1000;
 
@@ -164,7 +177,9 @@ impl Taskband {
         lock(&HOLDERS).push((id, Arc::new(news)));
         // The new holder has seen none of the icons, so their next change must bring them whole.
         lock(&KNOWN).clear();
-        if hub.enabled && hub.band.is_none() {
+        if let Some(band) = &hub.band {
+            let _ = unsafe { PostThreadMessageW(band.thread_id, JOINED, WPARAM(0), LPARAM(0)) };
+        } else if hub.enabled {
             match Band::start() {
                 Ok(band) => hub.band = Some(band),
                 Err(error) => {
@@ -266,6 +281,10 @@ thread_local! {
     /// Set while this thread broadcasts `TaskbarCreated`, so its own window does not take it for Explorer's.
     static BROADCASTING: Cell<bool> = const { Cell::new(false) };
     static KEEPING: Cell<bool> = const { Cell::new(false) };
+    /// When Mochi's window was last raised.
+    static RAISED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// How many of `SETTLE_MS` have passed.
+    static SETTLED: Cell<usize> = const { Cell::new(0) };
 }
 
 fn run(started: &mpsc::Sender<crate::Result<u32>>) {
@@ -280,24 +299,21 @@ fn run(started: &mpsc::Sender<crate::Result<u32>>) {
             return;
         }
     };
-    let hook = unsafe {
-        SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_FOREGROUND,
-            None,
-            Some(on_foreground),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT,
-        )
-    };
+    let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_REORDER]
+        .map(|event| unsafe { SetWinEventHook(event, event, None, Some(on_order), 0, 0, WINEVENT_OUTOFCONTEXT) });
     keep_on_top();
     let _ = started.send(Ok(window::current_thread_id()));
     broadcast();
+    settle();
 
     let mut msg = MSG::default();
     loop {
         if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+            if msg.hwnd.is_invalid() && msg.message == JOINED {
+                broadcast();
+                settle();
+                continue;
+            }
             unsafe {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -312,12 +328,11 @@ fn run(started: &mpsc::Sender<crate::Result<u32>>) {
         }
     }
 
-    if !hook.is_invalid() {
+    for hook in hooks.into_iter().filter(|hook| !hook.is_invalid()) {
         let _ = unsafe { UnhookWinEvent(hook) };
     }
-    if KEEPING.replace(false) {
-        let _ = unsafe { KillTimer(Some(tray), KEEP_TIMER) };
-    }
+    // Its timers go with the window.
+    KEEPING.set(false);
     let _ = unsafe { RemovePropW(tray, TASKBAND_PROPERTY) };
     let _ = unsafe { RemovePropW(tray, MOCHI_PROPERTY) };
     TRAY.set(HWND::default());
@@ -424,7 +439,7 @@ fn explorer() -> Option<HWND> {
 }
 
 /// Raises Mochi's window when another `Shell_TrayWnd` is first; keeps checking once a second while Explorer's
-/// taskbar exists. True when Mochi's window was not first.
+/// taskbar exists. True when Mochi's window was not first; what apps sent meanwhile is then looked for.
 fn keep_on_top() -> bool {
     let tray = TRAY.get();
     if tray.is_invalid() {
@@ -435,6 +450,8 @@ fn keep_on_top() -> bool {
     if lost {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         let _ = unsafe { SetWindowPos(tray, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
+        RAISED.set(Some(Instant::now()));
+        unsafe { SetTimer(Some(tray), CATCH_UP_TIMER, CATCH_UP_MS, None) };
     }
     let needed = explorer().is_some();
     if needed != KEEPING.get() {
@@ -448,9 +465,56 @@ fn keep_on_top() -> bool {
     lost
 }
 
-unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    // Explorer raises its taskbar when it comes to the front.
+/// Explorer raises its taskbar when it comes to the front, and at other times; the order of top windows is the
+/// desktop's.
+unsafe extern "system" fn on_order(_: HWINEVENTHOOK, event: u32, hwnd: HWND, _: i32, _: i32, _: u32, _: u32) {
+    if event == EVENT_OBJECT_REORDER
+        && (hwnd != unsafe { GetDesktopWindow() } || RAISED.get().is_some_and(|at| at.elapsed() < RAISE_PAUSE))
+    {
+        return;
+    }
     keep_on_top();
+}
+
+/// Looks for missing icons now, and again while the desktop starts.
+fn settle() {
+    SETTLED.set(0);
+    unsafe { SetTimer(Some(TRAY.get()), SETTLE_TIMER, SETTLE_MS[0], None) };
+    catch_up();
+}
+
+fn settle_again() {
+    // Where Explorer's tray cannot be read, only the apps know.
+    if !catch_up() {
+        broadcast();
+    }
+    let passed = SETTLED.get() + 1;
+    SETTLED.set(passed);
+    match SETTLE_MS.get(passed) {
+        Some(&ms) => unsafe {
+            SetTimer(Some(TRAY.get()), SETTLE_TIMER, ms, None);
+        },
+        None => {
+            let _ = unsafe { KillTimer(Some(TRAY.get()), SETTLE_TIMER) };
+        }
+    }
+}
+
+/// Hands on the icons Explorer's tray has and Mochi was not sent. False when that tray cannot be read.
+fn catch_up() -> bool {
+    let Some(icons) = explorer().and_then(classic_tray::icons) else { return false };
+    for icon in icons {
+        let known = {
+            let mut known = lock(&KNOWN);
+            let before = known.len();
+            accept(&mut known, &icon);
+            known.len() == before
+        };
+        if !known {
+            fan_out(|| TaskbandNews::Icon(icon.owned_copy()));
+        }
+    }
+    true
 }
 
 /// Hands each holder its own news.
@@ -484,6 +548,15 @@ unsafe extern "system" fn band_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
         }
         if message == WM_TIMER && wparam.0 == KEEP_TIMER {
             keep_on_top();
+            return LRESULT(0);
+        }
+        if message == WM_TIMER && wparam.0 == CATCH_UP_TIMER {
+            let _ = unsafe { KillTimer(Some(tray), CATCH_UP_TIMER) };
+            catch_up();
+            return LRESULT(0);
+        }
+        if message == WM_TIMER && wparam.0 == SETTLE_TIMER {
+            settle_again();
             return LRESULT(0);
         }
         // Explorer's own commands to its taskbar (show the desktop, exit, …) stay Explorer's.
@@ -653,6 +726,7 @@ fn explorer_restarted() {
         broadcast();
     }
     fan_out(|| TaskbandNews::ExplorerRestarted);
+    settle();
 }
 
 /// A desktop of the tests' own, where no other taskbar is. Apps look for the taskbar on their own desktop only; on the
@@ -726,7 +800,6 @@ pub(crate) mod alone {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::Win32::UI::Shell::{ITaskbarList3, TBPF_PAUSED, TaskbarList};
     use windows::Win32::UI::WindowsAndMessaging::{IDI_APPLICATION, LoadIconW, WINDOW_EX_STYLE, WS_OVERLAPPED};
@@ -769,6 +842,25 @@ mod tests {
             assert_eq!(first_tray(), Some(explorer));
             unsafe { DestroyWindow(explorer).unwrap() };
         });
+    }
+
+    thread_local! {
+        /// The `TBBUTTON` data of the stand-in toolbar's buttons.
+        static BUTTONS: std::cell::RefCell<Vec<Vec<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Answers as the toolbar of a classic tray does.
+    unsafe extern "system" fn toolbar_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        BUTTONS.with_borrow(|buttons| match message.wrapping_sub(WM_USER) {
+            24 => LRESULT(buttons.len() as isize),
+            23 => {
+                let button = lparam.0 as *mut u64;
+                // SAFETY: the reader gives a block of a TBBUTTON's 32 bytes; the third 8 are its data.
+                unsafe { button.add(2).write(buttons[wparam.0].as_ptr() as u64) };
+                LRESULT(1)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        })
     }
 
     #[test]
