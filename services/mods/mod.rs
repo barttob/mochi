@@ -282,8 +282,8 @@ impl Keeper {
                     }
                 }
                 Err(status) => {
-                    self.show(status);
-                    self.wait_for_change(None, None)
+                    self.show(status.clone());
+                    self.wait_for_change(Err(&status), None)
                 }
             };
             if !go_on {
@@ -325,9 +325,9 @@ impl Keeper {
     }
 
     /// Waits until the files change or the user starts it, or until `deadline`; false when nothing needs it any more.
-    /// `before` are the terms agreed to when it was last decided whether it may run. Reading them here instead would
-    /// miss an answer given since, whose note would then seem to change nothing.
-    fn wait_for_change(&mut self, before: Option<&Terms>, deadline: Option<Instant>) -> bool {
+    /// `before` is what was last decided: the terms it may run under, or why it may not. Reading that here instead
+    /// would miss an answer given since, whose note would then seem to change nothing.
+    fn wait_for_change(&mut self, before: Result<&Terms, &Status>, deadline: Option<Instant>) -> bool {
         loop {
             let wake = match deadline {
                 Some(deadline) => self.inbox.wait_until(deadline),
@@ -342,7 +342,7 @@ impl Keeper {
                     return true;
                 }
                 Wake::Message(Note::Files) => {
-                    if files::terms(&self.setup.mods, &self.setup.state, &self.name).as_ref() != before {
+                    if self.allowed().as_ref().map(|manifest| &manifest.terms) != before {
                         self.broke.clear();
                         return true;
                     }
@@ -362,12 +362,12 @@ impl Keeper {
         match self.setup.limits.pauses.get(self.broke.len() - 1).copied() {
             Some(pause) => {
                 self.show(Status::Again(why));
-                self.wait_for_change(Some(terms), Some(now + pause))
+                self.wait_for_change(Ok(terms), Some(now + pause))
             }
             None => {
                 self.note("it stays off until you start it again");
                 self.show(Status::Off(why));
-                self.wait_for_change(Some(terms), None)
+                self.wait_for_change(Ok(terms), None)
             }
         }
     }
