@@ -30,7 +30,8 @@ fn stand_in() {
     };
     let look = |text: &str| say(&format!(r#"{{"type":"look","closed":{}}}"#, json::string(text)));
     say("");
-    eprintln!("a note from {how}");
+    // In one piece: `eprintln!` writes several, and Mochi's own notes in the log may come between them.
+    std::io::stderr().write_all(format!("a note from {how}\n").as_bytes()).unwrap();
     if how == "never ready" {
         std::thread::sleep(Duration::from_secs(60));
     }

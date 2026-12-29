@@ -268,19 +268,22 @@ impl Keeper {
         }
         loop {
             let go_on = match self.allowed() {
-                Ok(manifest) => match self.serve(manifest) {
-                    End::Stop => false,
-                    End::Again { by_user } => {
-                        if by_user {
-                            self.broke.clear();
+                Ok(manifest) => {
+                    let terms = manifest.terms.clone();
+                    match self.serve(manifest) {
+                        End::Stop => false,
+                        End::Again { by_user } => {
+                            if by_user {
+                                self.broke.clear();
+                            }
+                            true
                         }
-                        true
+                        End::Broke(why) => self.pause(why, &terms),
                     }
-                    End::Broke(why) => self.pause(why),
-                },
+                }
                 Err(status) => {
                     self.show(status);
-                    self.wait_for_change(None)
+                    self.wait_for_change(None, None)
                 }
             };
             if !go_on {
@@ -322,8 +325,9 @@ impl Keeper {
     }
 
     /// Waits until the files change or the user starts it, or until `deadline`; false when nothing needs it any more.
-    fn wait_for_change(&mut self, deadline: Option<Instant>) -> bool {
-        let before = files::terms(&self.setup.mods, &self.setup.state, &self.name);
+    /// `before` are the terms agreed to when it was last decided whether it may run. Reading them here instead would
+    /// miss an answer given since, whose note would then seem to change nothing.
+    fn wait_for_change(&mut self, before: Option<&Terms>, deadline: Option<Instant>) -> bool {
         loop {
             let wake = match deadline {
                 Some(deadline) => self.inbox.wait_until(deadline),
@@ -338,7 +342,7 @@ impl Keeper {
                     return true;
                 }
                 Wake::Message(Note::Files) => {
-                    if files::terms(&self.setup.mods, &self.setup.state, &self.name) != before {
+                    if files::terms(&self.setup.mods, &self.setup.state, &self.name).as_ref() != before {
                         self.broke.clear();
                         return true;
                     }
@@ -348,8 +352,8 @@ impl Keeper {
         }
     }
 
-    /// The Mod broke: waits before the next start, or for the user when it broke too often.
-    fn pause(&mut self, why: String) -> bool {
+    /// The Mod broke while it ran under `terms`: waits before the next start, or for the user when it broke too often.
+    fn pause(&mut self, why: String, terms: &Terms) -> bool {
         self.note(&format!("stopped: {why}"));
         eprintln!("mochi: the Mod {} ({}) stopped: {why}", self.name, self.state.bit);
         let now = Instant::now();
@@ -358,12 +362,12 @@ impl Keeper {
         match self.setup.limits.pauses.get(self.broke.len() - 1).copied() {
             Some(pause) => {
                 self.show(Status::Again(why));
-                self.wait_for_change(Some(now + pause))
+                self.wait_for_change(Some(terms), Some(now + pause))
             }
             None => {
                 self.note("it stays off until you start it again");
                 self.show(Status::Off(why));
-                self.wait_for_change(None)
+                self.wait_for_change(Some(terms), None)
             }
         }
     }
