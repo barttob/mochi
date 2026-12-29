@@ -179,12 +179,12 @@ mod tests {
         out
     }
 
-    /// Every button's filled flag, by its first text.
-    fn filled(node: &Node) -> Vec<(String, bool)> {
+    /// Whether each button that can be chosen is, by its first text.
+    fn chosen(node: &Node) -> Vec<(String, bool)> {
         let mut out = Vec::new();
         node.visit(&mut |node| {
-            if let Node::Button { content, filled, .. } = node {
-                out.push((content.texts().first().map(|t| t.to_string()).unwrap_or_default(), *filled));
+            if let Node::Button { content, on: Some(on), .. } = node {
+                out.push((content.texts().first().map(|t| t.to_string()).unwrap_or_default(), *on));
             }
         });
         out
@@ -237,15 +237,13 @@ mod tests {
                 Action::command("pocket.delete"),
             ]
         );
-        let filled = filled(&open);
         assert_eq!(
-            filled[..4],
+            chosen(&open)[..4],
             [("Desk".into(), true), ("Trip".into(), false), ("Copy".into(), true), ("Move".into(), false)]
         );
         let moving = with(PocketState { moves: true, current: 1, ..sample() }).open().unwrap();
-        let filled = self::filled(&moving);
         assert_eq!(
-            filled[..4],
+            chosen(&moving)[..4],
             [("Desk".into(), false), ("Trip".into(), true), ("Copy".into(), false), ("Move".into(), true)]
         );
     }

@@ -227,6 +227,8 @@ pub enum Node {
         command: String,
         label: String,
         width: f32,
+        /// The colour of the filled part: `Normal` takes the accent, `Muted` is for what is off.
+        tone: Tone,
     },
     /// A one-line text field. Typing runs `on_change` with the whole new text as argument, after one of its own if it
     /// has one (`notes.write 3`); Enter runs `on_submit`
@@ -426,7 +428,7 @@ impl Node {
             | Node::Submit { content, .. }
             | Node::Drag { content, .. }
             | Node::Item { content, .. } => content.inert(),
-            Node::Slider { value, width, .. } => Node::Progress { value, width, tone: Tone::Normal },
+            Node::Slider { value, width, tone, .. } => Node::Progress { value, width, tone },
             Node::Switch { on, .. } => Node::text(if on { "On" } else { "Off" }).into(),
             Node::Input { value, placeholder, width, .. } | Node::Area { value, placeholder, width, .. } => {
                 let empty = value.is_empty();

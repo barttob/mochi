@@ -58,13 +58,17 @@ pub fn open(id: &str, name: &str, state: &PocketState, page: &crate::pages::Page
     let mode = |moves: bool, text: &str| {
         let arg = if moves { "move" } else { "copy" };
         let action = Action::Command(Invocation::with_arg("pocket.mode", arg));
-        Node::Button {
-            content: Box::new(lane(56.0, Node::text(text).bold().into(), Align::Centre)),
+        let chosen = state.moves == moves;
+        let text = Node::text(text).bold().tone(if chosen { Tone::Normal } else { Tone::Muted });
+        let button = Node::Button {
+            content: Box::new(lane(56.0, text.into(), Align::Centre)),
             label: format!("Drag files out to {arg}"),
             action,
-            filled: state.moves == moves,
-            on: Some(state.moves == moves),
-        }
+            filled: false,
+            on: Some(chosen),
+        };
+        // Raised and not blue: the pocket shown is what is chosen here.
+        if chosen { Node::raised(button) } else { button }
     };
     let switch = Node::segments(Node::Row { children: vec![mode(false, "Copy"), mode(true, "Move")], gap: Some(4.0) });
     let mode_label = Node::row([
@@ -72,8 +76,10 @@ pub fn open(id: &str, name: &str, state: &PocketState, page: &crate::pages::Page
         Node::text("Drag files out").bold().into(),
     ]);
     let drag_mode = Node::Wrap { children: vec![lane(218.0, mode_label, Align::Start), switch], gap: Some(8.0) };
+    // The main action only while there is nothing else to do.
+    let empty = state.items.is_empty();
     let mut actions =
-        vec![labelled(glyph::PASTE, "Paste", "Paste into the pocket", Action::command("pocket.paste"), true)];
+        vec![labelled(glyph::PASTE, "Paste", "Paste into the pocket", Action::command("pocket.paste"), empty)];
     let files = logic::present_files(&state.items);
     // Also with one file: it is the keyboard's way to put files on the clipboard.
     if !files.is_empty() {
@@ -86,7 +92,7 @@ pub fn open(id: &str, name: &str, state: &PocketState, page: &crate::pages::Page
         let all = labelled(glyph::COPY, "All files", "Drag or copy all files", Action::command("pocket.copy"), false);
         actions.push(all.draggable(drag));
     }
-    if !state.items.is_empty() {
+    if !empty {
         actions.push(Node::button(
             Node::text("Clear").tone(Tone::Muted).into(),
             "Take everything out",

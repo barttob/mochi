@@ -260,6 +260,7 @@ fn track(state: &MediaState, position: Option<u64>, moving: bool) -> Node {
             label: "Position".into(),
             width: LINE,
             duration_ms: Some(duration),
+            tone: Tone::Normal,
         };
         children.push(accented(state, slider));
         let elapsed = mochi_ui::controls::clock(position.unwrap_or(0).min(duration));

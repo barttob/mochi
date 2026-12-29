@@ -206,8 +206,8 @@ fn volume(level: VolumeLevel, command: &str, label: &str, width: f32) -> Node {
 }
 
 fn meter(value: f32, command: String, label: String, width: f32, muted: bool) -> Node {
-    let slider = Node::Slider { value, command, label, width: width - READOUT - ROW_GAP, duration_ms: None };
     let tone = if muted { Tone::Muted } else { Tone::Normal };
+    let slider = Node::Slider { value, command, label, width: width - READOUT - ROW_GAP, duration_ms: None, tone };
     let text = Node::text(format!("{}%", (100.0 * value).round())).tone(tone).bold().max_width(READOUT);
     row([slider, boxed(READOUT, 0.0, text.into())], ROW_GAP)
 }
@@ -264,8 +264,9 @@ fn footer() -> Node {
     let children = SESSION
         .iter()
         .map(|&(g, label, command)| {
+            let tone = if g == glyph::POWER { Tone::Danger } else { Tone::Normal };
             let face = Node::Column {
-                children: vec![Node::icon(g), caption(label, Tone::Normal)],
+                children: vec![Node::icon_sized(g, TextSize::Body, tone), caption(label, Tone::Normal)],
                 gap: Some(4.0),
                 align: Align::Centre,
             };

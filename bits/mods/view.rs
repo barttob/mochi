@@ -110,6 +110,7 @@ impl Turner<'_> {
                         command: control(self.bit, "set", id),
                         label: label.clone(),
                         width: *width,
+                        tone: mochi_ui::Tone::Normal,
                     },
                     Node::text(format!("{}%", (100.0 * value).round())).tone(mochi_ui::Tone::Muted).into(),
                 ])

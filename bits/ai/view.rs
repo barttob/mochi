@@ -27,6 +27,8 @@ pub fn closed([codex, claude]: [Shown; 2], period: Period) -> Node {
 }
 
 const WIDTH: f32 = 324.0;
+/// A card's mark and name; its buttons have the rest of the line.
+const TITLE: f32 = 132.0;
 
 fn meter(label: &str, reading: Option<Reading>) -> Node {
     let title = lane(76.0, Node::text(label).bold().into(), Align::Start);
@@ -73,7 +75,8 @@ fn status_line(status: ClaudeStatusLine) -> Node {
 
 fn card(mark: Mark, sub: Shown, codex: bool) -> Node {
     use AiConnection::*;
-    let mut header = vec![lane(128.0, Node::Mark { mark, size: TextSize::Subtitle }, Align::Start)];
+    let name = Node::text(if codex { "Codex" } else { "Claude Code" }).size(TextSize::Subtitle).heading().into();
+    let mut header = Vec::with_capacity(2);
     match sub.connection {
         SigningIn => {}
         _ if sub.online || sub.connection == Refreshing => {
@@ -92,7 +95,12 @@ fn card(mark: Mark, sub: Shown, codex: bool) -> Node {
             header.push(button("Auto refresh", "Check Claude usage every minute", "ai.claude.connect"));
         }
     }
-    let mut children = vec![Node::row(header)];
+    let title = Node::row([Node::Mark { mark, size: TextSize::Subtitle }, name]);
+    let buttons = Node::Row { children: header, gap: Some(2.0) };
+    let mut children = vec![Node::Row {
+        children: vec![lane(TITLE, title, Align::Start), lane(WIDTH - TITLE, buttons, Align::End)],
+        gap: Some(0.0),
+    }];
     let empty = sub.short.is_none() && sub.week.is_none();
     let status = match sub.connection {
         Local if empty && codex => "Sign in or use the current Codex account.",

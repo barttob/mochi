@@ -374,6 +374,7 @@ mod tests {
         let slider = Look::Slider {
             value: 0.254,
             duration_ms: None,
+            tone: crate::Tone::Normal,
             command: "audio.app 7".into(),
             label: "Spotify".into(),
             width: 200.0,

@@ -28,6 +28,9 @@ main buttons, icons and progress alike. Home and the media tab are the first to 
   clocks are a row each, with one blue button in all instead of three. A time too wide for its ring gets smaller.
   During a focus session the timer's row has the usual lengths, and no field for others. A ring in the middle of the
   card was turned down: it made the panel taller than before, where this one is shorter.
+- **What is off is not blue.** The slider of a muted app, speaker or microphone is grey (`tone` of `Node::Slider`), and
+  stays so while it is dragged.
+- **Pocket has one blue thing**, the pocket shown. Copy or Move is raised, and Paste is blue only in an empty pocket.
 - **`Tone::Success` and `Tone::Danger`**: a to-do that is done; closing a window and shutting down, which were warnings.
 - **The output devices are one row** until clicked, since most openings of the tab are not about them.
 - **Cards show what they hold.** To-do's first three can be ticked off on Home (`Glance::Tall`, a tile when there are six

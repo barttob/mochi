@@ -615,6 +615,7 @@ pub fn keeps_open(action: &Action) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Tone;
 
     #[test]
     fn hovering_shows_on_plain_and_on_filled_buttons() {
@@ -673,6 +674,7 @@ mod tests {
             label: "Position".into(),
             width: 100.0,
             duration_ms: Some(1000),
+            tone: Tone::Normal,
         });
         let mut ops = draw(&slider, None, None, None, (3.0, 4.0), 5.0, &theme);
         let before = ops.clone();
@@ -722,6 +724,28 @@ mod tests {
         let after = laid(&["network.wifi on", "clipboard.copy 4"]);
         assert_eq!(remap_focus(&before, &after, Some(0)), Some(0));
         assert_eq!(remap_focus(&before, &after, Some(1)), None);
+    }
+
+    #[test]
+    fn a_muted_slider_stays_grey_while_dragged() {
+        use crate::{Node, layout, layout::tests::FixedMeasure};
+        let theme = Theme::default();
+        let slider = Node::Slider {
+            value: 0.8,
+            command: "audio.app_volume 7".into(),
+            label: "Volume".into(),
+            width: 100.0,
+            duration_ms: None,
+            tone: Tone::Muted,
+        };
+        let laid = layout(&slider, 200.0, &theme, &FixedMeasure);
+        let blue = |ops: &[DrawOp]| {
+            ops.iter().any(|op| matches!(op, DrawOp::Fill { colour, .. } if *colour == theme.palette.accent))
+        };
+        assert!(!blue(&laid.ops));
+        let mut ops = laid.ops.clone();
+        SliderDrag::begin(&laid, 0, 30.0).unwrap().preview(&laid, &mut ops, (0.0, 0.0), &theme);
+        assert!(ops != laid.ops && !blue(&ops));
     }
 
     #[test]
@@ -831,6 +855,7 @@ mod tests {
                 width: 114.0,
                 value,
                 duration_ms,
+                tone: Tone::Normal,
             };
             layout(&Node::column([slider, Node::text("0:00").into()]), 200.0, &theme, &FixedMeasure)
         };

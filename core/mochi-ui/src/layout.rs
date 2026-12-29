@@ -248,12 +248,13 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let hits = vec![Hit { rect, target, label: label.clone(), on: Some(*on), drag: None, quiet: None }];
             Laid { width: rect.w, height: rect.h, ops, hits }
         }
-        Node::Slider { value, command, label, width, duration_ms } => {
+        Node::Slider { value, command, label, width, duration_ms, tone } => {
             let width = width.min(max_width);
             let value = value.clamp(0.0, 1.0);
             let thumb = (width / 2.0).min(7.0);
             let track = RectF::new(thumb, SLIDER_HEIGHT / 2.0 - 2.0, (width - 2.0 * thumb).max(0.0), 4.0);
-            let ops = Vec::from(slider_ops(track, thumb, value, &ctx.theme.palette));
+            let palette = Palette { accent: ctx.level_colour(*tone), ..ctx.theme.palette };
+            let ops = Vec::from(slider_ops(track, thumb, value, &palette));
             let rect = RectF::new(0.0, 0.0, width, SLIDER_HEIGHT);
             let target = HitTarget::Slider { track, command: command.clone(), value, duration_ms: *duration_ms };
             Laid {
@@ -951,6 +952,7 @@ pub(crate) mod tests {
             label: "Volume".into(),
             width: 220.0,
             duration_ms: None,
+            tone: Tone::Normal,
         };
         let laid = run(&Node::card(slider), 160.0);
         let hit = laid.hit_at(80.0, laid.height / 2.0).unwrap().1;
@@ -1166,6 +1168,7 @@ pub(crate) mod tests {
             label: "Position".into(),
             width: 200.0,
             duration_ms: Some(120_000),
+            tone: Tone::Normal,
         };
         let laid = run(&node, 500.0);
         let HitTarget::Slider { track, command, value, .. } = &laid.hits[0].target else { panic!("slider hit") };
