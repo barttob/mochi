@@ -16,7 +16,7 @@ pub fn closed(forecast: Option<&Forecast>) -> Node {
     match forecast {
         Some(forecast) => Node::Row {
             children: vec![
-                Node::text(forecast.now.sky.icon()).into(),
+                Node::text(forecast.now.sky.icon()).shaded().into(),
                 Node::text(degrees(forecast.now.temperature)).bold().into(),
             ],
             gap: Some(6.0),
@@ -60,26 +60,24 @@ pub fn open(place: &str, forecast: &Forecast, wind: &str, problem: Option<&str>,
 
 fn now(place: &str, forecast: &Forecast, wind: &str) -> Node {
     let now = &forecast.now;
-    let words = INNER - 118.0;
-    let caption =
-        |text: String| -> Node { Node::text(text).size(TextSize::Caption).tone(Tone::Muted).max_width(words).into() };
-    let temperature = Node::Row {
-        children: vec![
-            Node::text(now.sky.icon()).size(TextSize::Title).into(),
-            Node::text(degrees(now.temperature)).size(TextSize::Title).bold().into(),
-        ],
-        gap: Some(8.0),
-    };
-    let mut lines = Vec::with_capacity(3);
+    let words = INNER - 72.0;
+    let mut lines = Vec::with_capacity(4);
     if !place.is_empty() {
-        lines.push(Node::text(place).bold().max_width(words).into());
+        lines.push(Node::text(place).size(TextSize::Subtitle).heading().max_width(words).into());
     }
-    lines.push(Node::text(now.sky.words()).max_width(words).into());
-    lines.push(caption(format!("Feels {} · {} {wind} · {}% humid", degrees(now.feels), now.wind, now.humidity)));
-    let lines = Node::Column { children: lines, gap: Some(2.0), align: Align::Start };
+    lines.push(Node::text(degrees(now.temperature)).size(TextSize::Display).bold().into());
+    let feels = format!("{}, feels like {}", now.sky.words(), degrees(now.feels));
+    lines.push(Node::text(feels).max_width(words).into());
+    let mut details = format!("{} {wind}  ·  {}% humid", now.wind, now.humidity);
+    if let Some(today) = forecast.days.first() {
+        details = format!("Today {} to {}  ·  {details}", degrees(today.low), degrees(today.high));
+    }
+    lines.push(Node::text(details).size(TextSize::Caption).tone(Tone::Muted).max_width(words).into());
+    let lines = Node::Column { children: lines, gap: Some(3.0), align: Align::Start };
+    let sky = Node::text(now.sky.icon()).size(TextSize::Emblem).shaded().into();
     Node::card(Node::Row {
-        children: vec![lane(108.0, temperature, Align::Start), lane(words, lines, Align::Start)],
-        gap: Some(10.0),
+        children: vec![lane(words, lines, Align::Start), lane(INNER - words, sky, Align::End)],
+        gap: Some(0.0),
     })
 }
 
@@ -91,7 +89,7 @@ fn hours(hours: &[Hour], locale: &LocaleNames) -> Node {
         Node::Column {
             children: vec![
                 lane(width, small(render(&time, &hour.at, locale), Tone::Muted), Align::Centre),
-                Node::text(hour.sky.icon()).size(TextSize::Subtitle).into(),
+                Node::text(hour.sky.icon()).size(TextSize::Subtitle).shaded().into(),
                 Node::text(degrees(hour.temperature)).bold().into(),
                 small(rain(hour.rain), Tone::Muted),
             ],
@@ -125,7 +123,7 @@ fn days(days: &[Day], locale: &LocaleNames) -> Node {
         Node::Row {
             children: vec![
                 lane(74.0, if i == 0 { name.bold() } else { name }.into(), Align::Start),
-                lane(30.0, Node::text(day.sky.icon()).into(), Align::Start),
+                lane(30.0, Node::text(day.sky.icon()).shaded().into(), Align::Start),
                 lane(44.0, small, Align::Start),
                 lane(38.0, Node::text(degrees(day.low)).tone(Tone::Muted).into(), Align::End),
                 Node::Spacer(8.0),

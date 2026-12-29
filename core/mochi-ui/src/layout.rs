@@ -27,6 +27,9 @@ const MOST_WORDS: usize = 5;
 /// How long turned text with no `max_width` of its own gets, DIPs.
 const MOST_TURNED: f32 = 280.0;
 
+/// How strong the edge around a pale emoji is on a light panel, out of 255.
+const SHADE: u8 = 44;
+
 struct Ctx<'a> {
     theme: &'a Theme,
     measure: &'a dyn Measure,
@@ -143,7 +146,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
         }
         Node::Ring { value, size, tone, content } => {
             let side = size.min(max_width);
-            let width = (side / 10.0).round().max(2.0);
+            let width = (side / 10.0).round().clamp(2.0, 8.0);
             let ring = DrawOp::Ring {
                 rect: RectF::new(0.0, 0.0, side, side),
                 width,
@@ -152,7 +155,14 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
                 track: ctx.theme.palette.text_muted.with_alpha(70),
             };
             let mut out = Laid { width: side, height: side, ops: vec![ring], hits: Vec::new() };
-            let inner = lay(content, (side - 4.0 * width).max(0.0), ctx);
+            // What is too wide gets smaller: a time must not lose its last digits.
+            let room = (side - 4.0 * width).max(0.0);
+            let mut inner = lay(content, f32::INFINITY, ctx);
+            if inner.width > room {
+                let font_size = ctx.theme.font_size * room / inner.width * 0.97;
+                let theme = Theme { font_size, ..ctx.theme.clone() };
+                inner = lay(content, room, &Ctx { theme: &theme, ..*ctx });
+            }
             let (dx, dy) = ((side - inner.width) / 2.0, (side - inner.height) / 2.0);
             place(&mut out, inner, dx, dy);
             out
@@ -436,8 +446,13 @@ fn lay_text(text: &Text, max_width: f32, ctx: &Ctx) -> Laid {
     let width = natural.ceil().min(max_width).min(text.max_width.unwrap_or(f32::INFINITY));
     let height = height.ceil();
     let rect = RectF::new(0.0, 0.0, width, height);
-    let op = DrawOp::Text { rect, text: text.text.clone(), font, colour: ctx.colour(text.tone), centre: false };
-    Laid { width, height, ops: vec![op], hits: Vec::new() }
+    let mut ops = Vec::with_capacity(1);
+    if text.shaded && ctx.theme.palette.scheme == Scheme::Light {
+        let colour = ctx.theme.palette.text.with_alpha(SHADE);
+        ops.push(DrawOp::Shade { rect, text: text.text.clone(), font: font.clone(), colour });
+    }
+    ops.push(DrawOp::Text { rect, text: text.text.clone(), font, colour: ctx.colour(text.tone), centre: false });
+    Laid { width, height, ops, hits: Vec::new() }
 }
 
 /// Text of `natural` size that is wider than `max_width`, for a high and narrow place.
@@ -779,6 +794,39 @@ pub(crate) mod tests {
             assert!(laid.ops.iter().any(|op| matches!(op, DrawOp::Bars { moving, .. } if *moving == motion)));
         }
         assert_eq!(soft(Rgba::rgb(0, 0, 0), Scheme::Dark), Rgba::rgb(0, 0, 0));
+    }
+
+    #[test]
+    fn a_time_too_wide_for_its_ring_gets_smaller_instead_of_cut() {
+        let ring = |time: &str| Node::Ring {
+            value: 0.5,
+            size: 128.0,
+            tone: Tone::Normal,
+            content: Box::new(Node::text(time).size(TextSize::Display).into()),
+        };
+        let size = |time: &str| {
+            let laid = run(&ring(time), 300.0);
+            let DrawOp::Text { rect, font, .. } = &laid.ops[1] else { panic!("{:?}", laid.ops[1]) };
+            assert!(rect.w <= 96.0 && rect.x >= 16.0, "{time}: {rect:?}");
+            let natural = FixedMeasure.text(time, font).0;
+            assert!(natural <= rect.w, "{time} is {natural} wide in {rect:?}");
+            font.size
+        };
+        assert!(size("1:04:32") < size("4:32"));
+        size("100:04:32");
+    }
+
+    #[test]
+    fn only_a_light_panel_shades_a_pale_emoji() {
+        let laid = |scheme| {
+            let palette = mochi_glaze::Palette::new(scheme, Rgba::rgb(0, 100, 200));
+            let theme = Theme { palette, ..Theme::default() };
+            layout(&Node::text("\u{2601}\u{FE0F}").shaded().into(), 100.0, &theme, &FixedMeasure)
+        };
+        assert_eq!(laid(Scheme::Dark).ops.len(), 1);
+        let light = laid(Scheme::Light).ops;
+        let [DrawOp::Shade { rect, .. }, DrawOp::Text { rect: over, .. }] = &light[..] else { panic!("{light:?}") };
+        assert_eq!(rect, over);
     }
 
     #[test]

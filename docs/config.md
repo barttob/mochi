@@ -934,7 +934,8 @@ At rest home shows the date and time. It works only in the Blob; on a Bar, use `
 | `rounds` | `4` | 1 to 12: a long break after this many focus sessions |
 
 A timer (presets 1, 5, 10, 25 min, or type `90s`, `5m`, `1h 30m`, `25` = minutes), a stopwatch with laps, and focus
-sessions. The focus card shows the current round and how much time remains in each focus or break phase.
+sessions. Open, a ring shows the time left of the timer, or of the focus session or break when no timer is set; the
+others are a row each. While a focus session has the ring, a timer starts with a preset (or `start`) only.
 Commands: `bit.<id>.start <length>`, `pause`, `resume`, `add <length>`, `reset`; `stopwatch_start`,
 `stopwatch_pause`, `stopwatch_lap`, `stopwatch_reset`; `focus_start [length]` (`1m` to `4h`, for this series of
 sessions), `focus_skip`, `focus_stop`. What runs is a

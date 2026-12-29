@@ -103,6 +103,8 @@ pub enum TextSize {
     Title,
     /// The one thing a panel is about, such as the time on the home tab.
     Display,
+    /// An emoji that is a panel's picture, such as the sky.
+    Emblem,
 }
 
 /// Everything an element needs to know about the current look.
@@ -174,6 +176,7 @@ impl Theme {
             TextSize::Subtitle => 1.15,
             TextSize::Title => 1.55,
             TextSize::Display => 2.6,
+            TextSize::Emblem => 3.4,
         };
         (self.font_size * factor).round()
     }

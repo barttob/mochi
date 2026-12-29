@@ -25,8 +25,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
     D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_BRUSH_PROPERTIES,
-    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_EXTEND_MODE_CLAMP,
-    D2D1_FACTORY_TYPE_MULTI_THREADED, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
+    D2D1_CAP_STYLE_ROUND, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_MULTI_THREADED, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2, D2D1_OPACITY_MASK_CONTENT_GRAPHICS,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
     D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Bitmap, ID2D1Device, ID2D1DeviceContext, ID2D1Factory,
@@ -436,6 +437,37 @@ fn draw_ops(
                     )
                 };
             }
+            DrawOp::Shade { rect, text, font, colour: ink } => {
+                if text.is_empty() || rect.w <= 0.0 || rect.bottom() <= 0.0 || rect.y >= height {
+                    continue;
+                }
+                // The emoji on its own, of which only the shape is used: filled with the colour, a little to every side.
+                let layout = measurer.layout(text, font, rect.w, rect.h)?;
+                let size = D2D_SIZE_F { width: rect.w, height: rect.h };
+                let options = D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE;
+                let alone = unsafe { target.CreateCompatibleRenderTarget(Some(&size), None, None, options)? };
+                unsafe { brush.SetColor(&colour(ink.with_alpha(255))) };
+                unsafe { alone.BeginDraw() };
+                unsafe { alone.Clear(None) };
+                let coloured = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+                unsafe { alone.DrawTextLayout(Vector2::default(), &layout, &brush, coloured) };
+                unsafe { alone.EndDraw(None, None)? };
+                let shape = unsafe { alone.GetBitmap()? };
+                unsafe { brush.SetColor(&colour(*ink)) };
+                let smooth = unsafe { target.GetAntialiasMode() };
+                // Masks can be filled in this mode only; the mask's own edges stay smooth.
+                unsafe { target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED) };
+                // Thin on large ones too, where it would look like an outline.
+                let reach = 0.8;
+                for step in 0..8 {
+                    let (dy, dx) = (step as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                    let to = rect.offset(dx * reach, dy * reach);
+                    let to = D2D_RECT_F { left: to.x, top: to.y, right: to.right(), bottom: to.bottom() };
+                    let content = D2D1_OPACITY_MASK_CONTENT_GRAPHICS;
+                    unsafe { target.FillOpacityMask(&shape, &brush, content, Some(&to), None) };
+                }
+                unsafe { target.SetAntialiasMode(smooth) };
+            }
             DrawOp::Turned { rect, text, font, colour: ink } => {
                 if text.is_empty() || rect.w <= 0.0 || rect.bottom() <= 0.0 || rect.y >= height {
                     continue;
@@ -770,6 +802,25 @@ mod tests {
         let mut buffer = vec![0; (width * height * 4) as usize];
         unsafe { pixels.CopyPixels(std::ptr::null(), width * 4, &mut buffer).unwrap() };
         (width, height, buffer)
+    }
+
+    #[test]
+    fn a_shade_reaches_a_little_past_its_emoji() {
+        let rect = RectF::new(10.0, 10.0, 40.0, 40.0);
+        let (text, font) = ("\u{2601}\u{FE0F}".to_string(), font("Segoe UI", 28.0, false));
+        let black = Rgba::rgb(0, 0, 0);
+        let emoji = DrawOp::Text { rect, text: text.clone(), font: font.clone(), colour: black, centre: false };
+        let shade = DrawOp::Shade { rect, text, font, colour: black.with_alpha(90) };
+        let covered = |name: &str, ops: &[DrawOp]| {
+            let path = std::env::temp_dir().join(format!("mochi-shade-{}-{name}.png", std::process::id()));
+            render_png(ops, 60.0, 60.0, 2.0, None, &path).unwrap();
+            let pixels = decode(&path).2;
+            std::fs::remove_file(&path).unwrap();
+            pixels.chunks(4).filter(|pixel| pixel[3] > 20).count()
+        };
+        let alone = covered("alone", std::slice::from_ref(&emoji));
+        let shaded = covered("shaded", &[shade, emoji]);
+        assert!(alone > 100 && shaded > alone && shaded < alone * 2, "{alone} pixels, {shaded} with a shade");
     }
 
     #[test]

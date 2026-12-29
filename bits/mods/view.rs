@@ -63,6 +63,7 @@ impl Turner<'_> {
                 heading: *heading,
                 tone: tone(*t),
                 max_width: *max_width,
+                shaded: false,
             }),
             Element::Icon { icon, size: s, tone: t } => Node::icon_sized(*icon, size(*s), tone(*t)),
             Element::Row { children, gap } => Node::Row { children: self.nodes(children), gap: *gap },

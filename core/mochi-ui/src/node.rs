@@ -52,9 +52,16 @@ pub struct Text {
     pub tone: Tone,
     /// Widest the text may be, in DIPs.
     pub max_width: Option<f32>,
+    /// An emoji that may be as pale as a light panel, such as a cloud: it gets a shadow there.
+    pub shaded: bool,
 }
 
 impl Text {
+    pub fn shaded(mut self) -> Self {
+        self.shaded = true;
+        self
+    }
+
     pub fn size(mut self, size: TextSize) -> Self {
         self.size = size;
         self

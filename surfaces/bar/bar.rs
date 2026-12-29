@@ -1348,7 +1348,7 @@ fn fit_op(mut op: DrawOp, factor: f32) -> DrawOp {
         return op;
     }
     let rect = match &mut op {
-        DrawOp::Text { rect, font, .. } | DrawOp::Turned { rect, font, .. } => {
+        DrawOp::Text { rect, font, .. } | DrawOp::Turned { rect, font, .. } | DrawOp::Shade { rect, font, .. } => {
             font.size *= factor;
             rect
         }

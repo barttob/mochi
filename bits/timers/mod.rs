@@ -239,12 +239,16 @@ impl Bit for Timers {
     }
 
     fn open(&self) -> Option<Node> {
-        let now = self.now();
-        Some(view::open([
-            view::timer(&self.id, &self.timer, self.timer.left(now), &self.draft, self.bad_draft),
-            view::stopwatch(&self.id, &self.stopwatch, self.stopwatch.elapsed(now)),
-            view::focus(&self.id, self.focus, now, if self.focus.is_some() { &self.series } else { &self.lengths }),
-        ]))
+        Some(view::open(&view::Clocks {
+            id: &self.id,
+            now: self.now(),
+            timer: &self.timer,
+            draft: &self.draft,
+            bad_draft: self.bad_draft,
+            stopwatch: &self.stopwatch,
+            focus: self.focus,
+            lengths: if self.focus.is_some() { &self.series } else { &self.lengths },
+        }))
     }
 
     fn tooltip(&self) -> Option<String> {
@@ -464,12 +468,39 @@ mod tests {
             assert!(texts.contains(&phase) && texts.contains(&round) && texts.contains(&remaining));
             let mut progress = None;
             open.visit(&mut |node| {
-                if let Node::Progress { value, .. } = node {
+                if let Node::Ring { value, .. } = node {
                     progress = Some(*value);
                 }
             });
             assert_eq!(progress, Some(0.5));
         }
+    }
+
+    #[test]
+    fn the_timer_has_the_ring_before_a_focus_session() {
+        let ringed = |bit: &dyn Bit| {
+            let mut found = Vec::new();
+            bit.open().unwrap().visit(&mut |node| {
+                if let Node::Ring { content, .. } = node {
+                    found.extend(content.texts().into_iter().map(String::from));
+                }
+            });
+            found
+        };
+        let mut bit = bit("");
+        assert!(ringed(bit.as_ref()).is_empty());
+        bit.command("focus_start", None);
+        bit.update(&tick(0));
+        assert_eq!(ringed(bit.as_ref()), ["25:00"]);
+        bit.command("start", Some("5m"));
+        bit.command("pause", None);
+        let open = bit.open().unwrap();
+        assert_eq!(ringed(bit.as_ref()), ["5:00"]);
+        assert!(open.texts().contains(&"25:00") && open.texts().contains(&"Paused · of 5 min"));
+        // The session can still be ended from its row.
+        assert!(open.actions().contains(&mochi_core::command::Action::command("bit.timers.focus_stop")));
+        bit.command("reset", None);
+        assert_eq!(ringed(bit.as_ref()), ["25:00"]);
     }
 
     #[test]
