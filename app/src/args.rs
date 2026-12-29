@@ -44,6 +44,7 @@ roles:
                      `render spread` Spread's, `render snap` Snap's zones,
                      `render tune` Tune's sections
       --open             draw the open look instead of the pill
+      --side             draw the pill as on a Bar at the left or right
       --out DIR          where to write (default target\\render)
       --scale PERCENT    100, 150, 200 ... (default 100)
       --light            light colours instead of dark
@@ -85,6 +86,8 @@ impl Default for ShellOptions {
 pub struct RenderOptions {
     pub bit: Option<String>,
     pub open: bool,
+    /// Closed looks as on a Bar at the side of the screen.
+    pub side: bool,
     pub out: String,
     pub scale_percent: u32,
     pub light: bool,
@@ -385,6 +388,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             let mut opts = RenderOptions {
                 bit: None,
                 open: false,
+                side: false,
                 out: "target\\render".into(),
                 scale_percent: 100,
                 light: false,
@@ -392,6 +396,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Role, ArgError> {
             while let Some(option) = o.next() {
                 match option.as_str() {
                     "--open" => opts.open = true,
+                    "--side" => opts.side = true,
                     "--light" => opts.light = true,
                     "--out" => opts.out = o.text(&option)?,
                     "--scale" => opts.scale_percent = o.number(&option)?,
@@ -618,10 +623,11 @@ mod tests {
     #[test]
     fn render_options() {
         assert_eq!(
-            parse_str("render clock --open --scale 150 --out shots"),
+            parse_str("render clock --open --side --scale 150 --out shots"),
             Ok(Role::Render(RenderOptions {
                 bit: Some("clock".into()),
                 open: true,
+                side: true,
                 out: "shots".into(),
                 scale_percent: 150,
                 light: false

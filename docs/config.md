@@ -31,7 +31,8 @@ With `reserve = true`, Windows still reserves a strip across the whole screen.
 
 With `pills = "joined"`, or with `gap = 0` under `[glaze]`, Bits in the same zone share a background with fine
 dividers. Each still has its own click target and keyboard stop.
-On a left or right Bar, a pill's content is stacked instead of laid out in a row.
+On a left or right Bar, a pill's content is stacked instead of laid out in a row. A value too wide for the Bar, such as
+the time, gets a little smaller or breaks between its words; a title, such as a song's, is turned and reads downwards.
 
 ## `[blob]`
 

@@ -66,6 +66,9 @@ pub enum DrawOp {
     /// One line of text, vertically centred in `rect`, cut with an ellipsis at `rect`'s width. Icons are text in
     /// the icon font.
     Text { rect: RectF, text: String, font: Font, colour: Rgba, centre: bool },
+    /// One line of text turned a quarter clockwise, so it reads downwards: centred across `rect`, and cut with an
+    /// ellipsis at its height.
+    Turned { rect: RectF, text: String, font: Font, colour: Rgba },
     /// A product's mark scaled into the square `rect`.
     Mark { rect: RectF, mark: Mark, colour: Rgba },
     /// An application icon scaled into `rect`.
@@ -150,6 +153,7 @@ impl DrawOp {
             Self::Text { rect, text, font, colour, centre } => {
                 Self::Text { rect: rect.offset(dx, dy), text, font, colour, centre }
             }
+            Self::Turned { rect, text, font, colour } => Self::Turned { rect: rect.offset(dx, dy), text, font, colour },
             Self::Mark { rect, mark, colour } => Self::Mark { rect: rect.offset(dx, dy), mark, colour },
             Self::AppIcon { rect, icon } => Self::AppIcon { rect: rect.offset(dx, dy), icon },
             Self::Thumbnail { rect, window } => Self::Thumbnail { rect: rect.offset(dx, dy), window },
@@ -171,6 +175,7 @@ impl DrawOp {
             Self::Fill { rect, .. }
             | Self::Stroke { rect, .. }
             | Self::Text { rect, .. }
+            | Self::Turned { rect, .. }
             | Self::Mark { rect, .. }
             | Self::AppIcon { rect, .. }
             | Self::Thumbnail { rect, .. }

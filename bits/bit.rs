@@ -128,7 +128,9 @@ pub trait Bit: Send {
     /// Takes in an event (every event goes to every Bit); returns true when a look changed.
     fn update(&mut self, event: &Event) -> bool;
 
-    /// What the pill on the Bar shows. Keep it one row: the Bar is 24 to 96 DIPs thick.
+    /// What the pill on the Bar shows. Keep it one row: the Bar is 24 to 96 DIPs thick. A Bar at the side of the screen
+    /// stacks it (`mochi_ui::layout_upright`): give names and titles a `max_width`, which turns them there, and values
+    /// none, which breaks them between words.
     fn closed(&self) -> Node;
 
     /// The popover's content, or None when the Bit has no open look.

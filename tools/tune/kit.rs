@@ -164,6 +164,7 @@ impl Scroll {
             }
             let rect = match op {
                 DrawOp::Text { rect, .. }
+                | DrawOp::Turned { rect, .. }
                 | DrawOp::Fill { rect, .. }
                 | DrawOp::Stroke { rect, .. }
                 | DrawOp::AppIcon { rect, .. }

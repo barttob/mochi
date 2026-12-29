@@ -239,7 +239,7 @@ What the user wrote in `mochi.toml` (`on_click`, `on_wheel_up` …) wins over `c
 
 | Part of `look` | Shows |
 | --- | --- |
-| `closed` | the pill on the Bar: one row. Until the first one, and after `null`, the pill shows `…` |
+| `closed` | the pill on the Bar: one row, which a Bar at the left or right stacks. Until the first one, and after `null`, the pill shows `…` |
 | `open` | the popover, or the Blob's tab |
 | `tooltip` | text |
 | `live` | `{"look": …, "level": …}`: a row in the Blob while something runs, at most about 200 wide |

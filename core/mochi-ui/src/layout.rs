@@ -1,7 +1,8 @@
 //! Layout: turns a `Node` tree into a draw list and hit regions, in DIPs, given a theme and a text measurer.
 //!
 //! Every element takes its natural size, never wider than the width it is offered. Rows centre their children
-//! vertically; text that does not fit is cut with an ellipsis by the painter.
+//! vertically; text that does not fit is cut with an ellipsis by the painter. `layout_upright` is for places that are
+//! high and narrow, where rows stack and text breaks or turns instead.
 
 use mochi_glaze::{Rgba, Scheme, TextSize, Theme};
 
@@ -19,17 +20,43 @@ pub const BUTTON_PAD: f32 = 8.0;
 pub const ITEM_PAD: f32 = 3.0;
 pub const SLIDER_HEIGHT: f32 = 20.0;
 pub const PROGRESS_HEIGHT: f32 = 4.0;
+/// How small upright text gets to fit across, as a share of its size, before it breaks or turns.
+const LEAST_SHRINK: f32 = 0.7;
+/// The most words upright text breaks into, one under the other.
+const MOST_WORDS: usize = 5;
+/// How long turned text with no `max_width` of its own gets, DIPs.
+const MOST_TURNED: f32 = 280.0;
 
 struct Ctx<'a> {
     theme: &'a Theme,
     measure: &'a dyn Measure,
     /// Text colour override inside accent-filled buttons.
     on_fill: Option<Rgba>,
+    /// For a high and narrow place (`layout_upright`).
+    upright: bool,
 }
 
 /// Lays `node` out at its natural size, never wider than `max_width`.
 pub fn layout(node: &Node, max_width: f32, theme: &Theme, measure: &dyn Measure) -> Laid {
-    let mut laid = lay(node, max_width.max(0.0), &Ctx { theme, measure, on_fill: None });
+    finished(lay(node, max_width.max(0.0), &Ctx { theme, measure, on_fill: None, upright: false }))
+}
+
+/// Lays a look made as a row out for a place only `max_width` wide, such as a Bar at the side of the screen, with all
+/// that is in it. Its parts go under each other, and so do those of every row in it that is too wide. Text a little too
+/// wide gets smaller. Else a value breaks between its words, and other text, which is what has a `max_width` of its own
+/// (a title), is turned to read downwards.
+pub fn layout_upright(node: &Node, max_width: f32, theme: &Theme, measure: &dyn Measure) -> Laid {
+    let (width, ctx) = (max_width.max(0.0), Ctx { theme, measure, on_fill: None, upright: true });
+    finished(match node {
+        Node::Row { children, gap } => {
+            let laid = children.iter().map(|child| lay(child, width, &ctx)).collect();
+            stack(laid, gap.unwrap_or(GAP))
+        }
+        node => lay(node, width, &ctx),
+    })
+}
+
+fn finished(mut laid: Laid) -> Laid {
     // Light goes behind everything, whatever came before it in the tree.
     laid.ops.sort_by_key(|op| !matches!(op, DrawOp::Glow { .. }));
     laid
@@ -83,8 +110,11 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
     match node {
         Node::Text(text) => lay_text(text, max_width, ctx),
         Node::Icon { glyph, size, tone } => {
-            let font = ctx.icon_font(*size);
+            let mut font = ctx.icon_font(*size);
             let side = (font.size * 1.25).round().min(max_width);
+            if ctx.upright {
+                font.size = font.size.min(side / 1.25);
+            }
             let rect = RectF::new(0.0, 0.0, side, side);
             let op = DrawOp::Text { rect, text: glyph.to_string(), font, colour: ctx.colour(*tone), centre: true };
             Laid { width: side, height: side, ops: vec![op], hits: Vec::new() }
@@ -143,11 +173,15 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             out.ops.push(DrawOp::Glow { rect, colour: soft(*colour, ctx.theme.palette.scheme), within: None });
             out
         }
+        Node::Row { children, gap } if ctx.upright => lay_row_or_stack(children, gap.unwrap_or(GAP), max_width, ctx),
         Node::Row { children, gap } => lay_row(children, gap.unwrap_or(GAP), max_width, ctx),
         Node::Wrap { children, gap } => lay_wrap(children, gap.unwrap_or(GAP), max_width, ctx),
         Node::Quiet { row, buttons, gap } => lay_quiet(row, buttons, *gap, max_width, ctx),
         Node::LeaveRoom { content, room } => lay(content, (max_width - room).max(0.0), ctx),
-        Node::Column { children, gap, align } => lay_column(children, gap.unwrap_or(GAP), *align, max_width, ctx),
+        Node::Column { children, gap, align } => {
+            let align = if ctx.upright { Align::Centre } else { *align };
+            lay_column(children, gap.unwrap_or(GAP), align, max_width, ctx)
+        }
         Node::Group { content, style } => {
             let pad = group_pad(*style, max_width);
             let on_fill = match style {
@@ -391,11 +425,49 @@ fn tail_that_fits(text: &str, width: f32, font: &Font, measure: &dyn Measure) ->
 fn lay_text(text: &Text, max_width: f32, ctx: &Ctx) -> Laid {
     let font = if text.heading { Font::heading(ctx.theme, text.size) } else { ctx.text_font(text.size, text.bold) };
     let (natural, height) = ctx.measure.text(&text.text, &font);
+    if ctx.upright && natural.ceil() > max_width {
+        return lay_text_upright(text, font, (natural.ceil(), height.ceil()), max_width, ctx);
+    }
     let width = natural.ceil().min(max_width).min(text.max_width.unwrap_or(f32::INFINITY));
     let height = height.ceil();
     let rect = RectF::new(0.0, 0.0, width, height);
     let op = DrawOp::Text { rect, text: text.text.clone(), font, colour: ctx.colour(text.tone), centre: false };
     Laid { width, height, ops: vec![op], hits: Vec::new() }
+}
+
+/// Text of `natural` size that is wider than `max_width`, for a high and narrow place.
+fn lay_text_upright(text: &Text, font: Font, natural: (f32, f32), max_width: f32, ctx: &Ctx) -> Laid {
+    let colour = ctx.colour(text.tone);
+    // All words in one size, with nothing cut.
+    let words = |words: Vec<&str>| {
+        let widest = words.iter().map(|word| ctx.measure.text(word, &font).0.ceil()).fold(1.0, f32::max);
+        let share = max_width / widest;
+        if share < LEAST_SHRINK {
+            return None;
+        }
+        let font = Font { size: font.size * share.min(1.0), ..font.clone() };
+        let lines = words.into_iter().map(|word| {
+            let (width, height) = ctx.measure.text(word, &font);
+            // Letters do not get narrower quite as evenly as the size.
+            let (width, height) = (width.ceil(), height.ceil());
+            let rect = RectF::new(0.0, 0.0, width, height);
+            let op = DrawOp::Text { rect, text: word.to_string(), font: font.clone(), colour, centre: false };
+            Laid { width, height, ops: vec![op], hits: Vec::new() }
+        });
+        Some(stack(lines.collect(), 0.0))
+    };
+    let split = || {
+        let split: Vec<&str> = text.text.split_whitespace().collect();
+        let breaks = text.max_width.is_none() && (2..=MOST_WORDS).contains(&split.len());
+        breaks.then(|| words(split)).flatten()
+    };
+    if let Some(laid) = words(vec![text.text.as_str()]).or_else(split) {
+        return laid;
+    }
+    let (length, line) = natural;
+    let rect = RectF::new(0.0, 0.0, line, length.min(text.max_width.unwrap_or(MOST_TURNED)));
+    let op = DrawOp::Turned { rect, text: text.text.clone(), font, colour };
+    Laid { width: rect.w, height: rect.h, ops: vec![op], hits: Vec::new() }
 }
 
 fn offset_hit(hit: Hit, dx: f32, dy: f32) -> Hit {
@@ -434,6 +506,39 @@ fn lay_row(children: &[Node], gap: f32, max_width: f32, ctx: &Ctx) -> Laid {
         let (w, h) = (child.width, child.height);
         place(&mut out, child, x, ((height - h) / 2.0).round());
         x += w + gap;
+    }
+    out
+}
+
+/// A row in a high and narrow place: as it is while it fits, else with its children under each other.
+fn lay_row_or_stack(children: &[Node], gap: f32, max_width: f32, ctx: &Ctx) -> Laid {
+    let laid: Vec<Laid> = children.iter().map(|child| lay(child, max_width, ctx)).collect();
+    let width = laid.iter().map(|child| child.width + gap).sum::<f32>() - gap;
+    if width > max_width {
+        return stack(laid, gap);
+    }
+    let height = laid.iter().map(|child| child.height).fold(0.0, f32::max);
+    let mut out = Laid { width: width.max(0.0), height, ..Laid::default() };
+    let mut x = 0.0;
+    for child in laid {
+        let (w, h) = (child.width, child.height);
+        place(&mut out, child, x, ((height - h) / 2.0).round());
+        x += w + gap;
+    }
+    out
+}
+
+/// What would have been a row with `gap`, under each other and centred. Half the gap keeps what belongs together
+/// together: lines have room of their own above and below.
+fn stack(children: Vec<Laid>, gap: f32) -> Laid {
+    let gap = (gap / 2.0).round();
+    let width = children.iter().map(|child| child.width).fold(0.0, f32::max);
+    let mut out = Laid { width, ..Laid::default() };
+    for (index, child) in children.into_iter().enumerate() {
+        let (w, h) = (child.width, child.height);
+        let y = if index == 0 { 0.0 } else { out.height + gap };
+        place(&mut out, child, ((width - w) / 2.0).round(), y);
+        out.height = y + h;
     }
     out
 }
@@ -518,8 +623,8 @@ fn frame(out: &mut Laid, rect: RectF, style: GroupStyle, ctx: &Ctx) {
         GroupStyle::Filled => (button_radius(theme), p.accent),
         GroupStyle::Raised => (button_radius(theme), p.raised),
         GroupStyle::Tile(tone) => (theme.radius, ctx.colour(tone).with_alpha(28)),
-        GroupStyle::Pill => (rect.h / 2.0, p.raised.with_alpha(34)),
-        GroupStyle::Disc(tone) => (rect.h / 2.0, ctx.colour(tone)),
+        GroupStyle::Pill => (rect.w.min(rect.h) / 2.0, p.raised.with_alpha(34)),
+        GroupStyle::Disc(tone) => (rect.w.min(rect.h) / 2.0, ctx.colour(tone)),
     };
     out.ops.push(DrawOp::Fill { rect, radius, colour });
     if matches!(style, GroupStyle::Card | GroupStyle::Segments) {
@@ -712,6 +817,53 @@ pub(crate) mod tests {
 
     fn text_rects(laid: &Laid) -> Vec<RectF> {
         laid.ops.iter().filter_map(|op| if let DrawOp::Text { rect, .. } = op { Some(*rect) } else { None }).collect()
+    }
+
+    fn upright(node: &Node, max_width: f32) -> Laid {
+        layout_upright(node, max_width, &Theme::default(), &FixedMeasure)
+    }
+
+    #[test]
+    fn upright_rows_stack_however_deep_they_are() {
+        let label = |text: &str| Node::Row {
+            children: vec![Node::icon(crate::glyph::BELL), Node::text(text).into()],
+            gap: Some(6.0),
+        };
+        let icon = upright(&Node::icon(crate::glyph::BELL), 200.0);
+        let laid = upright(&Node::Row { children: vec![label("ab"), label("cd")], gap: Some(14.0) }, icon.width + 4.0);
+        assert_eq!(laid.ops.len(), 4);
+        let rects: Vec<RectF> = laid.ops.iter().map(DrawOp::rect).collect();
+        assert!(rects.windows(2).all(|pair| pair[1].y >= pair[0].bottom()), "{rects:?}");
+        let gaps: Vec<f32> = rects.windows(2).map(|pair| pair[1].y - pair[0].bottom()).collect();
+        assert_eq!(gaps, [3.0, 7.0, 3.0], "a label's own parts stay closer together");
+        // A row in it that fits stays one; the outer one still stacks.
+        let laid = upright(&Node::Row { children: vec![label("ab"), label("cd")], gap: Some(14.0) }, 200.0);
+        let rects: Vec<RectF> = laid.ops.iter().map(DrawOp::rect).collect();
+        assert!(rects[1].x > rects[0].right() && rects[2].y > rects[0].bottom(), "{rects:?}");
+    }
+
+    #[test]
+    fn upright_text_shrinks_breaks_or_turns_but_is_not_cut() {
+        let natural = |text: &str| run(&Node::text(text).into(), 1000.0).width;
+        let shown = |text: Text, width: f32| upright(&text.into(), width).ops;
+        // A little too wide.
+        let ops = shown(Node::text("100%"), natural("100%") * 0.8);
+        assert!(matches!(&ops[..], [DrawOp::Text { text, .. }] if text == "100%"), "{ops:?}");
+        assert!(ops[0].rect().w <= natural("100%") * 0.8 + 1.0);
+        // Far too wide, but not its words.
+        let ops = shown(Node::text("10:41 PM"), natural("10:41"));
+        let words: Vec<_> =
+            ops.iter().map(|op| if let DrawOp::Text { text, .. } = op { text.as_str() } else { "" }).collect();
+        assert_eq!(words, ["10:41", "PM"]);
+        // One long word, and a title, which never breaks.
+        for text in [Node::text("12/29/2026"), Node::text("My file").max_width(280.0)] {
+            let long = natural(&text.text);
+            let ops = shown(text, 26.0);
+            let [DrawOp::Turned { rect, .. }] = &ops[..] else { panic!("{ops:?}") };
+            assert!(rect.h == long && rect.w <= 26.0, "{rect:?}");
+        }
+        let ops = shown(Node::text("word ".repeat(80)).max_width(150.0), 26.0);
+        assert_eq!(ops[0].rect().h, 150.0, "as long as it gets in a row");
     }
 
     #[test]

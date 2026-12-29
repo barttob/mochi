@@ -201,7 +201,7 @@ impl Scene {
 
 /// The words of a text; None for icons, which are texts in the icon font.
 fn words(op: &DrawOp) -> Option<(RectF, &str)> {
-    let DrawOp::Text { rect, text, .. } = op else { return None };
+    let (DrawOp::Text { rect, text, .. } | DrawOp::Turned { rect, text, .. }) = op else { return None };
     let icon = |c: char| ('\u{E000}'..='\u{F8FF}').contains(&c) || c.is_whitespace();
     (!text.chars().all(icon)).then_some((*rect, text.trim()))
 }

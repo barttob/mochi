@@ -291,7 +291,9 @@ cargo run -- run bit.until.open                  # in another terminal
 
 - **Return `true` from `update` only when something visible changed.** Every event goes to every Bit, and `true` lays out
   and draws again. Compare before you store.
-- **`closed` is one row,** and fits a Bar 36 units thick. Give text that can be long a `max_width`.
+- **`closed` is one row,** and fits a Bar 36 units thick. Give text that can be long a `max_width`. A Bar at the left or
+  right stacks the row by itself: text with a `max_width` is turned to read downwards there, and other text breaks
+  between its words. `mochi render <kind> --side` draws it.
 - **`needs` says what the Bit needs now.** Mochi asks again after every update, and a service runs only while a Bit on screen
   needs it. What only the popover needs, such as a camera, goes in `open_needs`.
 - **Every button, switch and field has a `label`** that makes sense when read aloud, and works from the keyboard. Mochi does the

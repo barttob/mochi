@@ -436,6 +436,21 @@ fn draw_ops(
                     )
                 };
             }
+            DrawOp::Turned { rect, text, font, colour: ink } => {
+                if text.is_empty() || rect.w <= 0.0 || rect.bottom() <= 0.0 || rect.y >= height {
+                    continue;
+                }
+                // Laid out along the box's height, then turned about its top right corner.
+                let layout = measurer.layout(text, font, rect.h.max(0.0), rect.w)?;
+                let mut base = Matrix3x2::default();
+                unsafe { target.GetTransform(&mut base) };
+                let turn = Matrix3x2 { M11: 0.0, M12: 1.0, M21: -1.0, M22: 0.0, M31: rect.right(), M32: rect.y };
+                unsafe { brush.SetColor(&colour(*ink)) };
+                unsafe { target.SetTransform(&(turn * base)) };
+                let options = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+                unsafe { target.DrawTextLayout(Vector2::default(), &layout, &brush, options) };
+                unsafe { target.SetTransform(&base) };
+            }
             DrawOp::Mark { rect, mark, colour: ink } => {
                 if rect.bottom() <= 0.0 || rect.y >= height {
                     continue;

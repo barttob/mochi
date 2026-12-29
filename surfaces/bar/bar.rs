@@ -13,7 +13,7 @@ use mochi_core::geometry::{Rect, Slot};
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Material, TextSize, Theme};
 use mochi_ui::aloud::{self, Act, Role, Scene, Spot as Place};
-use mochi_ui::{DrawOp, Laid, Node, RectF, Tone, controls, glyph, layout};
+use mochi_ui::{DrawOp, Laid, Node, RectF, Tone, controls, glyph, layout, layout_upright};
 use mochi_windows::appbar::{self, AppBar};
 use mochi_windows::composition::{Fill, Layer, Panel};
 use mochi_windows::monitors::Monitor;
@@ -681,8 +681,7 @@ impl Bar {
             let laid = if horizontal {
                 layout(&look, MAX_PILL, theme, measure)
             } else {
-                // Give a padded Tasks icon its full width before fitting; otherwise the row clips its last child.
-                layout(&upright(look.clone()), (inner - 2.0).max(32.0), theme, measure)
+                layout_upright(&look, geometry::upright_room(inner), theme, measure)
             };
             for (index, hit) in [&mut self.focus, &mut self.resume].into_iter().flatten() {
                 if *index == i {
@@ -1349,7 +1348,7 @@ fn fit_op(mut op: DrawOp, factor: f32) -> DrawOp {
         return op;
     }
     let rect = match &mut op {
-        DrawOp::Text { rect, font, .. } => {
+        DrawOp::Text { rect, font, .. } | DrawOp::Turned { rect, font, .. } => {
             font.size *= factor;
             rect
         }
@@ -1378,14 +1377,6 @@ fn fit_op(mut op: DrawOp, factor: f32) -> DrawOp {
     };
     *rect = scaled(*rect, factor);
     op
-}
-
-/// A pill's content for a vertical Bar: what a Bit lays out as one row is stacked and centred instead.
-fn upright(node: Node) -> Node {
-    match node {
-        Node::Row { children, .. } => Node::Column { children, gap: Some(2.0), align: mochi_ui::Align::Centre },
-        other => other,
-    }
 }
 
 /// A single physical pixel centred in the configured gap, aligned to the monitor's pixel grid.

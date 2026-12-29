@@ -84,7 +84,7 @@ cargo run -- --config my.toml --exit-after-ms 10000
 cargo run -- run bit.clock.open             # send a command to the running shell
 cargo run -- commands                       # every command and Bit kind
 cargo run -- open clock | flavour kuro | profile laptop | profile --auto   # Poke; --json after the first word answers in JSON
-cargo run -- render [clock] [--open] --scale 150   # PNGs of Bits with sample data in target\render
+cargo run -- render [clock] [--open | --side] --scale 150   # PNGs of Bits with sample data in target\render; --side as on a left or right Bar
 cargo run -- render blob --scale 150               # the Blob's rest, live, peek and open looks
 cargo run -- render puff                           # Puff's pop-ups, one per kind
 cargo run -- render pop                            # Pop's looks: suggestions, answers, results, the action list

@@ -12,7 +12,7 @@ use mochi_blob::view;
 use mochi_core::geometry::Rect;
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Palette, Rgba, Scheme, Theme};
-use mochi_ui::{DrawOp, Laid, Measure, Node, RectF, controls, layout};
+use mochi_ui::{DrawOp, Laid, Measure, Node, RectF, controls, layout, layout_upright};
 use mochi_windows::paint::{TextMeasurer, render_png};
 
 use super::sample_icons::dress;
@@ -91,6 +91,10 @@ pub fn run(options: RenderOptions) -> crate::Result {
         None => KINDS.iter().collect(),
     };
     for kind in kinds {
+        if options.side && !options.open {
+            println!("{}", render_side(kind, &theme, &measure, scale, &out)?.display());
+            continue;
+        }
         match render(kind, options.open, None, &theme, &measure, scale, &out)? {
             Some(path) => println!("{}", path.display()),
             None => println!("{}: no open look", kind.name),
@@ -181,6 +185,27 @@ pub fn sample_look(kind: &Kind, open: bool, page: Option<&str>, theme: &Theme, m
     }
     let node = if open { bit.open()? } else { bit.closed() };
     Some(layout(&node, MAX_WIDTH, theme, measure))
+}
+
+/// The Bit's closed look as a default Bar at the side of the screen shows it.
+fn sample_side_look(kind: &Kind, theme: &Theme, measure: &dyn Measure) -> Laid {
+    let bit = sample_bit(kind, Options::new()).expect("every Bit has a closed look");
+    layout_upright(&bit.closed(), mochi_bar::geometry::upright_room(BLOB_BASE), theme, measure)
+}
+
+fn render_side(kind: &Kind, theme: &Theme, measure: &dyn Measure, scale: f32, out: &Path) -> crate::Result<PathBuf> {
+    let mut laid = sample_side_look(kind, theme, measure);
+    let places: Vec<_> = laid.hits.iter().map(|hit| (hit.rect, hit.label.as_str())).collect();
+    laid.ops = dress(laid.ops, &places, theme);
+    let (w, h) = (BLOB_BASE, laid.height + 2.0 * PILL_PAD);
+    let bounds = RectF::new(0.0, 0.0, w, h);
+    let radius = theme.radius.min(w / 2.0);
+    let mut ops = vec![DrawOp::Fill { rect: bounds, radius, colour: theme.palette.surface.with_alpha(255) }];
+    ops.extend(DrawOp::wash(bounds, radius, theme));
+    ops.extend(controls::draw(&laid, None, None, None, (((w - laid.width) / 2.0).round(), PILL_PAD), 0.0, theme));
+    let path = out.join(format!("{}-side@{}.png", kind.name, (scale * 100.0).round()));
+    render_png(&ops, w, h, scale, None, &path)?;
+    Ok(path)
 }
 
 /// The Blob's four looks with sample Bits: a song and a live Custom Bit side by side, a text peek and a
@@ -567,6 +592,44 @@ mod tests {
             for kind in KINDS {
                 let laid = sample_look(kind, false, None, &theme, &measure).expect("every Bit has a closed look");
                 assert!(laid.height <= room, "{name}: {} is {} DIPs tall, the Bar has {room}", kind.name, laid.height);
+            }
+        }
+    }
+
+    /// On a Bar at the side of the screen every Bit fits across, and shows all of what it says.
+    #[test]
+    fn every_closed_look_shows_all_of_itself_on_a_side_bar() {
+        use crate::theme::{SystemColours, theme};
+        use mochi_core::config::Config;
+        let measure = TextMeasurer::new().unwrap();
+        let system = SystemColours { dark: true, accent: Rgba::rgb(0x4c, 0xc2, 0xff), wallpaper: None };
+        for name in mochi_core::flavour::BUILT_IN {
+            let (config, _) = Config::with_profiles(&format!("flavour = \"{name}\"\n"), &[]).unwrap();
+            let theme = theme(&config.glaze, &system, true);
+            for kind in KINDS {
+                let laid = sample_side_look(kind, &theme, &measure);
+                let about = format!("{name}: {}", kind.name);
+                assert!(laid.width <= BLOB_BASE, "{about} is {} DIPs wide", laid.width);
+                let mut shown = String::new();
+                for op in &laid.ops {
+                    let r = op.rect();
+                    let inside = r.x >= -0.5 && r.y >= -0.5 && r.right() <= laid.width + 0.5;
+                    assert!(inside && r.bottom() <= laid.height + 0.5, "{about}: {op:?} sticks out");
+                    let (text, font, room) = match op {
+                        DrawOp::Text { text, font, rect, .. } => (text, font, rect.w),
+                        DrawOp::Turned { text, font, rect, .. } => (text, font, rect.h),
+                        _ => continue,
+                    };
+                    let long = measure.text(text, font).0;
+                    // Titles are as long as in a row, where the longest have 260 DIPs and more.
+                    assert!(long <= room + 0.5 || room >= 260.0 || font.family == theme.icon_font, "{about}: {text:?}");
+                    shown.extend(text.split_whitespace());
+                }
+                let bit = sample_bit(kind, Options::new()).unwrap();
+                for text in bit.closed().texts() {
+                    let text: String = text.split_whitespace().collect();
+                    assert!(shown.contains(&text), "{about}: {text:?} is not in {shown:?}");
+                }
             }
         }
     }

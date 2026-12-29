@@ -93,6 +93,12 @@ pub(crate) fn popover_room(anchor: Rect, edge: Edge, screen: Rect, gap: i32) -> 
     Rect::new(x, y, (right - x).max(1), (bottom - y).max(1))
 }
 
+/// How wide a pill's content is laid out on a Bar at the side of the screen whose pills are `inner` DIPs wide. A
+/// narrow Bar shows it smaller instead, so that its icons are not cut.
+pub fn upright_room(inner: f32) -> f32 {
+    (inner - 2.0).max(26.0)
+}
+
 /// Where a popover `size` pixels big opens for a pill at `anchor` (screen pixels) on a Bar along `edge`: just
 /// inside the screen, `gap` pixels off the Bar, centred on the pill where there is room.
 pub fn popover_rect(anchor: Rect, size: (i32, i32), edge: Edge, screen: Rect, gap: i32) -> Rect {
