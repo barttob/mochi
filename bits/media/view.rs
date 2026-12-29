@@ -106,7 +106,7 @@ pub fn glance(id: &str, state: &MediaState, position: Option<u64>) -> Node {
     if !title.is_empty() && !artist.is_empty() {
         words.push(Node::text(artist).size(TextSize::Caption).tone(Tone::Muted).max_width(room).into());
     }
-    let note = lane(SMALL, Node::icon_sized(glyph::MUSIC, TextSize::Title, Tone::Accent), Align::Centre);
+    let note = lane(SMALL, Node::icon_sized(glyph::MUSIC, TextSize::Title, Tone::Muted), Align::Centre);
     let song = Node::Row {
         children: vec![
             cover(state, SMALL, 8.0, note),
@@ -146,13 +146,13 @@ pub fn glance(id: &str, state: &MediaState, position: Option<u64>) -> Node {
 }
 
 fn music_tile() -> Node {
-    let note = Node::icon_sized(glyph::MUSIC, TextSize::Title, Tone::Accent);
+    let note = Node::icon_sized(glyph::MUSIC, TextSize::Title, Tone::Muted);
     let face = Node::Column {
         children: vec![Node::Spacer(11.0), lane(50.0, note, Align::Centre), Node::Spacer(11.0)],
         gap: Some(0.0),
         align: Align::Centre,
     };
-    Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(face) }
+    Node::Group { style: GroupStyle::Tile(Tone::Muted), content: Box::new(face) }
 }
 
 fn card(children: Vec<Node>, align: Align) -> Node {

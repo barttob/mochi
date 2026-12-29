@@ -16,7 +16,7 @@ pub fn closed(icon: Option<char>, text: &str) -> Node {
 pub fn compact(icon: Option<char>, text: &str) -> Node {
     let text = Node::text(text).max_width(180.0).into();
     match icon {
-        Some(g) => Node::row([Node::icon_sized(g, TextSize::Body, Tone::Accent), text]),
+        Some(g) => Node::row([Node::icon(g), text]),
         None => text,
     }
 }

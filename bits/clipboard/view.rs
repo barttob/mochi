@@ -13,8 +13,8 @@ use mochi_core::picture::short_time;
 
 const WIDTH: f32 = 380.0;
 const INNER: f32 = WIDTH - 20.0;
-/// Leave room for the type icon, timestamp and both trailing buttons in a Bar popover.
-const PREVIEW: f32 = INNER - 180.0;
+/// Leave room for the type icon and both trailing buttons, or the time in their place, in a Bar popover.
+const PREVIEW: f32 = INNER - 132.0;
 
 /// What a secret shows instead of its text.
 pub const HIDDEN: &str = "••••••••";
@@ -24,8 +24,8 @@ pub fn closed() -> Node {
 }
 
 fn emblem(icon: char) -> Node {
-    let content = Box::new(Node::icon_sized(icon, TextSize::Body, Tone::Accent));
-    Node::Group { style: GroupStyle::Tile(Tone::Accent), content }
+    let content = Box::new(Node::icon_sized(icon, TextSize::Body, Tone::Muted));
+    Node::Group { style: GroupStyle::Tile(Tone::Muted), content }
 }
 
 pub fn open(id: &str, search: &str, entries: &[ClipEntry], page: &crate::pages::Page, locale: &LocaleNames) -> Node {
@@ -67,16 +67,10 @@ pub fn open(id: &str, search: &str, entries: &[ClipEntry], page: &crate::pages::
         let compact = shown.len() >= 11 || navigation.is_some();
         let mut sections = Vec::with_capacity(2);
         if split > 0 {
-            sections.push(section("Pinned", &shown[..split], Tone::Accent, compact, locale));
+            sections.push(section("Pinned", &shown[..split], compact, locale));
         }
         if split < shown.len() {
-            sections.push(section(
-                if searching { "Matches" } else { "Recent" },
-                &shown[split..],
-                Tone::Muted,
-                compact,
-                locale,
-            ));
+            sections.push(section(if searching { "Matches" } else { "Recent" }, &shown[split..], compact, locale));
         }
         children.push(Node::card(Node::Column { children: sections, gap: Some(8.0), align: Align::Start }));
         children.extend(navigation.map(|nav| lane(WIDTH, nav, Align::Centre)));
@@ -84,9 +78,9 @@ pub fn open(id: &str, search: &str, entries: &[ClipEntry], page: &crate::pages::
     Node::Column { children, gap: Some(8.0), align: Align::Start }
 }
 
-fn section(title: &str, entries: &[&ClipEntry], tone: Tone, compact: bool, locale: &LocaleNames) -> Node {
+fn section(title: &str, entries: &[&ClipEntry], compact: bool, locale: &LocaleNames) -> Node {
     let mut rows = Vec::with_capacity(entries.len() + 1);
-    let heading = Node::text(title).size(TextSize::Caption).tone(tone).bold().into();
+    let heading = Node::text(title).size(TextSize::Caption).tone(Tone::Muted).bold().into();
     rows.push(lane(INNER, heading, Align::Start));
     rows.extend(entries.iter().copied().map(|entry| row(entry, locale)));
     Node::Column { children: rows, gap: Some(if compact { 0.0 } else { 4.0 }), align: Align::Start }
@@ -96,7 +90,7 @@ fn row(entry: &ClipEntry, locale: &LocaleNames) -> Node {
     let command = |name: &str| Action::Command(Invocation::with_arg(name, entry.id.to_string()));
     let (pin, pin_label, pin_command) =
         if entry.pinned { (glyph::UNPIN, "Unpin", "clipboard.unpin") } else { (glyph::PIN, "Pin", "clipboard.pin") };
-    let time = Node::text(short_time(&entry.copied, locale)).size(TextSize::Caption).tone(Tone::Muted).into();
+    let time = Node::text(short_time(&entry.copied, locale)).size(TextSize::Caption).tone(Tone::Muted);
     let (icon, line, label) = if entry.secret {
         (glyph::LOCK, HIDDEN, "Copy hidden entry".to_string())
     } else {
@@ -112,12 +106,10 @@ fn row(entry: &ClipEntry, locale: &LocaleNames) -> Node {
     };
     let text = Node::text(line).max_width(PREVIEW);
     let text = if entry.pinned { text.bold() } else { text };
-    let tone = if entry.pinned || icon == glyph::LINK { Tone::Accent } else { Tone::Muted };
     let content = Node::Row {
         children: vec![
-            Node::icon_sized(icon, TextSize::Caption, tone),
+            Node::icon_sized(icon, TextSize::Caption, Tone::Muted),
             lane(PREVIEW, text.into(), Align::Start),
-            lane(40.0, time, Align::End),
         ],
         gap: Some(8.0),
     };
@@ -136,5 +128,5 @@ fn row(entry: &ClipEntry, locale: &LocaleNames) -> Node {
         ],
         gap: Some(2.0),
     };
-    Node::quiet(Node::button(content, label, command("clipboard.copy")), actions, 4.0)
+    Node::quiet(Node::button(content, label, command("clipboard.copy")), actions, 4.0).across(INNER).resting(time)
 }

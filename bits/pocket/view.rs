@@ -13,15 +13,15 @@ use crate::lane;
 
 const WIDTH: f32 = 380.0;
 const INNER: f32 = WIDTH - 20.0;
+/// An item's name, and what kind of thing or in which folder it is.
+const NAME: f32 = INNER - 150.0;
+const DETAIL: f32 = 88.0;
 pub const EMPTY: &str = "Drop files, text or links here";
 
 pub fn closed(state: &PocketState) -> Node {
     match state.items.len() {
         0 => Node::icon(glyph::POCKET),
-        count => Node::row([
-            Node::icon_sized(glyph::POCKET, TextSize::Body, Tone::Accent),
-            Node::text(count.to_string()).bold().into(),
-        ]),
+        count => Node::row([Node::icon(glyph::POCKET), Node::text(count.to_string()).bold().into()]),
     }
 }
 
@@ -68,7 +68,7 @@ pub fn open(id: &str, name: &str, state: &PocketState, page: &crate::pages::Page
     };
     let switch = Node::segments(Node::Row { children: vec![mode(false, "Copy"), mode(true, "Move")], gap: Some(4.0) });
     let mode_label = Node::row([
-        Node::icon_sized(glyph::UPLOAD, TextSize::Body, if state.moves { Tone::Warning } else { Tone::Accent }),
+        Node::icon_sized(glyph::UPLOAD, TextSize::Body, if state.moves { Tone::Warning } else { Tone::Muted }),
         Node::text("Drag files out").bold().into(),
     ]);
     let drag_mode = Node::Wrap { children: vec![lane(218.0, mode_label, Align::Start), switch], gap: Some(8.0) };
@@ -104,11 +104,11 @@ pub fn open(id: &str, name: &str, state: &PocketState, page: &crate::pages::Page
     let (shown, navigation) = page.rows(id, &state.items, logic::MAX_ROWS);
     let toolbar = Node::Wrap { children: actions, gap: Some(6.0) };
     let body = if shown.is_empty() {
-        let icon = Node::icon_sized(glyph::POCKET, TextSize::Title, Tone::Accent);
+        let icon = Node::icon_sized(glyph::POCKET, TextSize::Title, Tone::Muted);
         let empty = Node::Column {
             children: vec![
                 Node::Spacer(8.0),
-                Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(icon) },
+                Node::Group { style: GroupStyle::Tile(Tone::Muted), content: Box::new(icon) },
                 Node::text(EMPTY).size(TextSize::Subtitle).heading().into(),
                 Node::text("Or paste from the clipboard").tone(Tone::Muted).into(),
                 toolbar,
@@ -140,22 +140,12 @@ fn row(id: &str, item: &PocketItem, moves: bool) -> Node {
         PocketKind::Folder => "Folder",
         PocketKind::File => "File",
     });
-    let tone = if item.missing {
-        Tone::Warning
-    } else if item.saved {
-        Tone::Accent
-    } else {
-        Tone::Muted
-    };
+    let tone = if item.missing { Tone::Warning } else { Tone::Muted };
+    let detail = Node::text(detail).size(TextSize::Caption).tone(tone).max_width(DETAIL);
     let content = Node::Row {
         children: vec![
-            Node::icon_sized(
-                logic::glyph(item),
-                TextSize::Body,
-                if item.missing { Tone::Warning } else { Tone::Accent },
-            ),
-            lane(184.0, Node::text(name).max_width(184.0).into(), Align::Start),
-            lane(88.0, Node::text(detail).size(TextSize::Caption).tone(tone).max_width(88.0).into(), Align::End),
+            Node::icon_sized(logic::glyph(item), TextSize::Body, tone),
+            lane(NAME, Node::text(name).max_width(NAME).into(), Align::Start),
         ],
         gap: Some(8.0),
     };
@@ -177,11 +167,12 @@ fn row(id: &str, item: &PocketItem, moves: bool) -> Node {
         });
     }
     let close = Node::icon_sized(glyph::CLOSE, TextSize::Caption, Tone::Muted);
-    Node::quiet(button, Node::button(close, format!("Remove {name}"), remove), 2.0)
+    let close = Node::button(close, format!("Remove {name}"), remove);
+    Node::quiet(button, close, 8.0).across(INNER).resting(detail)
 }
 
 fn labelled(icon: char, text: &str, label: &str, action: Action, filled: bool) -> Node {
-    let icon = Node::icon_sized(icon, TextSize::Caption, Tone::Accent);
+    let icon = Node::icon_sized(icon, TextSize::Caption, Tone::Muted);
     let face = Node::Row { children: vec![icon, Node::text(text).bold().into()], gap: Some(5.0) };
     Node::Button { content: Box::new(face), label: label.into(), action, filled, on: None }
 }

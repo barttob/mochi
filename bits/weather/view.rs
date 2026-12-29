@@ -32,7 +32,7 @@ pub fn degrees(temperature: i32) -> String {
 /// Before there is a forecast: `line` says why, and `settings` offers mochi.toml.
 pub fn message(line: &str, settings: bool) -> Node {
     let mut children =
-        vec![Node::icon_sized(glyph::CLOUD, TextSize::Title, Tone::Accent), Node::text(line).max_width(INNER).into()];
+        vec![Node::icon_sized(glyph::CLOUD, TextSize::Title, Tone::Muted), Node::text(line).max_width(INNER).into()];
     if settings {
         children.push(Node::text("In mochi.toml:").size(TextSize::Caption).tone(Tone::Muted).into());
         children.push(Node::text("[bit.weather]  place = \"Kraków\"").max_width(INNER).into());
@@ -93,7 +93,7 @@ fn hours(hours: &[Hour], locale: &LocaleNames) -> Node {
                 lane(width, small(render(&time, &hour.at, locale), Tone::Muted), Align::Centre),
                 Node::text(hour.sky.icon()).size(TextSize::Subtitle).into(),
                 Node::text(degrees(hour.temperature)).bold().into(),
-                small(rain(hour.rain), Tone::Accent),
+                small(rain(hour.rain), Tone::Muted),
             ],
             gap: Some(4.0),
             align: Align::Centre,
@@ -121,7 +121,7 @@ fn days(days: &[Day], locale: &LocaleNames) -> Node {
             children: vec![Node::Spacer(0.0), Node::Progress { value: 1.0, width, tone: Tone::Accent }],
             gap: Some((day.low - coldest) as f32 * step),
         };
-        let small = Node::text(rain(day.rain)).size(TextSize::Caption).tone(Tone::Accent).into();
+        let small = Node::text(rain(day.rain)).size(TextSize::Caption).tone(Tone::Muted).into();
         Node::Row {
             children: vec![
                 lane(74.0, if i == 0 { name.bold() } else { name }.into(), Align::Start),

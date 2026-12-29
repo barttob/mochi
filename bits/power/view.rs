@@ -14,7 +14,7 @@ const INNER: f32 = WIDTH - 20.0;
 
 pub fn closed(state: &PowerState) -> Node {
     let Some((icon, percent, tone)) = logic::battery(state) else {
-        return Node::icon_sized(glyph::POWER, TextSize::Body, Tone::Accent);
+        return Node::icon(glyph::POWER);
     };
     Node::row([Node::icon_sized(icon, TextSize::Body, tone), Node::text(format!("{percent}%")).bold().into()])
 }
@@ -59,7 +59,7 @@ pub fn open(state: &PowerState) -> Node {
     let (&(gear, label, command), session) = logic::ENTRIES.split_last().expect("settings follows the session actions");
     for group in session.chunks(3) {
         let buttons = group.iter().map(|&(icon, label, command)| {
-            let tone = if icon == glyph::POWER { Tone::Danger } else { Tone::Accent };
+            let tone = if icon == glyph::POWER { Tone::Danger } else { Tone::Normal };
             let tile = Node::Group {
                 style: GroupStyle::Tile(tone),
                 content: Box::new(Node::icon_sized(icon, TextSize::Subtitle, tone)),
@@ -75,7 +75,7 @@ pub fn open(state: &PowerState) -> Node {
     }
     let settings = Node::Row {
         children: vec![
-            Node::icon_sized(gear, TextSize::Body, Tone::Accent),
+            Node::icon_sized(gear, TextSize::Body, Tone::Muted),
             lane(298.0, Node::text(label).bold().into(), Align::Start),
             Node::icon_sized(glyph::CHEVRON_RIGHT, TextSize::Caption, Tone::Muted),
         ],

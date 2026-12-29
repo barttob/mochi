@@ -238,11 +238,22 @@ pub struct Hit {
 pub struct Quiet {
     pub row: RectF,
     pub buttons: RectF,
+    /// The text that shows in the buttons' place while they do not.
+    pub rest: Option<RectF>,
 }
 
 impl Quiet {
     pub fn offset(self, dx: f32, dy: f32) -> Self {
-        Self { row: self.row.offset(dx, dy), buttons: self.buttons.offset(dx, dy) }
+        let rest = self.rest.map(|rest| rest.offset(dx, dy));
+        Self { row: self.row.offset(dx, dy), buttons: self.buttons.offset(dx, dy), rest }
+    }
+
+    /// Whether the text drawn at `rect` is `rest`.
+    pub fn is_rest(&self, rect: RectF) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() < 0.05;
+        self.rest.is_some_and(|rest| {
+            near(rest.x, rect.x) && near(rest.y, rect.y) && near(rest.w, rect.w) && near(rest.h, rect.h)
+        })
     }
 }
 

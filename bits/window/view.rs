@@ -20,7 +20,7 @@ pub fn closed(window: Option<&WindowSummary>) -> Node {
     };
     let icon = match window.icon {
         Some(icon) => Node::AppIcon { icon, size: 18.0 },
-        None => Node::icon_sized(glyph::APP, TextSize::Body, Tone::Accent),
+        None => Node::icon(glyph::APP),
     };
     let mut children = Vec::with_capacity(if window.topmost { 3 } else { 2 });
     children.push(icon);
@@ -34,9 +34,9 @@ pub fn closed(window: Option<&WindowSummary>) -> Node {
 pub fn open(window: &WindowSummary) -> Node {
     let icon = match window.icon {
         Some(icon) => Node::AppIcon { icon, size: 32.0 },
-        None => Node::icon_sized(glyph::APP, TextSize::Title, Tone::Accent),
+        None => Node::icon_sized(glyph::APP, TextSize::Title, Tone::Normal),
     };
-    let tile = Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(icon) };
+    let tile = Node::Group { style: GroupStyle::Tile(Tone::Muted), content: Box::new(icon) };
     let title = logic::label(window);
     let mut metadata = Vec::with_capacity(3);
     let app = window.app.trim();
@@ -68,7 +68,7 @@ pub fn open(window: &WindowSummary) -> Node {
         (glyph::CLOSE, "Close", "close"),
     ];
     let buttons = controls.into_iter().map(|(icon, label, verb)| {
-        let tone = if icon == glyph::CLOSE { Tone::Danger } else { Tone::Accent };
+        let tone = if icon == glyph::CLOSE { Tone::Danger } else { Tone::Normal };
         let face = Node::Column {
             children: vec![
                 Node::icon_sized(icon, TextSize::Subtitle, tone),

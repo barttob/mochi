@@ -18,10 +18,7 @@ const INNER: f32 = WIDTH - 20.0;
 pub fn closed(next: Option<&str>) -> Node {
     let icon = Node::icon_sized(glyph::CALENDAR, TextSize::Body, Tone::Normal);
     match next {
-        Some(next) => Node::row([
-            Node::icon_sized(glyph::CALENDAR, TextSize::Body, Tone::Accent),
-            Node::text(next).max_width(220.0).into(),
-        ]),
+        Some(next) => Node::row([Node::icon(glyph::CALENDAR), Node::text(next).max_width(220.0).into()]),
         None => icon,
     }
 }
@@ -83,7 +80,7 @@ pub fn open(
     let mut children = vec![grid(month)];
     if let Some((heading, entries)) = day {
         let title = Node::row([
-            Node::icon_sized(glyph::CALENDAR, TextSize::Body, Tone::Accent),
+            Node::icon_sized(glyph::CALENDAR, TextSize::Body, Tone::Muted),
             Node::text(heading).size(TextSize::Subtitle).heading().max_width(INNER - 30.0).into(),
         ]);
         let mut agenda = Vec::with_capacity(entries.len() + 2);
@@ -101,9 +98,9 @@ pub fn open(
         ])
     }));
     let input = reminder_field(month.id, draft, preview.as_ref(), WIDTH - 40.0);
-    let bell = Node::icon_sized(glyph::BELL, TextSize::Body, Tone::Accent);
+    let bell = Node::icon_sized(glyph::BELL, TextSize::Body, Tone::Muted);
     children.push(Node::Row {
-        children: vec![Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(bell) }, input],
+        children: vec![Node::Group { style: GroupStyle::Tile(Tone::Muted), content: Box::new(bell) }, input],
         gap: Some(9.0),
     });
     children.extend(preview.map(|preview| understood(preview, WIDTH)));
@@ -234,7 +231,7 @@ fn entry(entry: Entry) -> Node {
     let place = if entry.button.is_some() { 202.0 } else { 260.0 };
     let time = Node::text(entry.time).size(TextSize::Caption).tone(Tone::Muted).bold().into();
     let mut row = vec![
-        Node::icon_sized(icon, TextSize::Body, Tone::Accent),
+        Node::icon_sized(icon, TextSize::Body, Tone::Muted),
         lane(50.0, time, Align::Start),
         lane(place, Node::text(entry.text).max_width(place).into(), Align::Start),
     ];

@@ -14,7 +14,7 @@ const GAP: f32 = 6.0;
 const ABREAST: usize = 3;
 
 pub fn closed() -> Node {
-    Node::icon_sized(glyph::CAMERA, TextSize::Body, Tone::Accent)
+    Node::icon(glyph::CAMERA)
 }
 
 pub fn news(news: &Result<PictureFile, String>, copied: bool) -> Node {
@@ -22,7 +22,7 @@ pub fn news(news: &Result<PictureFile, String>, copied: bool) -> Node {
         Ok(shot) => Node::row([
             match &shot.picture {
                 Some(picture) => Node::Picture { picture: picture.clone(), size: 22.0, radius: 5.0 },
-                None => Node::icon_sized(glyph::CAMERA, TextSize::Body, Tone::Accent),
+                None => Node::icon(glyph::CAMERA),
             },
             Node::text(if copied { "Screenshot saved and copied" } else { "Screenshot saved" }).bold().into(),
         ]),
@@ -46,7 +46,7 @@ pub fn open(id: &str, waits: &[u8], wait: u8, state: &CapturesState) -> Node {
         let face = Node::Column {
             children: vec![
                 Node::Spacer(3.0),
-                Node::icon_sized(icon, TextSize::Title, Tone::Accent),
+                Node::icon_sized(icon, TextSize::Title, Tone::Normal),
                 Node::text(name).size(TextSize::Caption).bold().into(),
                 Node::Spacer(3.0),
             ],
@@ -91,7 +91,7 @@ pub fn open(id: &str, waits: &[u8], wait: u8, state: &CapturesState) -> Node {
     }
     if !state.folder.is_empty() {
         let face = Node::row([
-            Node::icon_sized(glyph::FOLDER, TextSize::Caption, Tone::Accent),
+            Node::icon_sized(glyph::FOLDER, TextSize::Caption, Tone::Muted),
             Node::text("Open the folder").size(TextSize::Caption).into(),
         ]);
         children.push(Node::button(face, "Open the folder", Action::Open(state.folder.clone())));

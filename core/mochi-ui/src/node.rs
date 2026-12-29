@@ -173,11 +173,14 @@ pub enum Node {
         gap: Option<f32>,
     },
     /// `row` with `buttons` after it (under it when there is no room), which show only while the pointer or the
-    /// keyboard is on either. Their room is kept, and those that are on always show.
+    /// keyboard is on either. Their room is kept, and those that are on always show. `rest`, a text, shows in their
+    /// place at the right until they do. With a `width` they end there, whatever `row` leaves free.
     Quiet {
         row: Box<Node>,
         buttons: Box<Node>,
         gap: f32,
+        rest: Option<Box<Node>>,
+        width: Option<f32>,
     },
     /// `content`, kept `room` DIPs narrower than what is free: for what comes after it in a row.
     LeaveRoom {
@@ -367,7 +370,24 @@ impl Node {
 
     /// `row` with `buttons` that show only while it is pointed at.
     pub fn quiet(row: Node, buttons: Node, gap: f32) -> Self {
-        Self::Quiet { row: Box::new(row), buttons: Box::new(buttons), gap }
+        Self::Quiet { row: Box::new(row), buttons: Box::new(buttons), gap, rest: None, width: None }
+    }
+
+    /// Has the buttons of a `quiet` row end `width` DIPs from its left, so those of a list line up; does nothing to
+    /// other nodes.
+    pub fn across(mut self, to: f32) -> Self {
+        if let Self::Quiet { width, .. } = &mut self {
+            *width = Some(to);
+        }
+        self
+    }
+
+    /// Shows `text` at the right of a `quiet` row while its buttons do not; does nothing to other nodes.
+    pub fn resting(mut self, text: Text) -> Self {
+        if let Self::Quiet { rest, .. } = &mut self {
+            *rest = Some(Box::new(text.into()));
+        }
+        self
     }
 
     /// Lets this button be dragged out, carrying `drag`.
@@ -415,7 +435,9 @@ impl Node {
                 Node::Glow { content: Box::new(content.inert()), colour, centre, reach }
             }
             Node::Accented { content, colour } => Node::Accented { content: Box::new(content.inert()), colour },
-            Node::Quiet { row, buttons, gap } => Node::quiet(row.inert(), buttons.inert(), gap),
+            Node::Quiet { row, buttons, gap, rest, width } => {
+                Node::Quiet { row: Box::new(row.inert()), buttons: Box::new(buttons.inert()), gap, rest, width }
+            }
             Node::Ring { value, size, tone, content } => {
                 Node::Ring { value, size, tone, content: Box::new(content.inert()) }
             }
@@ -475,8 +497,11 @@ impl Node {
                 base.visit(f);
                 badge.visit(f);
             }
-            Node::Quiet { row, buttons, .. } => {
+            Node::Quiet { row, buttons, rest, .. } => {
                 row.visit(f);
+                if let Some(rest) = rest {
+                    rest.visit(f);
+                }
                 buttons.visit(f);
             }
             Node::List(items) => items.iter().for_each(|i| i.content.visit(f)),

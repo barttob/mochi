@@ -49,8 +49,7 @@ fn lane(width: f32, content: mochi_ui::Node, align: mochi_ui::Align) -> mochi_ui
 /// A text field that adds to a list, after a + that does what Enter does in it. `label` says what the + adds.
 fn adding(field: mochi_ui::Node, label: &str) -> mochi_ui::Node {
     use mochi_ui::{Node, Tone, glyph, node::GroupStyle};
-    let add = Node::icon_sized(glyph::ADD, mochi_glaze::TextSize::Body, Tone::Accent);
-    let tile = Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(add) };
+    let tile = Node::Group { style: GroupStyle::Tile(Tone::Muted), content: Box::new(Node::icon(glyph::ADD)) };
     let button = Node::Submit { content: Box::new(tile), label: label.into() };
     Node::Row { children: vec![button, field], gap: Some(8.0) }
 }

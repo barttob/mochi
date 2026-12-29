@@ -180,7 +180,9 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
         Node::Row { children, gap } if ctx.upright => lay_row_or_stack(children, gap.unwrap_or(GAP), max_width, ctx),
         Node::Row { children, gap } => lay_row(children, gap.unwrap_or(GAP), max_width, ctx),
         Node::Wrap { children, gap } => lay_wrap(children, gap.unwrap_or(GAP), max_width, ctx),
-        Node::Quiet { row, buttons, gap } => lay_quiet(row, buttons, *gap, max_width, ctx),
+        Node::Quiet { row, buttons, gap, rest, width } => {
+            lay_quiet(row, buttons, rest.as_deref(), (*gap, *width), max_width, ctx)
+        }
         Node::LeaveRoom { content, room } => lay(content, (max_width - room).max(0.0), ctx),
         Node::Column { children, gap, align } => {
             let align = if ctx.upright { Align::Centre } else { *align };
@@ -580,26 +582,50 @@ fn lay_wrap(children: &[Node], gap: f32, max_width: f32, ctx: &Ctx) -> Laid {
     out
 }
 
-fn lay_quiet(row: &Node, buttons: &Node, gap: f32, max_width: f32, ctx: &Ctx) -> Laid {
+fn lay_quiet(
+    row: &Node,
+    buttons: &Node,
+    rest: Option<&Node>,
+    (gap, across): (f32, Option<f32>),
+    max_width: f32,
+    ctx: &Ctx,
+) -> Laid {
     let (row, mut buttons) = (lay(row, max_width, ctx), lay(buttons, max_width, ctx));
-    let (width, height, at) = if row.width + gap + buttons.width <= max_width {
-        let height = row.height.max(buttons.height);
-        let y = ((height - buttons.height) / 2.0).round();
-        (row.width + gap + buttons.width, height, (row.width + gap, y))
+    let rest = rest.map_or_else(Laid::default, |rest| lay(rest, max_width, ctx));
+    // Without a pointer the buttons always show, and the text beside them.
+    let beside = if ctx.theme.touch && !rest.ops.is_empty() { rest.width + GAP } else { 0.0 };
+    let end = (buttons.width + beside).max(rest.width);
+    let below = row.width + gap + end > max_width;
+    let line = buttons.height.max(rest.height);
+    let (width, height) = if below {
+        (row.width.max(end), row.height + gap + line)
     } else {
-        (row.width.max(buttons.width), row.height + gap + buttons.height, (0.0, row.height + gap))
+        let width = row.width + gap + end;
+        (width.max(across.unwrap_or(0.0).min(max_width)), row.height.max(line))
     };
+    let y = |child: &Laid| {
+        if below { row.height + gap } else { ((height - child.height) / 2.0).round() }
+    };
+    let at = (if below { beside } else { width - buttons.width }, y(&buttons));
+    let rest_x = match (below, beside > 0.0) {
+        (true, _) => 0.0,
+        (false, true) => at.0 - beside,
+        (false, false) => width - rest.width,
+    };
+    let rest_at = (rest_x, y(&rest));
     let quiet = Quiet {
         row: RectF::new(0.0, 0.0, width, height),
         buttons: RectF::new(at.0, at.1, buttons.width, buttons.height),
+        rest: (!rest.ops.is_empty()).then(|| RectF::new(rest_at.0, rest_at.1, rest.width, rest.height)),
     };
     for hit in &mut buttons.hits {
         // `place` moves it with the hit.
         hit.quiet = Some(quiet.offset(-at.0, -at.1));
     }
     let mut out = Laid { width, height, ..Laid::default() };
-    let y = if at.0 > 0.0 { ((height - row.height) / 2.0).round() } else { 0.0 };
+    let y = if below { 0.0 } else { ((height - row.height) / 2.0).round() };
     place(&mut out, row, 0.0, y);
+    place(&mut out, rest, rest_at.0, rest_at.1);
     place(&mut out, buttons, at.0, at.1);
     out
 }

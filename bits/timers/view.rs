@@ -39,7 +39,7 @@ pub(super) fn live(first: Running, others: impl Iterator<Item = Running>) -> Nod
 }
 
 pub fn peek(text: String) -> Node {
-    Node::row([emblem(glyph::BELL), Node::text(text).bold().max_width(440.0).into()])
+    Node::row([emblem(glyph::BELL, Tone::Accent), Node::text(text).bold().max_width(440.0).into()])
 }
 
 pub fn open(sections: [Node; 3]) -> Node {
@@ -171,13 +171,12 @@ fn readout(seconds: i64) -> Node {
     Node::text(logic::clock(seconds)).size(TextSize::Title).bold().into()
 }
 
-fn emblem(icon: char) -> Node {
-    let content = Box::new(Node::icon_sized(icon, TextSize::Body, Tone::Accent));
-    Node::Group { style: GroupStyle::Tile(Tone::Accent), content }
+fn emblem(icon: char, tone: Tone) -> Node {
+    Node::Group { style: GroupStyle::Tile(tone), content: Box::new(Node::icon_sized(icon, TextSize::Body, tone)) }
 }
 
 fn heading(icon: char, text: &str, trailing: Option<Node>) -> Node {
-    let title = Node::row([emblem(icon), Node::text(text).size(TextSize::Subtitle).heading().into()]);
+    let title = Node::row([emblem(icon, Tone::Muted), Node::text(text).size(TextSize::Subtitle).heading().into()]);
     let Some(trailing) = trailing else { return lane(WIDTH, title, Align::Start) };
     controls([lane(202.0, title, Align::Start), lane(WIDTH - 206.0, trailing, Align::End)])
 }

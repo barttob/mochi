@@ -83,7 +83,7 @@ fn header(app: &TaskApp) -> Node {
         vec![icon(source, 20.0), Node::text(&app.name).size(TextSize::Subtitle).bold().max_width(222.0).into()];
     if !app.windows.is_empty() {
         let count = Node::text(app.windows.len().to_string()).size(TextSize::Caption).bold().into();
-        children.push(Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(count) });
+        children.push(Node::Group { style: GroupStyle::Tile(Tone::Muted), content: Box::new(count) });
     }
     Node::Row { children, gap: Some(8.0) }
 }
@@ -200,7 +200,6 @@ fn heading(text: &str) -> ListItem {
 }
 
 fn labelled(icon: char, text: &str, action: mochi_core::command::Action) -> ListItem {
-    let tone = if icon == glyph::CLOSE { Tone::Muted } else { Tone::Accent };
-    let content = Node::row([Node::icon_sized(icon, TextSize::Body, tone), Node::text(text).into()]);
+    let content = Node::row([Node::icon_sized(icon, TextSize::Body, Tone::Muted), Node::text(text).into()]);
     ListItem { content, action: Some(action), label: text.into(), selected: false }
 }

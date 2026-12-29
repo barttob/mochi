@@ -14,6 +14,13 @@ main buttons, icons and progress alike. Home and the media tab are the first to 
   while the pointer or the keyboard is in their row. Their room is kept, so nothing moves, and screen readers always
   have them. One that is on stays, since it says something: a muted app's bell, a tray icon's rule. With a touch screen
   connected they all stay, because nothing hovers there and an unseen button could be tapped by mistake.
+- **Lists end at the right edge.** The kept room left a hole at the right of every row. Now the buttons end where the
+  list does (`Node::across`), and a time or a folder waits in their place until they show (`Node::resting`). In Crumbs
+  the rule that applies is the last of a row's buttons, so those of all rows line up; which one it is differs from row
+  to row, but whoever clicks it while the others appear hits nothing else. On a touch screen both show.
+- **Every Bit keeps to the accent's rule**, on the Bar too: icons are in the text's colour there, unless something runs,
+  plays or is on. In panels, icons that name a part are muted and those of buttons in the text's colour. AI usage
+  warns on the Bar from 90%, as its panel and the System Bit do.
 - **`Tone::Success` and `Tone::Danger`**: a to-do that is done; closing a window and shutting down, which were warnings.
 - **The output devices are one row** until clicked, since most openings of the tab are not about them.
 - **Cards show what they hold.** To-do's first three can be ticked off on Home (`Glance::Tall`, a tile when there are six

@@ -166,7 +166,15 @@ impl Scene {
         let mut free = Vec::new();
         for (rect, text) in ops.iter().filter_map(words) {
             let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-            match hits.iter().rposition(|hit| hit.rect.contains(x, y)) {
+            // A text in the place of quiet buttons belongs to their row, not to the button it lies on.
+            let quiet = hits.iter().filter_map(|hit| hit.quiet).find(|quiet| quiet.is_rest(rect));
+            let hit = match quiet {
+                Some(quiet) => {
+                    hits.iter().position(|hit| hit.quiet.is_none() && quiet.row.contains(hit.rect.x, hit.rect.y))
+                }
+                None => hits.iter().rposition(|hit| hit.rect.contains(x, y)),
+            };
+            match hit {
                 Some(hit) => on[hit].push(text),
                 None => free.push((rect, text)),
             }

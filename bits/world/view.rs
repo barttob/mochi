@@ -44,7 +44,7 @@ pub fn open(readings: &[Reading]) -> Node {
             gap: Some(1.0),
             align: Align::Start,
         };
-        let (sky, tone) = if reading.day { (glyph::BRIGHTNESS, Tone::Accent) } else { (glyph::SLEEP, Tone::Muted) };
+        let (sky, tone) = if reading.day { (glyph::BRIGHTNESS, Tone::Normal) } else { (glyph::SLEEP, Tone::Muted) };
         let time = Node::text(&reading.time).size(TextSize::Title).bold().max_width(clock).into();
         Node::Row {
             children: vec![

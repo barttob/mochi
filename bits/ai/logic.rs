@@ -38,11 +38,10 @@ impl Shown {
         Self { connection, short: sub.five_hour.map(reading), week: sub.weekly.map(reading), ..Default::default() }
     }
 
-    pub fn value(self, period: Period) -> String {
-        let reading = match period {
+    pub fn reading(self, period: Period) -> Option<Reading> {
+        match period {
             Period::FiveHour => self.short,
             Period::Weekly => self.week,
-        };
-        reading.map_or_else(|| "—".into(), |r| format!("{}%", r.percent))
+        }
     }
 }

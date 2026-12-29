@@ -192,7 +192,7 @@ fn slider(state: &State, slider: Slider, id: &str, has_volume: bool) -> Option<N
 }
 
 fn audio_button(glyph: char, label: impl Into<String>, action: Action, muted: bool) -> Node {
-    let tone = if muted { Tone::Muted } else { Tone::Accent };
+    let tone = if muted { Tone::Muted } else { Tone::Normal };
     Node::button(tinted(Node::icon_sized(glyph, TextSize::Body, tone), tone), label, action)
 }
 
@@ -221,7 +221,7 @@ fn brightness(screen: &ScreenBrightness, width: f32) -> Node {
         width,
         false,
     );
-    let icon = tinted(Node::icon_sized(glyph::BRIGHTNESS, TextSize::Body, Tone::Accent), Tone::Accent);
+    let icon = tinted(Node::icon(glyph::BRIGHTNESS), Tone::Normal);
     row([boxed(ICON_BUTTON, ICON_BUTTON - PAD, icon), slider], ROW_GAP)
 }
 
@@ -251,7 +251,7 @@ fn header(power: Option<&PowerState>) -> Node {
     }
     let status = Node::Column { children: status, gap: Some(0.0), align: Align::End };
     let settings = Node::button(
-        Node::icon_sized(glyph::SETTINGS, TextSize::Body, Tone::Accent),
+        Node::icon_sized(glyph::SETTINGS, TextSize::Body, Tone::Muted),
         "All settings",
         Action::Open("ms-settings:".into()),
     );
@@ -306,7 +306,7 @@ fn choice(name: &str, current: bool) -> Node {
 }
 
 fn link(text: &str, label: impl Into<String>, uri: &str) -> Node {
-    let face = row([Node::icon_sized(glyph::SETTINGS, TextSize::Caption, Tone::Accent), Node::text(text).into()], 6.0);
+    let face = row([Node::icon_sized(glyph::SETTINGS, TextSize::Caption, Tone::Muted), Node::text(text).into()], 6.0);
     Node::button(face, label, Action::Open(uri.into()))
 }
 

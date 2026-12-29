@@ -149,7 +149,7 @@ pub fn draw(
     let mut ops = Vec::with_capacity(laid.ops.len() + 4);
     ops.extend(laid.ops.iter().cloned().map(|op| op.offset(dx, dy)));
     if !theme.touch {
-        hide_quiet(laid, row, focus, (dx, dy), &mut ops);
+        settle_quiet(laid, row, focus, (dx, dy), &mut ops);
     }
     let hovered = hover.and_then(|i| laid.hits.get(i));
     for hit in [hovered, focus.filter(|&i| Some(i) != hover).and_then(|i| laid.hits.get(i))].into_iter().flatten() {
@@ -188,9 +188,9 @@ pub fn draw(
     ops
 }
 
-/// Makes the quiet buttons of rows without the pointer or the focus invisible, except those that are on. Nothing is
-/// taken out of `ops`, whose order others count on.
-fn hide_quiet(laid: &Laid, row: Option<RectF>, focus: Option<usize>, (dx, dy): (f32, f32), ops: &mut [DrawOp]) {
+/// Makes the quiet buttons of rows without the pointer or the focus invisible, except those that are on, and in the
+/// other rows the text that shows in their place. Nothing is taken out of `ops`, whose order others count on.
+fn settle_quiet(laid: &Laid, row: Option<RectF>, focus: Option<usize>, (dx, dy): (f32, f32), ops: &mut [DrawOp]) {
     let inside = |outer: RectF, r: RectF| {
         r.x >= outer.x - 0.5
             && r.y >= outer.y - 0.5
@@ -201,10 +201,17 @@ fn hide_quiet(laid: &Laid, row: Option<RectF>, focus: Option<usize>, (dx, dy): (
     let mut last = None;
     for quiet in laid.hits.iter().filter_map(|hit| hit.quiet) {
         // The buttons of a row follow each other.
-        if last.replace(quiet) == Some(quiet)
-            || row == Some(quiet.row)
-            || focused.is_some_and(|rect| inside(quiet.row, rect))
-        {
+        if last.replace(quiet) == Some(quiet) {
+            continue;
+        }
+        let placed = quiet.offset(dx, dy);
+        let is_rest = |op: &DrawOp| matches!(op, DrawOp::Text { rect, .. } if placed.is_rest(*rect));
+        if row == Some(quiet.row) || focused.is_some_and(|rect| inside(quiet.row, rect)) {
+            for op in ops.iter_mut().filter(|op| is_rest(op)) {
+                if let DrawOp::Text { colour, .. } = op {
+                    colour.a = 0;
+                }
+            }
             continue;
         }
         let on: Vec<RectF> = laid
@@ -213,10 +220,9 @@ fn hide_quiet(laid: &Laid, row: Option<RectF>, focus: Option<usize>, (dx, dy): (
             .filter(|hit| hit.quiet == Some(quiet) && hit.on == Some(true))
             .map(|hit| hit.rect.offset(dx, dy))
             .collect();
-        let buttons = quiet.buttons.offset(dx, dy);
         for op in ops.iter_mut() {
             let rect = op.rect();
-            if !inside(buttons, rect) || on.iter().any(|on| inside(*on, rect)) {
+            if !inside(placed.buttons, rect) || is_rest(op) || on.iter().any(|on| inside(*on, rect)) {
                 continue;
             }
             if let DrawOp::Text { colour, .. }
@@ -781,6 +787,37 @@ mod tests {
             let touch = Theme { touch: true, ..theme.clone() };
             assert_eq!(shown(None, None, &touch).len(), 6, "nothing hovers on a touch screen");
         }
+    }
+
+    #[test]
+    fn a_resting_text_ends_where_the_buttons_do_and_makes_way_for_them() {
+        use crate::{Node, layout, layout::tests::FixedMeasure};
+        let button = |name: &str| Node::button(Node::text(name).into(), name, Action::command(name));
+        let row = |name: &str, time: &str| {
+            Node::quiet(button(name), button("x"), 4.0).across(250.0).resting(Node::text(time))
+        };
+        let theme = Theme::default();
+        let node = Node::column([row("a", "16:42"), row("a longer one", "9:00")]);
+        let laid = layout(&node, 300.0, &theme, &FixedMeasure);
+        let shown = |row: Option<RectF>| -> Vec<(String, f32)> {
+            let ops = draw(&laid, None, row, None, (14.0, 14.0), 4.0, &theme);
+            let seen = ops.into_iter().filter_map(|op| match op {
+                DrawOp::Text { text, colour, rect, .. } if colour.a > 0 => Some((text, rect.right() - 14.0)),
+                _ => None,
+            });
+            seen.filter(|(text, _)| !text.starts_with('a')).collect()
+        };
+        assert_eq!(shown(None), [("16:42".to_string(), 250.0), ("9:00".to_string(), 250.0)]);
+        let first = laid.rows().next();
+        let pointed = shown(first);
+        assert_eq!(pointed.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), ["x", "9:00"]);
+        assert!(laid.hits.iter().filter(|hit| hit.quiet.is_some()).all(|hit| hit.rect.right() == 250.0));
+        // On a touch screen both show, side by side.
+        let touch = Theme { touch: true, ..theme };
+        let laid = layout(&node, 300.0, &touch, &FixedMeasure);
+        let quiet = laid.hits[1].quiet.unwrap();
+        assert!(quiet.rest.unwrap().right() < quiet.buttons.x && quiet.buttons.right() == 250.0, "{quiet:?}");
+        assert!(quiet.rest.unwrap().x >= laid.hits[0].rect.right());
     }
 
     #[test]

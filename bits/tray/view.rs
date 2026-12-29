@@ -13,7 +13,7 @@ const WIDTH: f32 = 376.0;
 const NAME_WIDTH: f32 = 134.0;
 
 fn tile(content: Node) -> Node {
-    Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(content) }
+    Node::Group { style: GroupStyle::Tile(Tone::Muted), content: Box::new(content) }
 }
 
 fn caption(text: impl Into<String>) -> Node {
@@ -37,7 +37,7 @@ fn summary(state: &TrayState) -> String {
 
 pub fn crumbs_peek(state: &TrayState) -> Node {
     Node::row([
-        tile(Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Accent)),
+        tile(Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Normal)),
         Node::column([Node::text("Crumbs").bold().into(), caption(summary(state))]),
     ])
 }
@@ -80,7 +80,7 @@ pub fn peek(icon: &TrayIcon) -> Node {
 
 pub fn windows_tray_peek() -> Node {
     Node::row([
-        tile(Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Accent)),
+        tile(Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Normal)),
         Node::column([
             Node::text("Windows has the tray now").bold().into(),
             caption("Click to bring the icons back to Mochi"),
@@ -94,7 +94,7 @@ pub fn open(id: &str, search: &str, state: &TrayState) -> Node {
         return Node::column([
             Node::text("Crumbs").size(TextSize::Title).heading().into(),
             Node::card(Node::row([
-                tile(Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Accent)),
+                tile(Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Normal)),
                 Node::text("Windows' own tray has the icons now").into(),
             ])),
             Node::Button {
@@ -118,7 +118,7 @@ pub fn open(id: &str, search: &str, state: &TrayState) -> Node {
         let empty = if state.icons.is_empty() { "No tray icons yet" } else { "No icon matches" };
         let glyph = if state.icons.is_empty() { glyph::TRAY } else { glyph::SEARCH };
         rows.push(Node::card(Node::row([
-            tile(Node::icon_sized(glyph, TextSize::Body, Tone::Accent)),
+            tile(Node::icon_sized(glyph, TextSize::Body, Tone::Muted)),
             Node::text(empty).tone(Tone::Muted).into(),
         ])));
     } else {
@@ -129,10 +129,7 @@ pub fn open(id: &str, search: &str, state: &TrayState) -> Node {
         }));
     }
     rows.push(Node::button(
-        Node::row([
-            Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Accent),
-            Node::text("Use Windows' tray").into(),
-        ]),
+        Node::row([Node::icon_sized(glyph::TRAY, TextSize::Body, Tone::Muted), Node::text("Use Windows' tray").into()]),
         "Hand the tray back to Windows",
         Action::command("tray.windows"),
     ));
@@ -167,14 +164,16 @@ fn row(icon: &TrayIcon, index: usize, count: usize) -> Node {
         filled: icon.rule == rule,
         on: Some(icon.rule == rule),
     };
-    let rules = Node::Row {
-        children: vec![
-            rule(TrayRule::Always, glyph::PIN, "On Bar"),
-            rule(TrayRule::Active, glyph::STOPWATCH, "On Bar when active"),
-            rule(TrayRule::Never, glyph::HIDE, "In Crumbs"),
-        ],
-        gap: Some(2.0),
-    };
+    let mut rules = [
+        (TrayRule::Always, glyph::PIN, "On Bar"),
+        (TrayRule::Active, glyph::STOPWATCH, "On Bar when active"),
+        (TrayRule::Never, glyph::HIDE, "In Crumbs"),
+    ];
+    // The one that applies comes last: it always shows, so those of all rows line up at the edge, and a click on it as
+    // the others appear hits nothing else.
+    rules.sort_by_key(|(which, ..)| *which == icon.rule);
+    let rules = rules.map(|(which, glyph, label)| rule(which, glyph, label)).into();
+    let rules = Node::Row { children: rules, gap: Some(2.0) };
     let arrow = |glyph, direction: &str, target| {
         if let Some(position) = target {
             Node::button(
@@ -199,5 +198,6 @@ fn row(icon: &TrayIcon, index: usize, count: usize) -> Node {
         ],
         gap: Some(2.0),
     };
-    Node::quiet(app, Node::Wrap { children: vec![Node::segments(rules), moves], gap: Some(6.0) }, 6.0)
+    let buttons = Node::Wrap { children: vec![moves, Node::segments(rules)], gap: Some(6.0) };
+    Node::quiet(app, buttons, 6.0).across(WIDTH - 20.0)
 }

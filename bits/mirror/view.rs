@@ -8,7 +8,7 @@ use mochi_ui::{Align, Node, Tone, glyph};
 const SIZE: f32 = 320.0;
 
 pub fn closed() -> Node {
-    Node::icon_sized(glyph::WEBCAM, TextSize::Body, Tone::Accent)
+    Node::icon(glyph::WEBCAM)
 }
 
 pub fn open(news: Option<&MirrorNews>) -> Node {

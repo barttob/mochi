@@ -21,10 +21,7 @@ pub fn closed(left: usize) -> Node {
     if left == 0 {
         return Node::icon_sized(glyph::CHECKLIST, TextSize::Body, Tone::Muted);
     }
-    Node::row([
-        Node::icon_sized(glyph::CHECKLIST, TextSize::Body, Tone::Accent),
-        Node::text(left.to_string()).bold().into(),
-    ])
+    Node::row([Node::icon(glyph::CHECKLIST), Node::text(left.to_string()).bold().into()])
 }
 
 /// `todos` has what is done last.
@@ -84,7 +81,7 @@ fn tick(todo: &Todo, room: f32) -> Node {
     let (icon, tone, verb, tick) = if todo.done {
         (glyph::CHECKED, Tone::Success, "Not done", "todo.undo")
     } else {
-        (glyph::UNCHECKED, Tone::Accent, "Done", "todo.done")
+        (glyph::UNCHECKED, Tone::Muted, "Done", "todo.done")
     };
     let text = Node::text(&todo.text).max_width(room);
     let text = if todo.done { text.tone(Tone::Muted) } else { text };
@@ -98,5 +95,5 @@ fn tick(todo: &Todo, room: f32) -> Node {
 fn row(todo: &Todo) -> Node {
     let remove = Node::icon_sized(glyph::CLOSE, TextSize::Caption, Tone::Muted);
     let remove = Node::button(remove, format!("Remove {}", todo.text), command("todo.remove", todo));
-    Node::quiet(tick(todo, INNER - 82.0), remove, 2.0)
+    Node::quiet(tick(todo, INNER - 82.0), remove, 2.0).across(INNER)
 }

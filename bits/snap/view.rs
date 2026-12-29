@@ -13,7 +13,7 @@ const WIDTH: f32 = 320.0;
 const BUTTONS: f32 = 96.0;
 
 pub fn closed() -> Node {
-    Node::icon_sized(glyph::ZONES, TextSize::Body, Tone::Accent)
+    Node::icon(glyph::ZONES)
 }
 
 pub fn open(id: &str, name: &str, sets: &[WorkspaceSummary]) -> Node {
@@ -37,18 +37,16 @@ fn row(set: &WorkspaceSummary) -> Node {
     let inner = WIDTH - 20.0;
     let words = Node::Column {
         children: vec![
-            Node::text(&set.name).bold().max_width(inner - BUTTONS).into(),
+            Node::text(&set.name).bold().max_width(inner - BUTTONS - 4.0).into(),
             Node::text(logic::windows(set.windows)).size(TextSize::Caption).tone(Tone::Muted).into(),
         ],
         gap: Some(0.0),
         align: Align::Start,
     };
-    // An icon button with a body-sized glyph is 35 DIPs wide.
-    let forget = 35.0 + 4.0;
     let open = Node::button(Node::text("Open").into(), format!("Open {}", set.name), run("snap.open"));
-    let row = Node::Row {
-        children: vec![lane(inner - BUTTONS, words, Align::Start), lane(BUTTONS - forget, open, Align::End)],
-        gap: Some(0.0),
-    };
-    Node::quiet(row, Node::icon_button(glyph::CLOSE, format!("Forget {}", set.name), run("snap.forget")), 4.0)
+    let forget = Node::icon_button(glyph::CLOSE, format!("Forget {}", set.name), run("snap.forget"));
+    // An icon button with a body-sized glyph is 35 DIPs wide.
+    let end = BUTTONS - 35.0;
+    let named = Node::quiet(lane(inner - BUTTONS - 4.0, words, Align::Start), forget, 4.0).across(inner - end);
+    Node::Row { children: vec![named, lane(end, open, Align::End)], gap: Some(0.0) }
 }

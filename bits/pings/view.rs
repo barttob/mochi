@@ -103,7 +103,7 @@ fn stack(children: Vec<Node>) -> Node {
 
 fn empty(icon: char, message: &str) -> Node {
     let face = Node::Column {
-        children: vec![emblem(icon, Tone::Accent), muted(message)],
+        children: vec![emblem(icon, Tone::Muted), muted(message)],
         gap: Some(8.0),
         align: Align::Centre,
     };
@@ -111,12 +111,12 @@ fn empty(icon: char, message: &str) -> Node {
 }
 
 fn nav_button(icon: char, text: &str, action: Action) -> Node {
-    let face = Node::row([Node::icon_sized(icon, TextSize::Caption, Tone::Accent), Node::text(text).into()]);
+    let face = Node::row([Node::icon_sized(icon, TextSize::Caption, Tone::Muted), Node::text(text).into()]);
     Node::button(face, text, action)
 }
 
 fn text_button(text: &str, action: Action) -> Node {
-    Node::button(Node::text(text).tone(Tone::Accent).into(), text, action)
+    Node::button(Node::text(text).tone(Tone::Muted).into(), text, action)
 }
 
 fn actions(children: Vec<Node>) -> Node {
@@ -228,7 +228,7 @@ fn header(group: &logic::Group) -> Node {
         lane(14.0, Node::text(group.pings.len().to_string()).size(TextSize::Caption).bold().into(), Align::Centre);
     let name = lane(
         270.0,
-        Node::row([tile(count, Tone::Accent), Node::text(app).size(TextSize::Subtitle).bold().max_width(210.0).into()]),
+        Node::row([tile(count, Tone::Muted), Node::text(app).size(TextSize::Subtitle).bold().max_width(210.0).into()]),
         Align::Start,
     );
     if group.app.is_empty() {
@@ -243,7 +243,8 @@ fn header(group: &logic::Group) -> Node {
         (format!("Stop peeks for {app}"), PingRule::Quiet)
     };
     let hide = Node::icon_button(glyph::HIDE, format!("Hide {app}"), rule(PingRule::Hide));
-    Node::quiet(name, actions(vec![bell(quiet, label, rule(next)), hide]), 4.0)
+    // The bell last: while it is off it always shows, and so at the edge.
+    Node::quiet(name, actions(vec![hide, bell(quiet, label, rule(next))]), 4.0).across(NOTE_WIDTH)
 }
 
 /// Keep the title readable even when the sender or the date is long.
@@ -252,27 +253,25 @@ fn row(look: &Look, ping: &Ping, past: bool) -> Node {
     let time = logic::when(&ping.arrived, look.now, look.locale);
     let body = logic::first_line(&ping.body);
     let title = if ping.title.trim().is_empty() { body } else { &ping.title };
-    let caption =
-        |text: String| Node::text(text).size(TextSize::Caption).tone(Tone::Muted).max_width(TEXT_WIDTH).into();
+    // The time waits at the edge, where Dismiss shows; in the history it is over the title.
+    let clock = if past {
+        0.0
+    } else if time.len() == 5 {
+        44.0
+    } else {
+        98.0
+    };
+    let width = TEXT_WIDTH.min(NOTE_WIDTH - 24.0 - clock);
+    let caption = |text: String| Node::text(text).size(TextSize::Caption).tone(Tone::Muted).max_width(width);
     let mut lines = Vec::with_capacity(3);
     if past {
-        lines.push(caption(format!("{time} · {app}")));
-        lines.push(Node::text(title).bold().max_width(TEXT_WIDTH).into());
-    } else {
-        let clock = if time.len() == 5 { 44.0 } else { 98.0 };
-        let headline = TEXT_WIDTH - clock - 6.0;
-        lines.push(Node::Row {
-            children: vec![
-                lane(headline, Node::text(title).bold().max_width(headline).into(), Align::Start),
-                lane(clock, caption(time), Align::End),
-            ],
-            gap: Some(6.0),
-        });
+        lines.push(caption(format!("{time} · {app}")).into());
     }
+    lines.push(Node::text(title).bold().max_width(width).into());
     if !body.is_empty() && body != title {
-        lines.push(caption(body.into()));
+        lines.push(caption(body.into()).into());
     }
-    let content = lane(TEXT_WIDTH, Node::Column { children: lines, gap: Some(2.0), align: Align::Start }, Align::Start);
+    let content = lane(width, Node::Column { children: lines, gap: Some(2.0), align: Align::Start }, Align::Start);
     let content = if ping.app.is_empty() {
         content
     } else {
@@ -284,7 +283,8 @@ fn row(look: &Look, ping: &Ping, past: bool) -> Node {
         format!("{verb} {app}: {title}"),
         command(action, ping.id.to_string()),
     );
-    let message = Node::quiet(content, dismiss, 4.0);
+    let message = Node::quiet(content, dismiss, 4.0).across(NOTE_WIDTH);
+    let message = if past { message } else { message.resting(caption(time).max_width(clock)) };
     // A code gets its own target, outside the button that launches the sender.
     match &ping.code {
         Some(code) => Node::Column { children: vec![message, copy_code(code)], gap: Some(0.0), align: Align::Start },
@@ -357,7 +357,7 @@ fn apps(look: &Look) -> Node {
                 Align::Start,
             ),
             Node::button(
-                Node::text("Show again").tone(Tone::Accent).into(),
+                Node::text("Show again").bold().into(),
                 format!("Show {name} again"),
                 command("pings.rule", format!("show {app}")),
             ),

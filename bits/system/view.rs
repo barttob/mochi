@@ -18,8 +18,9 @@ const HOT: i32 = 85;
 /// More drives than this are left to Task Manager and Explorer.
 const DRIVES: usize = 8;
 
+/// Meters show `Normal` in the accent colour, icons in the text's.
 fn usage_tone(percent: u8) -> Tone {
-    if percent >= 90 { Tone::Warning } else { Tone::Accent }
+    if percent >= 90 { Tone::Warning } else { Tone::Normal }
 }
 
 fn meter(percent: u8, width: f32) -> Node {
@@ -44,7 +45,7 @@ pub fn closed(shown: Option<&Shown>, items: &[Item]) -> Node {
                 };
                 return plain(glyph::THERMOMETER, TextSize::Body, format!("{degrees}°"), heat_tone(degrees));
             }
-            Item::Network => return plain(glyph::DOWNLOAD, TextSize::Caption, shown.down.clone(), Tone::Accent),
+            Item::Network => return plain(glyph::DOWNLOAD, TextSize::Caption, shown.down.clone(), Tone::Normal),
         };
         let Some(value) = value else { return plain(icon, TextSize::Body, "—".into(), Tone::Muted) };
         let reading = Node::Column {
@@ -58,7 +59,7 @@ pub fn closed(shown: Option<&Shown>, items: &[Item]) -> Node {
 }
 
 fn heat_tone(degrees: i32) -> Tone {
-    if degrees >= HOT { Tone::Warning } else { Tone::Accent }
+    if degrees >= HOT { Tone::Warning } else { Tone::Normal }
 }
 
 pub fn open(shown: &Shown) -> Node {
@@ -118,7 +119,7 @@ fn graphics(first: &Card, others: &[Card]) -> Node {
 fn drives(shown: &Shown) -> Node {
     let half = (INNER - 16.0) / 2.0;
     let title = Node::row([
-        Node::icon_sized(glyph::DRIVE, TextSize::Body, Tone::Accent),
+        Node::icon_sized(glyph::DRIVE, TextSize::Body, Tone::Muted),
         Node::text("Drives").bold().tone(Tone::Muted).into(),
     ]);
     let doing = format!("Read {} · Write {}", shown.read, shown.written);
@@ -164,7 +165,7 @@ fn resource(icon: char, label: &str, percent: u8, detail: Option<String>) -> Nod
 fn transfer(icon: char, label: &str, rate: &str) -> Node {
     let width = (WIDTH - GAP) / 2.0 - 20.0;
     let heading = Node::row([
-        Node::icon_sized(icon, TextSize::Body, Tone::Accent),
+        Node::icon_sized(icon, TextSize::Body, Tone::Muted),
         Node::text(label).bold().tone(Tone::Muted).into(),
     ]);
     Node::card(Node::Column {

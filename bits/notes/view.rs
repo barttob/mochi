@@ -23,7 +23,7 @@ const ROOM: usize = 46;
 pub const MORE: &str = "There is more in the file";
 
 pub fn closed() -> Node {
-    Node::icon_sized(glyph::NOTE, TextSize::Body, Tone::Accent)
+    Node::icon(glyph::NOTE)
 }
 
 fn with_id(name: &str, note: &Note) -> Action {

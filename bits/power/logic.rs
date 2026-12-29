@@ -41,7 +41,7 @@ pub(crate) fn battery(power: &PowerState) -> Option<(char, u8, Tone)> {
             n => 0xE850 + n,
         },
     };
-    let tone = if power.on_battery && percent <= 20 { Tone::Warning } else { Tone::Accent };
+    let tone = if power.on_battery && percent <= 20 { Tone::Warning } else { Tone::Normal };
     Some((char::from_u32(code)?, percent, tone))
 }
 
@@ -78,10 +78,10 @@ mod tests {
         assert_eq!(reading(100, false, false).0, '\u{E83F}');
         assert_eq!(reading(76, false, false).0, '\u{E857}');
         assert_eq!(reading(95, true, false).0, '\u{E83E}');
-        assert_eq!(reading(5, true, false), ('\u{E85A}', 5, Tone::Accent));
+        assert_eq!(reading(5, true, false), ('\u{E85A}', 5, Tone::Normal));
         assert_eq!(reading(42, false, true).0, '\u{E867}');
         assert_eq!(reading(20, false, false).2, Tone::Warning);
-        assert_eq!(reading(21, false, false).2, Tone::Accent);
+        assert_eq!(reading(21, false, false).2, Tone::Normal);
         let mut s = PowerState::default();
         assert_eq!(battery(&s), None);
         assert_eq!(tooltip(&s), "Power");

@@ -17,7 +17,7 @@ pub fn closed(text: Option<&str>, default_format: bool) -> Node {
     if default_format && let Some((time, date)) = text.rsplit_once("  ") {
         return Node::Row {
             children: vec![
-                Node::icon_sized(glyph::CLOCK, TextSize::Caption, Tone::Accent),
+                Node::icon_sized(glyph::CLOCK, TextSize::Caption, Tone::Muted),
                 Node::text(time).bold().into(),
                 Node::text(date).tone(Tone::Muted).into(),
             ],
@@ -39,8 +39,8 @@ pub fn calendar(id: &str, shown: (u16, u8), now: LocalTime, clock: String, date:
         gap: Some(2.0),
         align: Align::Start,
     };
-    let icon = Node::icon_sized(glyph::CLOCK, TextSize::Title, Tone::Accent);
-    let tile = Node::Group { style: GroupStyle::Tile(Tone::Accent), content: Box::new(icon) };
+    let icon = Node::icon_sized(glyph::CLOCK, TextSize::Title, Tone::Muted);
+    let tile = Node::Group { style: GroupStyle::Tile(Tone::Muted), content: Box::new(icon) };
     let header = Node::card(Node::Row {
         children: vec![
             tile,

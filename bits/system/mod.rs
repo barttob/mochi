@@ -114,7 +114,7 @@ mod tests {
         use mochi_ui::Tone;
         let mut bit = bit("");
         for (cpu, memory, expected) in
-            [(89.0, 90, [Tone::Accent, Tone::Warning]), (90.0, 89, [Tone::Warning, Tone::Accent])]
+            [(89.0, 90, [Tone::Normal, Tone::Warning]), (90.0, 89, [Tone::Warning, Tone::Normal])]
         {
             bit.update(&Event::System(SystemStats {
                 cpu_percent: cpu,

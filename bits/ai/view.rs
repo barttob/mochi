@@ -9,10 +9,18 @@ use super::config::Period;
 use super::logic::{Reading, Shown};
 use crate::lane;
 
+/// Nearly used up warns.
+fn tone(reading: Reading) -> Tone {
+    if reading.percent >= 90 { Tone::Warning } else { Tone::Normal }
+}
+
 pub fn closed([codex, claude]: [Shown; 2], period: Period) -> Node {
-    let label = |mark, sub: Shown| Node::Row {
-        children: vec![Node::Mark { mark, size: TextSize::Body }, Node::text(sub.value(period)).bold().into()],
-        gap: Some(5.0),
+    let label = |mark, sub: Shown| {
+        let value = match sub.reading(period) {
+            Some(reading) => Node::text(format!("{}%", reading.percent)).tone(tone(reading)),
+            None => Node::text("—"),
+        };
+        Node::Row { children: vec![Node::Mark { mark, size: TextSize::Body }, value.bold().into()], gap: Some(5.0) }
     };
     // Well over the gap inside a label, so each percentage reads with its own mark.
     Node::Row { children: vec![label(Mark::OpenAi, codex), label(Mark::Claude, claude)], gap: Some(14.0) }
@@ -25,7 +33,7 @@ fn meter(label: &str, reading: Option<Reading>) -> Node {
     let Some(r) = reading else {
         return Node::row([title, Node::text("No current reading").tone(Tone::Muted).into()]);
     };
-    let tone = if r.percent >= 90 { Tone::Warning } else { Tone::Accent };
+    let tone = tone(r);
     let percent = lane(52.0, Node::text(format!("{}%", r.percent)).bold().tone(tone).into(), Align::End);
     let reset = Node::text(format!("Resets in {}", r.reset())).size(TextSize::Caption).tone(Tone::Muted).into();
     let line = Node::Row { children: vec![title, percent, lane(WIDTH - 128.0, reset, Align::End)], gap: Some(0.0) };

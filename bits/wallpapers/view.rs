@@ -13,7 +13,7 @@ const GAP: f32 = 6.0;
 const ABREAST: usize = 3;
 
 pub fn closed() -> Node {
-    Node::icon_sized(glyph::WALLPAPER, TextSize::Body, Tone::Accent)
+    Node::icon(glyph::WALLPAPER)
 }
 
 pub fn open(state: &WallpapersState, current: Option<&str>) -> Node {
