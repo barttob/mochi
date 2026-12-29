@@ -747,7 +747,8 @@ state and offers Minimise, Maximise or Restore, Keep on top or Unpin, and Close.
 | `lyrics` | `false` | `true` shows synced lyrics: the line being sung in the closed Blob, and the previous, current and next line in the open look |
 
 Shows what is playing with its cover, when the player gives Windows one; left click opens playback controls lit in the
-cover's colour, and a seek slider with elapsed time on the left and duration on the right. Under them is the audio
+cover's colour, and a seek slider with elapsed time on the left and duration on the right. The play button and the
+slider take the cover's colour too, here and on the home tab. Under them is the audio
 output in use; click it (`bit.media.outputs`) to list the others, and one of those to make it the default for
 every use, as Windows' sound settings do (`media.output <id>`). Middle click plays or pauses. In the Blob, a playing
 song is an activity.

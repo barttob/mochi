@@ -72,7 +72,9 @@ impl SliderDrag {
         let Some(start) = ops.iter().position(|op| matches!(op, DrawOp::Fill { rect, .. } if *rect == track)) else {
             return;
         };
-        let slider = crate::layout::slider_ops(track, thumb, value, theme);
+        // The filled part has the slider's accent, which may be its own (`Node::Accented`).
+        let Some(&DrawOp::Fill { colour, .. }) = ops.get(start + 1) else { return };
+        let slider = crate::layout::slider_ops(track, thumb, value, &theme.palette.with_accent(colour));
         let (paint, following) = ops[start..].split_at_mut(slider.len());
         paint.clone_from_slice(&slider);
         if let Some(DrawOp::Text { text, rect, centre, .. }) =
@@ -154,12 +156,21 @@ pub fn draw(
         if matches!(hit.target, HitTarget::Action(_) | HitTarget::Item { .. } | HitTarget::Submit) {
             let rect = hit.rect.offset(dx, dy);
             // Under everything, or it would hide what is on the button; but over a fill that would hide it.
-            let filled = ops.iter().rposition(|op| {
-                matches!(op, DrawOp::Fill { rect: fill, colour, .. } if *colour == palette.accent
-                    && fill.x <= rect.x && fill.y <= rect.y
-                    && fill.right() >= rect.right() && fill.bottom() >= rect.bottom())
+            // A button with an accent of its own (`Node::Accented`) is filled exactly.
+            let filled = ops.iter().enumerate().rev().find_map(|(i, op)| match op {
+                DrawOp::Fill { rect: fill, colour, .. }
+                    if (*fill == rect && colour.a == 255)
+                        || (*colour == palette.accent
+                            && fill.x <= rect.x
+                            && fill.y <= rect.y
+                            && fill.right() >= rect.right()
+                            && fill.bottom() >= rect.bottom()) =>
+                {
+                    Some((i + 1, palette.with_accent(*colour).on_accent.with_alpha(34)))
+                }
+                _ => None,
             });
-            let (at, colour) = filled.map_or((0, palette.raised), |i| (i + 1, palette.on_accent.with_alpha(34)));
+            let (at, colour) = filled.unwrap_or((0, palette.raised));
             ops.insert(at, DrawOp::Fill { rect, radius, colour });
         }
     }
@@ -619,6 +630,50 @@ mod tests {
             assert_ne!(colour, theme.palette.accent);
             assert!(matches!(ops.last(), Some(DrawOp::Text { .. })), "never over the words");
         }
+    }
+
+    #[test]
+    fn a_control_with_its_own_accent_keeps_it_under_the_pointer_and_while_dragged() {
+        use mochi_glaze::Rgba;
+
+        use crate::{Node, layout, layout::tests::FixedMeasure};
+        let theme = Theme::default();
+        let own = theme.palette.with_accent(Rgba::rgb(235, 110, 160));
+        assert_ne!(own.accent, theme.palette.accent);
+        let laid = |content| {
+            let node = Node::Accented { content: Box::new(content), colour: own.accent };
+            layout(&node, 200.0, &theme, &FixedMeasure)
+        };
+        let fills = |ops: &[DrawOp]| -> Vec<Rgba> {
+            ops.iter()
+                .filter_map(|op| if let DrawOp::Fill { colour, .. } = op { Some(*colour) } else { None })
+                .collect()
+        };
+
+        let button = laid(Node::Button {
+            content: Box::new(Node::text("Go").into()),
+            action: Action::command("media.play_pause"),
+            label: "Go".into(),
+            filled: true,
+            on: None,
+        });
+        let ops = draw(&button, Some(0), None, None, (3.0, 4.0), 5.0, &theme);
+        assert_eq!(fills(&ops), [own.accent, own.on_accent.with_alpha(34)]);
+        assert!(matches!(ops.last(), Some(DrawOp::Text { colour, .. }) if *colour == own.on_accent));
+
+        let slider = laid(Node::Slider {
+            value: 0.1,
+            command: "media.seek".into(),
+            label: "Position".into(),
+            width: 100.0,
+            duration_ms: Some(1000),
+        });
+        let mut ops = draw(&slider, None, None, None, (3.0, 4.0), 5.0, &theme);
+        let before = ops.clone();
+        SliderDrag::begin(&slider, 0, 60.0).unwrap().preview(&slider, &mut ops, (3.0, 4.0), &theme);
+        assert_ne!(ops, before);
+        assert_eq!(fills(&ops), fills(&before));
+        assert_eq!(fills(&ops)[1], own.accent);
     }
 
     #[test]

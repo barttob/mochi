@@ -62,10 +62,19 @@ pub fn closed(state: Option<&MediaState>, moving: bool) -> Node {
     }
 }
 
-/// A transport button; play and pause stand out.
-fn transport(glyph: char, label: &str, action: Action, face: Node) -> Node {
+/// `content` with the cover's colour as its accent; the theme's when there is no cover.
+fn accented(state: &MediaState, content: Node) -> Node {
+    match colour(state) {
+        Some(colour) => Node::Accented { content: Box::new(content), colour },
+        None => content,
+    }
+}
+
+/// A transport button; play and pause stand out, in the cover's colour.
+fn transport(state: &MediaState, glyph: char, label: &str, action: Action, face: Node) -> Node {
     let filled = matches!(glyph, glyph::PLAY | glyph::PAUSE);
-    Node::Button { content: Box::new(face), label: label.into(), action, filled, on: None }
+    let button = Node::Button { content: Box::new(face), label: label.into(), action, filled, on: None };
+    if filled { accented(state, button) } else { button }
 }
 
 /// What the Blob shows while something plays: the line being sung, if known, else the song.
@@ -87,7 +96,7 @@ pub fn glance(id: &str, state: &MediaState, position: Option<u64>) -> Node {
     const SMALL: f32 = 48.0;
     let buttons: Vec<Node> = logic::buttons(state)
         .into_iter()
-        .map(|(g, label, action)| transport(g, label, action, Node::icon(g)))
+        .map(|(g, label, action)| transport(state, g, label, action, Node::icon(g)))
         .collect();
     // An icon button with a body-sized glyph is 35 DIPs wide.
     let room = CARD - 16.0 - SMALL - 10.0 - 35.0 * buttons.len() as f32;
@@ -117,7 +126,7 @@ pub fn glance(id: &str, state: &MediaState, position: Option<u64>) -> Node {
         rows.push(Node::Row {
             children: vec![
                 time(position.unwrap_or(0).min(duration), Align::Start),
-                Node::progress(value, CARD - 16.0 - 88.0),
+                accented(state, Node::progress(value, CARD - 16.0 - 88.0)),
                 time(duration, Align::End),
             ],
             gap: Some(0.0),
@@ -240,18 +249,19 @@ fn track(state: &MediaState, position: Option<u64>, moving: bool) -> Node {
             let main = matches!(g, glyph::PLAY | glyph::PAUSE);
             let size = if main { TextSize::Title } else { TextSize::Subtitle };
             let face = lane(if main { 42.0 } else { 28.0 }, Node::icon_sized(g, size, Tone::Normal), Align::Centre);
-            transport(g, label, action, face)
+            transport(state, g, label, action, face)
         });
         Some(Node::Row { children: buttons.collect(), gap: Some(10.0) })
     };
     if let (Some(value), Some(duration)) = (logic::seek_fraction(state, position), state.duration_ms) {
-        children.push(Node::Slider {
+        let slider = Node::Slider {
             value,
             command: "media.seek".into(),
             label: "Position".into(),
             width: LINE,
             duration_ms: Some(duration),
-        });
+        };
+        children.push(accented(state, slider));
         let elapsed = mochi_ui::controls::clock(position.unwrap_or(0).min(duration));
         let end = mochi_ui::controls::clock(duration);
         let side = 92.0;

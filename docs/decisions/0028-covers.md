@@ -12,6 +12,8 @@
 - **The light** (`Node::Glow`) is a radial gradient in that colour behind the open look. Layout puts it under
   everything else, dims it on dark surfaces and pales it on light ones, so the words on it stay readable. The Blob's
   shape clips it; a popover, whose panel clips nothing, has it kept inside its rounded corners.
+- **The play button and the timeline** take that colour as their accent (`Node::Accented`), in the media tab and on
+  Home's card, made lighter or darker where it could not be read. Without a cover they keep the theme's accent.
 - **The bars** (`Node::Bars`) are five small visuals on the painted surface, each with a looping animation Windows runs.
   A redraw that leaves them as they were does not touch them, so they do not start over every second. A picture out
   of sight is shrunk to a pixel, which takes its bars away.

@@ -4,7 +4,7 @@
 //! vertically; text that does not fit is cut with an ellipsis by the painter. `layout_upright` is for places that are
 //! high and narrow, where rows stack and text breaks or turns instead.
 
-use mochi_glaze::{Rgba, Scheme, TextSize, Theme};
+use mochi_glaze::{Palette, Rgba, Scheme, TextSize, Theme};
 
 use crate::draw::{DrawOp, Font, Hit, HitTarget, Laid, Measure, Quiet, RectF};
 use crate::edit::{Editor, area};
@@ -173,6 +173,10 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             out.ops.push(DrawOp::Glow { rect, colour: soft(*colour, ctx.theme.palette.scheme), within: None });
             out
         }
+        Node::Accented { content, colour } => {
+            let theme = Theme { palette: ctx.theme.palette.with_accent(*colour), ..ctx.theme.clone() };
+            lay(content, max_width, &Ctx { theme: &theme, ..*ctx })
+        }
         Node::Row { children, gap } if ctx.upright => lay_row_or_stack(children, gap.unwrap_or(GAP), max_width, ctx),
         Node::Row { children, gap } => lay_row(children, gap.unwrap_or(GAP), max_width, ctx),
         Node::Wrap { children, gap } => lay_wrap(children, gap.unwrap_or(GAP), max_width, ctx),
@@ -237,7 +241,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
             let value = value.clamp(0.0, 1.0);
             let thumb = (width / 2.0).min(7.0);
             let track = RectF::new(thumb, SLIDER_HEIGHT / 2.0 - 2.0, (width - 2.0 * thumb).max(0.0), 4.0);
-            let ops = Vec::from(slider_ops(track, thumb, value, ctx.theme));
+            let ops = Vec::from(slider_ops(track, thumb, value, &ctx.theme.palette));
             let rect = RectF::new(0.0, 0.0, width, SLIDER_HEIGHT);
             let target = HitTarget::Slider { track, command: command.clone(), value, duration_ms: *duration_ms };
             Laid {
@@ -379,8 +383,7 @@ fn lay(node: &Node, max_width: f32, ctx: &Ctx) -> Laid {
     }
 }
 
-pub(crate) fn slider_ops(track: RectF, thumb: f32, value: f32, theme: &Theme) -> [DrawOp; 5] {
-    let p = &theme.palette;
+pub(crate) fn slider_ops(track: RectF, thumb: f32, value: f32, p: &Palette) -> [DrawOp; 5] {
     let filled = RectF { w: track.w * value, ..track };
     let knob = RectF::new(filled.right() - thumb, track.y + track.h / 2.0 - thumb, 2.0 * thumb, 2.0 * thumb);
     [

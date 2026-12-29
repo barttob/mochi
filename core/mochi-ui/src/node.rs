@@ -156,6 +156,11 @@ pub enum Node {
         centre: (f32, f32),
         reach: f32,
     },
+    /// `content` with `colour` as its accent, as far as it can be read on the surface.
+    Accented {
+        content: Box<Node>,
+        colour: Rgba,
+    },
     /// Children side by side, centred vertically. `gap` None takes `layout::GAP`.
     Row {
         children: Vec<Node>,
@@ -409,6 +414,7 @@ impl Node {
             Node::Glow { content, colour, centre, reach } => {
                 Node::Glow { content: Box::new(content.inert()), colour, centre, reach }
             }
+            Node::Accented { content, colour } => Node::Accented { content: Box::new(content.inert()), colour },
             Node::Quiet { row, buttons, gap } => Node::quiet(row.inert(), buttons.inert(), gap),
             Node::Ring { value, size, tone, content } => {
                 Node::Ring { value, size, tone, content: Box::new(content.inert()) }
@@ -458,6 +464,7 @@ impl Node {
             | Node::Grid { cells: children, .. } => children.iter().for_each(|c| c.visit(f)),
             Node::Group { content, .. }
             | Node::Glow { content, .. }
+            | Node::Accented { content, .. }
             | Node::Ring { content, .. }
             | Node::LeaveRoom { content, .. } => content.visit(f),
             Node::Button { content, .. }
