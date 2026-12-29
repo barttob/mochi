@@ -224,7 +224,7 @@ mod tests {
         assert!(bit.update(&Event::Time(now)));
         assert_eq!(bit.closed().texts(), ["Thursday"]);
         let open = bit.open().unwrap();
-        assert!(open.texts().starts_with(&["09:42", "UTC-3:30", "Thursday 5 February 2026", "March 2026"]));
+        assert!(open.texts().starts_with(&["Thursday 5 February 2026", "09:42", "UTC-3:30", "March 2026"]));
         assert!(open.actions().contains(&Action::Open("ms-settings:dateandtime".into())));
     }
 }

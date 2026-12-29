@@ -729,8 +729,8 @@ Copies of a Bit share one history or task list. If you place multiple ids of the
 | `format` | the locale's short time, then `  ddd d MMM` |
 
 `format` uses Windows date and time pictures: `d dd ddd dddd M MM MMM MMMM yy yyyy h hh H HH m mm s ss t tt`, with
-text in single quotes kept as written. With `s` or `ss` the clock ticks every second. Left click shows the local
-time, UTC offset and full date above a calendar. The clock stays on today while you browse months
+text in single quotes kept as written. With `s` or `ss` the clock ticks every second. Left click shows the full
+date, local time and UTC offset above a calendar. The clock stays on today while you browse months
 (`bit.<id>.previous_month`, `bit.<id>.next_month`, `bit.<id>.today`); right click opens Windows' date and time
 settings. In the Blob its tab is called Calendar.
 

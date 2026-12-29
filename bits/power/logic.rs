@@ -3,15 +3,21 @@
 use mochi_core::events::{PowerMode, PowerState};
 use mochi_ui::{Tone, glyph};
 
-/// Glyph, label and command of every power menu entry, in menu order; the last opens Tune.
-pub const ENTRIES: [(char, &str, &str); 7] = [
-    (glyph::LOCK, "Lock", "power.lock"),
+/// Glyph, label and command of a power menu entry.
+pub type Entry = (char, &'static str, &'static str);
+
+/// The large buttons.
+pub const MAIN: [Entry; 3] = [
     (glyph::SLEEP, "Sleep", "power.sleep"),
-    (glyph::HIBERNATE, "Hibernate", "power.hibernate"),
     (glyph::RESTART, "Restart", "power.restart"),
     (glyph::POWER, "Shut down", "power.shutdown"),
+];
+
+/// The small ones under them.
+pub const OTHERS: [Entry; 3] = [
+    (glyph::LOCK, "Lock", "power.lock"),
+    (glyph::HIBERNATE, "Hibernate", "power.hibernate"),
     (glyph::SIGN_OUT, "Sign out", "power.signout"),
-    (glyph::SETTINGS, "Mochi settings", "tune.open"),
 ];
 
 pub(crate) fn mode_name(mode: PowerMode) -> &'static str {

@@ -28,6 +28,10 @@ main buttons, icons and progress alike. Home and the media tab are the first to 
   clocks are a row each, with one blue button in all instead of three. A time too wide for its ring gets smaller.
   During a focus session the timer's row has the usual lengths, and no field for others. A ring in the middle of the
   card was turned down: it made the panel taller than before, where this one is shorter.
+- **The clock is about the time**, large and centred over the month, as on Home. Its settings moved under the month.
+- **Power is about the battery's charge**, a large number over its level. Sleep, restart and shut down are the large
+  buttons, and lock, hibernate and sign out small ones under them. A PC without a battery has only the buttons. A ring
+  around the charge was tried in pictures; the number was preferred.
 - **What is off is not blue.** The slider of a muted app, speaker or microphone is grey (`tone` of `Node::Slider`), and
   stays so while it is dragged.
 - **Pocket has one blue thing**, the pocket shown. Copy or Move is raised, and Paste is blue only in an empty pocket.

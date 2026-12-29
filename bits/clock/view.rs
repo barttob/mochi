@@ -30,25 +30,15 @@ pub fn closed(text: Option<&str>, default_format: bool) -> Node {
 /// The local clock stays on today while the calendar browses other months.
 pub fn calendar(id: &str, shown: (u16, u8), now: LocalTime, clock: String, date: String, locale: &LocaleNames) -> Node {
     let offset = time::utc_offset(now.utc_offset_minutes.into());
-    let reading = Node::row([
-        Node::text(clock).size(TextSize::Title).bold().into(),
-        Node::text(offset).size(TextSize::Caption).tone(Tone::Muted).bold().into(),
-    ]);
-    let details = Node::Column {
-        children: vec![reading, Node::text(date).max_width(258.0).into()],
-        gap: Some(2.0),
-        align: Align::Start,
-    };
-    let icon = Node::icon_sized(glyph::CLOCK, TextSize::Title, Tone::Muted);
-    let tile = Node::Group { style: GroupStyle::Tile(Tone::Muted), content: Box::new(icon) };
-    let header = Node::card(Node::Row {
+    let header = Node::Column {
         children: vec![
-            tile,
-            lane(258.0, details, Align::Start),
-            Node::icon_button(glyph::SETTINGS, "Date and time settings", settings()),
+            Node::text(date).into(),
+            Node::text(clock).size(TextSize::Display).bold().into(),
+            Node::text(offset).size(TextSize::Caption).tone(Tone::Muted).into(),
         ],
-        gap: Some(11.0),
-    });
+        gap: Some(2.0),
+        align: Align::Centre,
+    };
     let grid = crate::month::grid(id, shown.0, shown.1, locale, |day| {
         let text = Node::text(day.to_string());
         if shown == (now.year, now.month) && day == now.day {
@@ -69,5 +59,10 @@ pub fn calendar(id: &str, shown: (u16, u8), now: LocalTime, clock: String, date:
             }
         }
     });
-    Node::Column { children: vec![header, grid], gap: Some(10.0), align: Align::Centre }
+    let face = Node::row([
+        Node::icon_sized(glyph::SETTINGS, TextSize::Caption, Tone::Muted),
+        Node::text("Date and time settings").tone(Tone::Muted).into(),
+    ]);
+    let more = Node::button(face, "Date and time settings", settings());
+    Node::Column { children: vec![header, grid, more], gap: Some(10.0), align: Align::Centre }
 }

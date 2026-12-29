@@ -11,6 +11,8 @@ use crate::lane;
 
 const WIDTH: f32 = 376.0;
 const INNER: f32 = WIDTH - 20.0;
+/// The settings button's width.
+const COG: f32 = 40.0;
 
 pub fn closed(state: &PowerState) -> Node {
     let Some((icon, percent, tone)) = logic::battery(state) else {
@@ -20,20 +22,25 @@ pub fn closed(state: &PowerState) -> Node {
 }
 
 pub fn open(state: &PowerState) -> Node {
+    let battery = logic::battery(state);
     let title = Node::text("Power").size(TextSize::Title).heading().into();
     let mut status = Vec::with_capacity(2);
     if state.keep_awake {
         status.push(Node::text("Keep awake").size(TextSize::Caption).tone(Tone::Accent).bold().into());
     }
-    if let Some(mode) = state.mode {
+    if let Some(mode) = state.mode.filter(|_| battery.is_none()) {
         status.push(Node::text(logic::mode_name(mode)).tone(Tone::Muted).into());
     }
     let header = Node::Row {
-        children: vec![lane(124.0, title, Align::Start), lane(WIDTH - 124.0, Node::row(status), Align::End)],
+        children: vec![
+            lane(124.0, title, Align::Start),
+            lane(WIDTH - 124.0 - COG, Node::row(status), Align::End),
+            Node::icon_button(glyph::SETTINGS, "Mochi settings", Action::command("tune.open")),
+        ],
         gap: Some(0.0),
     };
     let mut children = vec![header];
-    if let Some((icon, percent, tone)) = logic::battery(state) {
+    if let Some((icon, percent, tone)) = battery {
         let source = if state.charging {
             "Charging"
         } else if state.on_battery {
@@ -41,13 +48,19 @@ pub fn open(state: &PowerState) -> Node {
         } else {
             "Plugged in"
         };
-        let mut info = vec![Node::icon_sized(icon, TextSize::Subtitle, tone), Node::text(source).bold().into()];
-        if state.saver {
-            info.push(Node::text("Saver on").size(TextSize::Caption).tone(Tone::Muted).into());
+        let mut words = vec![
+            Node::text(source).size(TextSize::Subtitle).heading().into(),
+            Node::text(format!("{percent}%")).size(TextSize::Display).bold().into(),
+        ];
+        let mode = state.mode.map(|mode| format!("{} mode", logic::mode_name(mode)));
+        let details: Vec<String> = mode.into_iter().chain(state.saver.then(|| "Saver on".into())).collect();
+        if !details.is_empty() {
+            words.push(Node::text(details.join("  ·  ")).size(TextSize::Caption).tone(Tone::Muted).into());
         }
-        let level = Node::text(format!("{percent}%")).size(TextSize::Title).bold().into();
+        let words = Node::Column { children: words, gap: Some(3.0), align: Align::Start };
+        let picture = Node::icon_sized(icon, TextSize::Display, tone);
         let row = Node::Row {
-            children: vec![lane(INNER - 80.0, Node::row(info), Align::Start), lane(80.0, level, Align::End)],
+            children: vec![lane(INNER - 80.0, words, Align::Start), lane(80.0, picture, Align::End)],
             gap: Some(0.0),
         };
         children.push(Node::card(Node::Column {
@@ -56,31 +69,23 @@ pub fn open(state: &PowerState) -> Node {
             align: Align::Start,
         }));
     }
-    let (&(gear, label, command), session) = logic::ENTRIES.split_last().expect("settings follows the session actions");
-    for group in session.chunks(3) {
-        let buttons = group.iter().map(|&(icon, label, command)| {
-            let tone = if icon == glyph::POWER { Tone::Danger } else { Tone::Normal };
-            let tile = Node::Group {
-                style: GroupStyle::Tile(tone),
-                content: Box::new(Node::icon_sized(icon, TextSize::Subtitle, tone)),
-            };
-            let content = Node::Column {
-                children: vec![tile, Node::text(label).bold().into()],
-                gap: Some(6.0),
-                align: Align::Centre,
-            };
-            Node::button(lane(100.0, content, Align::Centre), label, Action::command(command))
-        });
-        children.push(Node::card(Node::Wrap { children: buttons.collect(), gap: Some(4.0) }));
-    }
-    let settings = Node::Row {
-        children: vec![
-            Node::icon_sized(gear, TextSize::Body, Tone::Muted),
-            lane(298.0, Node::text(label).bold().into(), Align::Start),
-            Node::icon_sized(glyph::CHEVRON_RIGHT, TextSize::Caption, Tone::Muted),
-        ],
-        gap: Some(10.0),
+    let row = |entries: [logic::Entry; 3], size, icon_size| {
+        let buttons = entries.map(|entry| round(entry, size, icon_size));
+        Node::Wrap { children: buttons.into(), gap: Some(4.0) }
     };
-    children.push(Node::button(settings, label, Action::command(command)));
-    Node::Column { children, gap: Some(10.0), align: Align::Centre }
+    let rows = vec![row(logic::MAIN, 60.0, TextSize::Title), row(logic::OTHERS, 40.0, TextSize::Subtitle)];
+    children.push(Node::card(Node::Column { children: rows, gap: Some(8.0), align: Align::Start }));
+    Node::Column { children, gap: Some(10.0), align: Align::Start }
+}
+
+/// A button of the menu: its icon in a circle `size` DIPs wide, over its name.
+fn round((icon, label, command): logic::Entry, size: f32, icon_size: TextSize) -> Node {
+    let tone = if icon == glyph::POWER { Tone::Danger } else { Tone::Normal };
+    let strut = vec![Node::Spacer(0.0), Node::Spacer(0.0)];
+    let height = Node::Column { children: strut, gap: Some(size), align: Align::Start };
+    let icon = Node::Row { children: vec![height, Node::icon_sized(icon, icon_size, tone)], gap: Some(0.0) };
+    let disc = Node::Group { style: GroupStyle::Pill, content: Box::new(lane(size, icon, Align::Centre)) };
+    let face = vec![disc, Node::text(label).bold().into()];
+    let face = Node::Column { children: face, gap: Some(7.0), align: Align::Centre };
+    Node::button(lane(100.0, face, Align::Centre), label, Action::command(command))
 }

@@ -93,13 +93,13 @@ mod tests {
         let menu = bit.open().unwrap();
         assert!(menu.texts().contains(&"76%") && menu.texts().contains(&"On battery"));
         let actions = [
-            "power.lock",
+            "tune.open",
             "power.sleep",
-            "power.hibernate",
             "power.restart",
             "power.shutdown",
+            "power.lock",
+            "power.hibernate",
             "power.signout",
-            "tune.open",
         ];
         assert_eq!(menu.actions(), actions.map(Action::command));
         let charging = PowerState { battery_percent: Some(12), charging: true, ..Default::default() };
@@ -110,5 +110,12 @@ mod tests {
         let desktop = bit.open().unwrap();
         assert!(!desktop.texts().contains(&"Charging"));
         assert_eq!(desktop.actions(), menu.actions());
+
+        let mode = Some(mochi_core::events::PowerMode::Balanced);
+        let state = PowerState { mode, keep_awake: true, saver: true, ..Default::default() };
+        bit.update(&Event::Power(state));
+        assert_eq!(bit.open().unwrap().texts()[..3], ["Power", "Keep awake", "Balanced"]);
+        bit.update(&Event::Power(PowerState { battery_percent: Some(40), ..state }));
+        assert!(bit.open().unwrap().texts().contains(&"Balanced mode  ·  Saver on"));
     }
 }
