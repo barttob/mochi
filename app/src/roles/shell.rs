@@ -671,6 +671,8 @@ impl Controller {
             self.slot = slot;
             self.blob.place(slot);
         }
+        // Also when the gap is where it was: the Bar may be a new one.
+        self.host.keep_below(self.blob.window());
     }
 
     fn update_notice(&self) {

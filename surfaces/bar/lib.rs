@@ -29,6 +29,7 @@ use mochi_ui::{Node, controls};
 use mochi_windows::composition::Compositor;
 use mochi_windows::monitors;
 use mochi_windows::paint::Painter;
+use mochi_windows::toplevel::WindowId;
 use mochi_windows::window::{Waker, WindowEvent};
 
 use bar::Bar;
@@ -261,6 +262,11 @@ impl Host {
     /// Whether Bit `id` is on a Bar.
     pub fn has(&self, id: &str) -> bool {
         self.with(|inner| inner.bars.iter().any(|bar| bar.pill_of(id).is_some()))
+    }
+
+    /// Keeps every Bar below the Blob's window.
+    pub fn keep_below(&self, blob: Option<WindowId>) {
+        self.with(|inner| inner.bars.iter().for_each(|bar| bar.keep_below(blob)));
     }
 
     /// The gap a visible Bar keeps for the Blob, if any.

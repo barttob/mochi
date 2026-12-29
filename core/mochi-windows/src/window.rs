@@ -236,6 +236,8 @@ struct Slot {
     caption_pressed: Cell<Option<CaptionButton>>,
     /// The smallest outer size, in DIPs, the user may drag the window to.
     min_size: Cell<Option<(f32, f32)>>,
+    /// The window this one stays below (see `Window::keep_below`).
+    above: Cell<Option<HWND>>,
     title: String,
     /// Made when a screen reader asks or something is said.
     reader: OnceCell<Reader>,
@@ -300,6 +302,7 @@ impl Window {
             caption: Cell::new(None),
             caption_pressed: Cell::new(None),
             min_size: Cell::new(None),
+            above: Cell::new(None),
             title: spec.title.to_string(),
             reader: OnceCell::new(),
         });
@@ -462,6 +465,20 @@ impl Window {
     pub fn raise(&self) {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         let _ = unsafe { SetWindowPos(self.0, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
+    }
+
+    /// Puts this always-on-top window right below `above`, another one, and keeps it there: whatever raises this one,
+    /// be it a click, raises both. None lets it go.
+    pub fn keep_below(&self, above: Option<crate::toplevel::WindowId>) {
+        let above = above.map(|id| id.hwnd());
+        if let Some(slot) = self.slot() {
+            slot.above.set(above);
+        }
+        if above.is_some() {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            // Fails only if that window is gone.
+            let _ = unsafe { SetWindowPos(self.0, above, 0, 0, 0, 0, flags) };
+        }
     }
 
     pub fn rect(&self) -> Rect {
@@ -701,6 +718,19 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
             info.ptMinTrackSize = POINT { x: (width * scale).round() as i32, y: (height * scale).round() as i32 };
             return LRESULT(0);
+        }
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    if msg == WM_WINDOWPOSCHANGING {
+        // SAFETY: `raw` is the live slot of this window (checked above).
+        if let Some(above) = unsafe { (*raw).above.get() }.filter(|above| unsafe { IsWindowVisible(*above) }.as_bool())
+        {
+            // SAFETY: lparam of WM_WINDOWPOSCHANGING points to a WINDOWPOS the window may change.
+            let change = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
+            if !change.flags.contains(SWP_NOZORDER) && [HWND_TOP, HWND_TOPMOST].contains(&change.hwndInsertAfter) {
+                Window(above).raise();
+                change.hwndInsertAfter = above;
+            }
         }
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
@@ -1045,6 +1075,46 @@ fn dispatch(raw: *const Slot, hwnd: HWND, event: WindowEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_kept_below_another_stays_there_when_raised() {
+        let window = |title| {
+            let spec = WindowSpec { title, kind: WindowKind::Overlay, rect: Rect::new(0, 0, 1, 1) };
+            let window = Window::create(&spec, |_, _| {}).unwrap();
+            window.set_region(Some(&[]));
+            window.show();
+            window
+        };
+        let is_above = |upper: Window, lower: Window| {
+            let mut next = unsafe { GetWindow(upper.0, GW_HWNDNEXT) };
+            while let Ok(hwnd) = next
+                && hwnd != lower.0
+            {
+                next = unsafe { GetWindow(hwnd, GW_HWNDNEXT) };
+            }
+            next.is_ok()
+        };
+        let (blob, bar) = (window("upper"), window("lower"));
+        assert!(is_above(bar, blob), "the newer one starts on top");
+        bar.keep_below(Some(blob.id()));
+        assert!(is_above(blob, bar));
+        bar.raise();
+        assert!(is_above(blob, bar));
+        // As a click does.
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        unsafe { SetWindowPos(bar.0, Some(HWND_TOP), 0, 0, 0, 0, flags) }.unwrap();
+        assert!(is_above(blob, bar));
+        // Both come up together.
+        let other = window("other");
+        bar.raise();
+        assert!(is_above(blob, bar) && is_above(bar, other));
+        blob.destroy();
+        other.raise();
+        bar.raise();
+        assert!(is_above(bar, other), "free again once that window is gone");
+        other.destroy();
+        bar.destroy();
+    }
 
     #[test]
     fn presses_close_together_count_up() {

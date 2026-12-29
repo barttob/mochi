@@ -283,6 +283,11 @@ impl Blob {
         self.with(|inner| inner.entries.iter().any(|e| e.bit.focusing()))
     }
 
+    /// The Blob's window, while it is on screen.
+    pub fn window(&self) -> Option<toplevel::WindowId> {
+        self.with(|inner| inner.island.as_ref().map(|island| island.window.id()))
+    }
+
     /// The services Bit `id` in the Blob needs.
     pub fn needs_of(&self, id: &str) -> Vec<Need> {
         self.with(|inner| inner.entries.iter().filter(|e| e.id == id).flat_map(|e| e.bit.needs()).collect())

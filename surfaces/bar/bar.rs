@@ -438,6 +438,12 @@ impl Bar {
         if hide { Request::Hidden } else { Request::Repositioned }
     }
 
+    /// Keeps the Bar below the Blob's window, which is wider than its gap at times: a click on the Bar would bring it
+    /// up over the rest of the Blob.
+    pub fn keep_below(&self, blob: Option<WindowId>) {
+        self.window.keep_below(blob);
+    }
+
     fn scale(&self) -> f32 {
         self.monitor.scale()
     }
