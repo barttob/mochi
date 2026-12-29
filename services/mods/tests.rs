@@ -272,6 +272,31 @@ fn runs_only_what_the_user_agreed_to() {
     std::fs::remove_file(stage.setup.mods.join(&stage.name).join("mod.toml")).unwrap();
 }
 
+#[test]
+fn says_what_a_mod_lacks_as_its_files_change() {
+    let stage = Stage::new("comes", "talks");
+    std::fs::remove_file(files::approvals(&stage.setup.state)).unwrap();
+    let (own, away) = (stage.setup.mods.join(&stage.name), stage.folder.join("away"));
+    std::fs::rename(&own, &away).unwrap();
+    let (_service, seen) = stage.start();
+    let missing =
+        |why: &'static str| move |state: &State| matches!(&state.status, Status::Missing(w) if w.contains(why));
+    seen.state("no Mod", missing("There is no Mod"));
+    // Moved in whole, which changes no file inside it.
+    std::fs::rename(&away, &own).unwrap();
+    let state = seen.state("a question", |state| state.status == Status::Waiting);
+    assert_eq!(state.title, "Stand-in");
+    std::fs::write(own.join("mod.toml"), "protocol = 1\ntitle = \"Stand-in\"\n").unwrap();
+    seen.state("what is wrong with it", missing("program"));
+    std::fs::remove_file(own.join("mod.toml")).unwrap();
+    seen.state("no Mod again", missing("There is no Mod"));
+    stage.write("talks", "");
+    seen.state("a question again", |state| state.status == Status::Waiting);
+    assert!(!stage.kept("count"), "nothing of it ran");
+    stage.agree();
+    seen.closed("start 1");
+}
+
 /// Breaks four times, then stays off until the user starts it.
 fn breaks(name: &str, how: &str, why: &str, poke: bool) {
     let stage = Stage::new(name, how);
