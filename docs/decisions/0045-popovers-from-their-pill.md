@@ -13,7 +13,9 @@ changed size. The Blob already grew; the Bar's popovers now do the same, with th
   panel while it still moves closes it.
 - **Live previews show once the panel is in its place.** Windows draws them over everything and would not move them
   along. `Previews::sync_within` cuts them at the panel's edge, which the window's edge did before.
-- **Closing stays instant.** A window that shrinks first would keep the keyboard from the app before it.
+- **Closing shrinks the panel back into its pill** (180 ms). A window that shrinks first would keep the keyboard from
+  the app before it, so the popover's window goes at once, as before, and its picture moves to a click-through one
+  that never takes the keyboard (`Popover::leave`, `Morph::move_to`). When its Bar goes too, the panel is gone at once.
 - **Peeks stay as they were**: they follow the pointer, and movement there would be in the way.
 - With `glaze.motion` or Windows' animations off, the panel is in its place at once.
 

@@ -4,7 +4,7 @@
 use mochi_core::command::Action;
 use mochi_core::config::Edge;
 use mochi_core::geometry::Rect;
-use mochi_glaze::Theme;
+use mochi_glaze::{Spring, Theme};
 use mochi_ui::{DrawOp, HitTarget, Laid, Node, RectF, controls, layout};
 use mochi_windows::composition::{Fill, Layer, Panel};
 use mochi_windows::monitors::Monitor;
@@ -144,7 +144,7 @@ impl Peek {
                 Place::Bar { edge: Edge::Bottom, .. } => 6.0 * s,
                 _ => 0.0,
             };
-            let _ = self.layer.reveal(from, theme.springs.open);
+            let _ = self.layer.reveal(from, Spring::SLIDE);
         }
         self.window.show();
         self.window.raise();

@@ -20,7 +20,9 @@ taken over, no code or artwork.
 - **Springs of its own** (`Motion::BLOB`). Windows' spring `Period` turned out to be the inverse of the angular
   frequency, not the length of an oscillation: 56 ms peaks after about 270 ms.
 - **What shows cross-fades.** Two surfaces take turns; the old one fades out in 100 ms and the new one in over 160 ms,
-  40 ms later. The hidden one shrinks to a pixel once the shape has settled.
+  40 ms later. The hidden one shrinks to a pixel once the shape has settled. Between tabs that went almost black for a
+  moment, the row of tabs included, so there both fade at once, the old one slightly later (`Swap::Over`).
+- **Only growing bounces**: an open Blob that gets smaller, as for a shorter tab, takes the closing spring.
 - **The pointer widens a closed Blob** by 16 DIPs. Only the visible box counts as the pointer being on it, not the
   larger input region a shrinking shape keeps for a moment.
 - **A Blob opened by hover waits 400 ms** for the pointer to come back before it closes. Opening by click stays the

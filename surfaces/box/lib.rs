@@ -21,7 +21,7 @@ use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{BoxPosition, Config};
 use mochi_core::events::{BoxNews, BoxSettings, Need, ServiceCommand};
 use mochi_core::geometry::Rect;
-use mochi_glaze::Theme;
+use mochi_glaze::{Spring, Theme};
 use mochi_ui::{DrawOp, RectF, edit};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors::{self, Monitor};
@@ -268,7 +268,7 @@ impl Inner {
         self.refresh();
         let Some(popup) = &self.popup else { return };
         if self.theme.motion {
-            let _ = popup.layer.reveal(SLIDE * popup.monitor.scale(), self.theme.springs.open);
+            let _ = popup.layer.reveal(SLIDE * popup.monitor.scale(), Spring::SLIDE);
         }
         // Windows refuses focus unless Mochi had the last input, which the keyboard hook has taken.
         if !popup.window.activate() {

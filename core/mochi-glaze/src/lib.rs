@@ -46,14 +46,20 @@ impl Rgba {
     }
 }
 
-/// A spring Windows runs on its own: `period_ms` is one oscillation, `damping_ratio` 1.0 means no overshoot.
+/// A spring Windows runs on its own. `period_ms` is what Windows calls its period, which is not an oscillation but the
+/// inverse of the angular frequency: 56 ms gets there after about 200 ms. `damping_ratio` 1.0 means no overshoot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
     pub damping_ratio: f32,
     pub period_ms: f32,
 }
 
-/// The springs things open and close with.
+impl Spring {
+    /// For what slides a few DIPs into its place as it fades in: Pop, Box, peeks and Puff's bubble.
+    pub const SLIDE: Self = Self { damping_ratio: 0.62, period_ms: 55.0 };
+}
+
+/// The springs a shape grows and shrinks with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motion {
     /// Bouncy: growing feels alive.
@@ -63,16 +69,16 @@ pub struct Motion {
 }
 
 impl Motion {
-    pub const MOCHI: Self = Self {
-        open: Spring { damping_ratio: 0.62, period_ms: 55.0 },
-        close: Spring { damping_ratio: 0.9, period_ms: 45.0 },
-    };
-
-    /// The Blob's: opening goes about 3% too far and comes back, closing is quicker and never does.
+    /// The Blob's and the popovers': growing goes about 3% too far and comes back, shrinking is quicker and never does.
     pub const BLOB: Self = Self {
         open: Spring { damping_ratio: 0.75, period_ms: 56.0 },
         close: Spring { damping_ratio: 1.0, period_ms: 36.0 },
     };
+
+    /// The spring from one size, width and height, to another.
+    pub fn between(self, from: (f32, f32), to: (f32, f32)) -> Spring {
+        if to.0 * to.1 >= from.0 * from.1 { self.open } else { self.close }
+    }
 }
 
 /// What pills and popovers are made of.
@@ -126,7 +132,6 @@ pub struct Theme {
     pub motion: bool,
     /// The PC has a touch screen, where nothing hovers: buttons that wait for the pointer always show.
     pub touch: bool,
-    pub springs: Motion,
 }
 
 impl Theme {
@@ -191,7 +196,20 @@ impl Default for Theme {
             font_size: 13.0,
             motion: true,
             touch: false,
-            springs: Motion::MOCHI,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_growing_bounces() {
+        let motion = Motion::BLOB;
+        assert_eq!(motion.between((160.0, 28.0), (400.0, 600.0)), motion.open);
+        assert_eq!(motion.between((400.0, 600.0), (400.0, 300.0)), motion.close, "a shorter tab");
+        assert_eq!(motion.between((300.0, 400.0), (400.0, 200.0)), motion.close, "wider, but smaller");
+        assert!(motion.open.damping_ratio < 1.0 && motion.close.damping_ratio >= 1.0);
     }
 }

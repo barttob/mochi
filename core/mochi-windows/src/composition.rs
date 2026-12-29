@@ -50,6 +50,17 @@ impl Compositor {
     }
 }
 
+/// How one attached surface takes the place of another in a `Morph`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Swap {
+    /// The old one goes first and the new one comes slightly later, so the two are not read at once: for looks that
+    /// have nothing in common.
+    InTurn,
+    /// The new one comes in over the old one, which starts to go slightly later: what both show hardly changes. Much
+    /// later, and the light of both would add up to a flash.
+    Over,
+}
+
 /// Where a `Morph` is and how big, in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
@@ -74,20 +85,13 @@ pub struct Morph {
     fill: ContainerVisual,
     props: CompositionPropertySet,
     from_bottom: bool,
-    _target: DesktopWindowTarget,
+    target: DesktopWindowTarget,
 }
 
 impl Morph {
     pub fn new(compositor: &Compositor, window: &Window, fill: Fill, from_bottom: bool) -> crate::Result<Self> {
         let c = &compositor.inner;
-        let hwnd = window.hwnd();
-        let on = TRUE;
-        unsafe {
-            DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&raw const on).cast(), size_of_val(&on) as u32)?;
-        }
-        let interop: ICompositorDesktopInterop = c.cast()?;
-        let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
-
+        let target = compositor.target(window)?;
         let one = Vector2 { X: 1.0, Y: 1.0 };
         let root = c.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(one)?;
@@ -130,10 +134,28 @@ impl Morph {
             fill: fill_visual,
             props,
             from_bottom,
-            _target: target,
+            target,
         };
         morph.set_fill(fill)?;
         Ok(morph)
+    }
+
+    /// Shows in `window` from now on, with everything in it, and no longer in the window it was in.
+    pub fn move_to(&mut self, window: &Window) -> crate::Result<()> {
+        let target = self.compositor.target(window)?;
+        self.target.SetRoot(None)?;
+        target.SetRoot(&self.root)?;
+        self.target = target;
+        Ok(())
+    }
+
+    /// Fades everything out over `ms`, `delay_ms` from now.
+    pub fn fade_out(&self, delay_ms: u32, ms: u32) -> crate::Result<()> {
+        let fade = self.compositor.inner.CreateScalarKeyFrameAnimation()?;
+        fade.InsertKeyFrame(1.0, 0.0)?;
+        fade.SetDelayTime(TimeSpan { Duration: i64::from(delay_ms) * 10_000 })?;
+        fade.SetDuration(TimeSpan { Duration: i64::from(ms) * 10_000 })?;
+        self.root.StartAnimation(h!("Opacity"), &fade)
     }
 
     pub fn set_fill(&self, fill: Fill) -> crate::Result<()> {
@@ -273,24 +295,41 @@ impl Morph {
         self.shape.Children()?.InsertAtTop(visual)
     }
 
-    /// Fades one attached surface out and another in, the new one slightly later so the two are not read at once.
-    /// Without `animate` they swap at once.
+    /// Fades one attached surface out and another in; None swaps them at once.
     pub fn cross_fade(
         &self,
         old: &crate::paint::Surface,
         new: &crate::paint::Surface,
-        animate: bool,
+        swap: Option<Swap>,
     ) -> crate::Result<()> {
-        for (surface, to, delay, ms) in [(old, 0.0, 0, 100), (new, 1.0, 40, 160)] {
+        let c = &self.compositor.inner;
+        let linear = c.CreateLinearEasingFunction()?;
+        for (surface, to) in [(old, 0.0), (new, 1.0)] {
             let visual = surface.visual();
             visual.StopAnimation(h!("Opacity"))?;
-            if !animate {
+            let Some(swap) = swap else {
                 visual.SetOpacity(to)?;
                 continue;
-            }
-            let fade = self.compositor.inner.CreateScalarKeyFrameAnimation()?;
+            };
+            let leaves = to == 0.0;
+            let fade = c.CreateScalarKeyFrameAnimation()?;
             // Without a key frame at 0, a fade interrupted by another goes on from where it is.
-            fade.InsertKeyFrame(1.0, to)?;
+            let (delay, ms) = match swap {
+                Swap::InTurn => {
+                    fade.InsertKeyFrame(1.0, to)?;
+                    if leaves { (0, 100) } else { (40, 160) }
+                }
+                Swap::Over => {
+                    if leaves {
+                        fade.InsertKeyFrameWithEasingFunction(0.15, 1.0, &linear)?;
+                    } else {
+                        // This surface may still be fading out with what it showed before.
+                        fade.InsertKeyFrame(0.0, 0.0)?;
+                    }
+                    fade.InsertKeyFrameWithEasingFunction(1.0, to, &linear)?;
+                    (0, 140)
+                }
+            };
             fade.SetDelayTime(TimeSpan { Duration: delay * 10_000 })?;
             fade.SetDuration(TimeSpan { Duration: ms * 10_000 })?;
             visual.StartAnimation(h!("Opacity"), &fade)?;
@@ -364,6 +403,17 @@ impl Fill {
 }
 
 impl Compositor {
+    /// Where a tree of visuals shows in `window`, glass included.
+    fn target(&self, window: &Window) -> crate::Result<DesktopWindowTarget> {
+        let hwnd = window.hwnd();
+        let on = TRUE;
+        unsafe {
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&raw const on).cast(), size_of_val(&on) as u32)?;
+        }
+        let interop: ICompositorDesktopInterop = self.inner.cast()?;
+        unsafe { interop.CreateDesktopWindowTarget(hwnd, true) }
+    }
+
     fn paint_fill(&self, shape: &ContainerVisual, fill: Fill) -> crate::Result<()> {
         let c = &self.inner;
         let one = Vector2 { X: 1.0, Y: 1.0 };
@@ -405,13 +455,7 @@ pub struct Layer {
 impl Layer {
     pub fn attach(compositor: &Compositor, window: &Window) -> crate::Result<Self> {
         let c = &compositor.inner;
-        let hwnd = window.hwnd();
-        let on = TRUE;
-        unsafe {
-            DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&raw const on).cast(), size_of_val(&on) as u32)?;
-        }
-        let interop: ICompositorDesktopInterop = c.cast()?;
-        let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
+        let target = compositor.target(window)?;
         let fill = Vector2 { X: 1.0, Y: 1.0 };
         let root = c.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(fill)?;
@@ -454,15 +498,23 @@ impl Layer {
         self.content.Children()?.InsertAtTop(visual)
     }
 
-    /// Fades the whole layer in and slides it `from_dy` pixels into place, as a popover opening; Windows runs it.
+    /// Fades the whole layer in from nothing and slides it `from_dy` pixels into place, as a pop-up arriving; Windows
+    /// runs it.
     pub fn reveal(&self, from_dy: f32, spring: Spring) -> crate::Result<()> {
+        self.root.StopAnimation(h!("Opacity"))?;
+        self.root.StopAnimation(h!("Offset.Y"))?;
+        self.root.SetOpacity(0.0)?;
+        self.root.SetOffset(Vector3 { X: 0.0, Y: from_dy, Z: 0.0 })?;
+        self.bring_back(spring)
+    }
+
+    /// Fades and slides the layer into place from wherever it is now, as in the middle of `conceal`.
+    pub fn bring_back(&self, spring: Spring) -> crate::Result<()> {
         let c = &self.compositor.inner;
         let fade = c.CreateScalarKeyFrameAnimation()?;
-        fade.InsertKeyFrame(0.0, 0.0)?;
         fade.InsertKeyFrame(1.0, 1.0)?;
         fade.SetDuration(TimeSpan { Duration: 120 * 10_000 })?;
         self.root.StartAnimation(h!("Opacity"), &fade)?;
-        self.root.SetOffset(Vector3 { X: 0.0, Y: from_dy, Z: 0.0 })?;
         let slide = c.CreateSpringScalarAnimation()?;
         slide.SetFinalValue(&PropertyValue::CreateSingle(0.0)?.cast::<IReference<f32>>()?)?;
         slide.SetDampingRatio(spring.damping_ratio)?;

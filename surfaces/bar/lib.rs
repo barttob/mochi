@@ -42,6 +42,8 @@ use tooltip::Tooltip;
 enum Target {
     Bar(u32),
     Popover(u32),
+    /// The picture of a popover that has closed.
+    Leaving(u32),
     Peek(u32),
 }
 
@@ -113,6 +115,8 @@ struct Inner {
     /// The screens a fullscreen app covers; their Bars hide.
     covered: Vec<Rect>,
     popover: Option<Popover>,
+    /// The popover closed last, while its panel shrinks back into its pill.
+    leaving: Option<Popover>,
     tooltip: Option<Tooltip>,
     /// The item the pointer rests on, and the peek showing its `item_peek` (None when it has none).
     rest: Option<Rest>,
@@ -144,6 +148,7 @@ impl Host {
                 bars: Vec::new(),
                 covered: Vec::new(),
                 popover: None,
+                leaving: None,
                 tooltip: None,
                 rest: None,
                 peek: None,
@@ -228,7 +233,7 @@ impl Host {
         self.with(|inner| {
             if inner.notice != notice {
                 // The notice shifts pill indices. Release overlays while their original Bits still own them.
-                inner.close_popover();
+                inner.drop_popover();
                 inner.end_rest();
                 inner.tooltip = None;
                 inner.just_closed = None;
@@ -305,7 +310,7 @@ impl Host {
     /// Closes everything.
     pub fn close(&self) {
         self.with(|inner| {
-            inner.close_popover();
+            inner.drop_popover();
             inner.end_rest();
             inner.tooltip = None;
             inner.bars.clear();
@@ -341,7 +346,7 @@ impl Inner {
     }
 
     fn rebuild(&mut self) {
-        self.close_popover();
+        self.drop_popover();
         self.end_rest();
         self.tooltip = None;
         self.bars.clear();
@@ -494,12 +499,30 @@ impl Inner {
         }
     }
 
+    /// Closes the popover, whose panel shrinks back into its pill.
     fn close_popover(&mut self) {
-        let Some(popover) = self.popover.take() else { return };
+        let Some(mut popover) = self.take_popover() else { return };
+        if self.theme.motion {
+            match popover.leave(&self.env, &self.theme) {
+                Ok(()) => self.leaving = Some(popover),
+                Err(error) => eprintln!("mochi: popover: {error}"),
+            }
+        }
+    }
+
+    /// Takes the popover away at once, as when its Bar goes too.
+    fn drop_popover(&mut self) {
+        self.take_popover();
+        self.leaving = None;
+    }
+
+    fn take_popover(&mut self) -> Option<Popover> {
+        let popover = self.popover.take()?;
         self.env.needs_changed();
         if self.rest.as_ref().is_some_and(|r| r.owner == Target::Popover(popover.id)) {
             self.end_rest();
         }
+        Some(popover)
     }
 
     /// The popover closed itself: Escape, a control that leaves, or (`lost_focus`) a click elsewhere.
@@ -682,7 +705,7 @@ impl Inner {
                 let Some(anchor) = p.item_anchor(&rest.key) else { return self.end_rest() };
                 Place::Beside { anchor, owner: p.rect() }
             }
-            Target::Peek(_) => return,
+            Target::Leaving(_) | Target::Peek(_) => return,
         };
         let Some(content) = bar.bit(rest.pill).and_then(|bit| bit.item_peek(&rest.key)) else {
             // A tray icon may supply its own popup. Keep forwarding hover until the pointer leaves.
@@ -732,7 +755,7 @@ impl Inner {
                 .filter(|p| p.id == id)
                 .and_then(Popover::hovered_item)
                 .is_some_and(|key| key == rest.key),
-            Target::Peek(_) => false,
+            Target::Leaving(_) | Target::Peek(_) => false,
         }
     }
 
@@ -777,6 +800,12 @@ impl Inner {
                     popover::Request::Pointer(item) => {
                         self.pointer(target, bar, item.map(|(key, anchor)| (pill, key, anchor)))
                     }
+                }
+            }
+            Target::Leaving(id) => {
+                if event == WindowEvent::Timer(popover::GONE_TIMER) && self.leaving.as_ref().is_some_and(|p| p.id == id)
+                {
+                    self.leaving = None;
                 }
             }
             Target::Peek(id) => {
@@ -829,8 +858,8 @@ impl Inner {
                 if self.rest.as_ref().is_some_and(|r| r.bar == bar) {
                     self.end_rest();
                 }
-                if self.popover.as_ref().is_some_and(|p| p.bar == bar) {
-                    self.close_popover();
+                if self.popover.as_ref().or(self.leaving.as_ref()).is_some_and(|p| p.bar == bar) {
+                    self.drop_popover();
                 }
             }
             bar::Request::Tooltip(Some((pill, text))) => {

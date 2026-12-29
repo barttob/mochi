@@ -35,7 +35,7 @@ use mochi_glaze::{Motion, Theme};
 use mochi_ui::aloud::{self, Act, Role, Scene, Spot, Wish};
 use mochi_ui::controls::{self, SLIDER_STEP};
 use mochi_ui::{DrawOp, HitTarget, Laid, Node, RectF, layout};
-use mochi_windows::composition::{Compositor, Fill};
+use mochi_windows::composition::{Compositor, Fill, Swap};
 use mochi_windows::dragdrop::{self, DropEvent, DropTarget};
 use mochi_windows::paint::Painter;
 use mochi_windows::toplevel::{self, WindowId};
@@ -908,11 +908,17 @@ impl Inner {
         let lifted = shown && mode == Mode::Open && Fill::panel(&self.theme, s).is_opaque();
         let look = Look { width, height, radius, shown, open: mode == Mode::Open, lifted, ops, strip };
         let previous = self.drawn.as_ref().map(|d| d.shown);
-        let grows = matches!(mode, Mode::Open | Mode::Peek) || swollen || (shown && previous != Some(true));
-        let spring = self.theme.motion.then_some(if grows { Motion::BLOB.open } else { Motion::BLOB.close });
+        let lively = matches!(mode, Mode::Open | Mode::Peek) || swollen || (shown && previous != Some(true));
+        let swap = fade.then_some(match &self.drawn {
+            // The tabs above the content stay.
+            Some(d) if d.mode == Mode::Open && mode == Mode::Open => Swap::Over,
+            _ => Swap::InTurn,
+        });
         let painter = self.painter.clone();
         let Some(island) = &mut self.island else { return };
-        if let Err(error) = island.show(&painter, &look, spring, fade) {
+        let before = (island.boxed.width as f32, island.boxed.height as f32);
+        let spring = if lively { Motion::BLOB.between(before, (width, height)) } else { Motion::BLOB.close };
+        if let Err(error) = island.show(&painter, &look, self.theme.motion.then_some(spring), swap) {
             eprintln!("mochi: blob: {error}");
         }
         self.drawn = Some(drawn);

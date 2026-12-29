@@ -16,7 +16,7 @@ use std::rc::{Rc, Weak};
 use mochi_core::config::{Config, PuffConfig, PuffPosition};
 use mochi_core::events::{Need, PuffKind, PuffNews};
 use mochi_core::geometry::Rect;
-use mochi_glaze::Theme;
+use mochi_glaze::{Spring, Theme};
 use mochi_ui::{DrawOp, RectF, layout};
 use mochi_windows::composition::{Compositor, Fill, Layer, Panel};
 use mochi_windows::monitors;
@@ -295,10 +295,12 @@ impl Inner {
         let window = &bubble.window;
         if !on_show {
             window.kill_timer(GONE_TIMER);
-            bubble.leaving = false;
-            if theme.motion {
+            let was_leaving = std::mem::take(&mut bubble.leaving);
+            if theme.motion && was_leaving {
+                bubble.layer.bring_back(Spring::SLIDE)?;
+            } else if theme.motion {
                 let from = if bubble.at_top { -SLIDE } else { SLIDE };
-                bubble.layer.reveal(from * s, theme.springs.open)?;
+                bubble.layer.reveal(from * s, Spring::SLIDE)?;
             }
             window.show();
         }

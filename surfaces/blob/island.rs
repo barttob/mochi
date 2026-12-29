@@ -4,7 +4,7 @@
 use mochi_core::geometry::Rect;
 use mochi_glaze::{Rgba, Spring, Theme};
 use mochi_ui::{DrawOp, RectF};
-use mochi_windows::composition::{Compositor, Fill, Morph};
+use mochi_windows::composition::{Compositor, Fill, Morph, Swap};
 use mochi_windows::dragdrop::DropTarget;
 use mochi_windows::paint::{Painter, Surface};
 use mochi_windows::window::{Window, WindowEvent, WindowKind, WindowSpec};
@@ -99,7 +99,7 @@ impl Island {
         for surface in &surfaces {
             morph.attach(surface)?;
         }
-        morph.cross_fade(&surfaces[1], &surfaces[0], false)?;
+        morph.cross_fade(&surfaces[1], &surfaces[0], None)?;
         morph.set_anchor(placement.anchor.1, placement.overlap)?;
         morph.set_ears(placement.ear())?;
         let shadow = painter.surface(1, 1)?;
@@ -161,25 +161,26 @@ impl Island {
     }
 
     /// Paints `look` and springs the shape to it (jumps when `spring` is None). With `swap` its content is another
-    /// one, and takes the place of the old by a cross-fade (or at once, without a spring).
+    /// one, and takes the place of the old by that cross-fade (or at once, without a spring).
     pub fn show(
         &mut self,
         painter: &Painter,
         look: &Look,
         spring: Option<Spring>,
-        swap: bool,
+        swap: Option<Swap>,
     ) -> mochi_windows::Result<()> {
         let p = self.placement;
         if look.shown {
             let old = self.current;
-            if swap {
+            if swap.is_some() {
                 self.current = 1 - old;
             }
             let surface = &self.surfaces[self.current];
             surface.resize(look.width as u32, look.height as u32)?;
             painter.draw(surface, &look.ops, p.scale)?;
-            if swap {
-                self.morph.cross_fade(&self.surfaces[old], surface, spring.is_some() && !self.fresh)?;
+            if swap.is_some() {
+                let swap = swap.filter(|_| spring.is_some() && !self.fresh);
+                self.morph.cross_fade(&self.surfaces[old], surface, swap)?;
             }
         }
         if look.lifted != self.lifted {

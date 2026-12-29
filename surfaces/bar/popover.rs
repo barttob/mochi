@@ -34,6 +34,11 @@ const SETTLE_TIMER: usize = 1;
 const SETTLE_MS: u32 = 420;
 /// The content comes once the panel is on its way, ms.
 const CONTENT_FADE: (u32, u32) = (50, 150);
+/// A closing panel fades on its way back to its pill, ms: after how long, and for how long.
+const LEAVE_FADE: (u32, u32) = (50, 110);
+/// Ends a closing panel, once it has faded.
+pub(crate) const GONE_TIMER: usize = 2;
+const GONE_MS: u32 = 180;
 
 const VK_TAB: u16 = 0x09;
 const VK_RETURN: u16 = 0x0D;
@@ -251,8 +256,8 @@ impl Popover {
             self.settle();
             return Ok(());
         }
-        let grows = i64::from(rect.width) * i64::from(rect.height) >= i64::from(start.width) * i64::from(start.height);
-        let spring = if grows { Motion::BLOB.open } else { Motion::BLOB.close };
+        let size = |r: Rect| (r.width as f32, r.height as f32);
+        let spring = Motion::BLOB.between(size(start), size(rect));
         self.morph.spring_to(shape(rect), spring)?;
         self.morph.spring_anchor(top(rect), spring)?;
         if from.is_none() {
@@ -261,6 +266,36 @@ impl Popover {
         let way = start.union(&rect).grown(px(MARGIN));
         self.window.set_region(Some(&[Rect::new(way.x - frame.x, way.y - frame.y, way.width, way.height)]));
         self.window.set_timer(SETTLE_TIMER, SETTLE_MS);
+        Ok(())
+    }
+
+    /// Closes the popover, and has its panel shrink back into its pill in a window of its own that takes neither
+    /// clicks nor the keyboard, which goes on at once. `GONE_TIMER` tells `Target::Leaving` when it is over.
+    pub fn leave(&mut self, env: &Env, theme: &Theme) -> mochi_windows::Result<()> {
+        let (s, frame, panel, anchor) = (self.scale(), self.frame, self.rect(), self.anchor);
+        self.previews.clear();
+        let spec = WindowSpec { title: "Mochi popover closing", kind: WindowKind::Overlay, rect: frame };
+        let picture = Window::create(&spec, env.handler(Target::Leaving(self.id)))?;
+        picture.set_click_through();
+        let way = panel.union(&anchor);
+        picture.set_region(Some(&[Rect::new(way.x - frame.x, way.y - frame.y, way.width, way.height)]));
+        picture.show();
+        if let Err(error) = self.morph.move_to(&picture) {
+            picture.destroy();
+            return Err(error);
+        }
+        let popover = std::mem::replace(&mut self.window, picture);
+        popover.destroy();
+        let shape = Shape {
+            centre: (anchor.x - frame.x) as f32 + anchor.width as f32 / 2.0,
+            width: anchor.width as f32,
+            height: anchor.height as f32,
+            radius: theme.radius * s,
+        };
+        self.morph.spring_to(shape, Motion::BLOB.close)?;
+        self.morph.spring_anchor((anchor.y - frame.y) as f32, Motion::BLOB.close)?;
+        self.morph.fade_out(LEAVE_FADE.0, LEAVE_FADE.1)?;
+        self.window.set_timer(GONE_TIMER, GONE_MS);
         Ok(())
     }
 
