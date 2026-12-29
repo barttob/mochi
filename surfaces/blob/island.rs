@@ -53,6 +53,8 @@ pub(crate) struct Look {
     pub radius: f32,
     /// False draws nothing: the shape shrinks into the edge.
     pub shown: bool,
+    /// The open Blob, not one of its closed looks.
+    pub open: bool,
     /// Floats above what is behind it, with a shadow.
     pub lifted: bool,
     /// Ops in DIPs from the visible box's top left.
@@ -72,6 +74,8 @@ pub(crate) struct Island {
     lifted: bool,
     /// The visible box of the latest look, in window pixels.
     pub boxed: Rect,
+    /// Where the pointer is on the Blob, in window pixels: `boxed`, and around it while closed.
+    pub reach: Vec<Rect>,
     /// The input region the latest look needs.
     region: Vec<Rect>,
     /// No look shown yet: the first one appears without a spring.
@@ -110,6 +114,7 @@ impl Island {
             shadow,
             lifted: false,
             boxed: Rect::default(),
+            reach: Vec::new(),
             region: Vec::new(),
             fresh: true,
             drops: None,
@@ -192,9 +197,12 @@ impl Island {
         if spring.is_none() {
             self.put_away()?;
         }
-        let mut region: Vec<Rect> = Vec::new();
-        if look.shown {
-            region.push(if look.lifted { p.with_shadow(self.boxed) } else { self.boxed });
+        self.reach = if look.open { vec![self.boxed] } else { p.closed_reach(self.boxed) };
+        let mut region = self.reach.clone();
+        if look.open && look.shown {
+            if look.lifted {
+                region.push(p.with_shadow(self.boxed));
+            }
             region.extend(p.ears(self.boxed).into_iter().flatten());
         }
         if let Some(width) = look.strip {

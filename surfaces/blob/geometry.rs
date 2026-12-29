@@ -128,6 +128,8 @@ pub struct Placement {
     pub from_bottom: bool,
     /// How far the shape reaches past the screen edge, hiding its corners there (notch and hidden styles).
     pub overlap: f32,
+    /// The Bar's top and bottom in the window.
+    pub bar: (i32, i32),
     /// Height at rest and while live.
     pub base: f32,
     /// Physical pixels per DIP.
@@ -155,7 +157,9 @@ pub fn place(slot: &Slot, style: BlobStyle) -> Placement {
     };
     let edge_y = (edge_y - y) as f32;
     let anchor_y = if from_bottom { edge_y + overlap } else { edge_y - overlap };
-    Placement { window, anchor: ((centre - x) as f32, anchor_y), from_bottom, overlap, base: base as f32, scale: s }
+    let anchor = ((centre - x) as f32, anchor_y);
+    let bar = (slot.bar.y - y, slot.bar.bottom() - y);
+    Placement { window, anchor, from_bottom, overlap, bar, base: base as f32, scale: s }
 }
 
 impl Placement {
@@ -175,6 +179,16 @@ impl Placement {
         let y = if self.from_bottom { boxed.bottom() - size } else { boxed.y };
         (size > 0 && boxed.height > 0)
             .then(|| [boxed.x - size, boxed.right()].map(|x| Rect::new(x, y, size, size.min(boxed.height))))
+    }
+
+    /// Where a closed Blob with the visible `boxed` takes the pointer, window pixels: from one side of the Bar to the
+    /// other, so that a pill is also hit at the very edge of the screen, and on its ears. Nowhere while hidden.
+    pub fn closed_reach(&self, boxed: Rect) -> Vec<Rect> {
+        if boxed.height == 0 {
+            return Vec::new();
+        }
+        let bar = Rect::new(boxed.x, self.bar.0, boxed.width, self.bar.1 - self.bar.0);
+        std::iter::once(boxed.union(&bar)).chain(self.ears(boxed).into_iter().flatten()).collect()
     }
 
     /// `boxed` and the margin its shadow falls in, kept in the window.
@@ -334,6 +348,26 @@ mod tests {
         }
         let pill = place(&slot(Edge::Top, 1720, 1.5), BlobStyle::Pill);
         assert!(pill.ears(pill.visible(240.0, pill.base)).is_none());
+    }
+
+    #[test]
+    fn a_closed_blob_takes_the_pointer_across_the_whole_bar() {
+        for (edge, scale) in [(Edge::Top, 1.0), (Edge::Top, 1.5), (Edge::Bottom, 1.0), (Edge::Bottom, 2.0)] {
+            let slot = slot(edge, 1720, scale);
+            let pill = place(&slot, BlobStyle::Pill);
+            let rest = pill.visible(400.0, pill.base);
+            let bar = Rect::new(rest.x, slot.bar.y - pill.window.y, 400, slot.bar.height);
+            assert_eq!(pill.closed_reach(rest), [bar], "{edge:?} at {scale}");
+            assert!(pill.closed_reach(pill.visible(400.0, 0.0)).is_empty(), "a hidden one takes nothing");
+            // A tall peek reaches further than the Bar on the inner side only.
+            let peek = pill.visible(400.0, 80.0 * scale);
+            assert_eq!(pill.closed_reach(peek), [peek.union(&bar)]);
+
+            let notch = place(&slot, BlobStyle::Notch);
+            let rest = notch.visible(400.0, notch.base);
+            let [left, right] = notch.ears(rest).unwrap();
+            assert_eq!(notch.closed_reach(rest), [rest, left, right], "a notch fills the Bar already");
+        }
     }
 
     #[test]

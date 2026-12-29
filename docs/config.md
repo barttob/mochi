@@ -57,7 +57,8 @@ moment when something happens, and opens into its Bits as tabs.
 | `peek` | `"4s"` | how long a peek stays, `1s` to `60s` |
 | `open_on_hover` | `false` | `true` opens the Blob when the pointer rests on it and closes it shortly after the pointer leaves, unless clicked |
 
-Click the Blob, or press the `blob.open` shortcut (Win+Alt+O), to open it on the tab of the Bit shown at rest (with
+Click the Blob, also right above or below it on the Bar, or press the `blob.open` shortcut (Win+Alt+O), to open it on
+the tab of the Bit shown at rest (with
 `rest = "line"`, on the last tab); click an activity or a peek to open its
 Bit's tab. The tabs are the icons at the top left; the open one shows its name. Open, Ctrl+Tab and Ctrl+Shift+Tab switch tabs, Tab and the arrows move between controls, Enter or Space
 clicks, and the close button, Escape or a click elsewhere closes it. Middle click on a song plays or pauses it. Peeks that arrive

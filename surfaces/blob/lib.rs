@@ -29,7 +29,7 @@ use mochi_core::command::{Action, Invocation, Outgoing};
 use mochi_core::config::{BlobConfig, BlobStyle, Config};
 use mochi_core::drag::Drag;
 use mochi_core::events::{Event, Need};
-use mochi_core::geometry::Slot;
+use mochi_core::geometry::{Rect, Slot};
 use mochi_core::time::LocaleNames;
 use mochi_glaze::{Motion, Theme};
 use mochi_ui::aloud::{self, Act, Role, Scene, Spot, Wish};
@@ -901,7 +901,7 @@ impl Inner {
         let strip = (config.style == BlobStyle::Hidden).then(|| *config.width.get_ref() * s);
         // A shadow would show through glass.
         let lifted = shown && mode == Mode::Open && Fill::panel(&self.theme, s).is_opaque();
-        let look = Look { width, height, radius, shown, lifted, ops, strip };
+        let look = Look { width, height, radius, shown, open: mode == Mode::Open, lifted, ops, strip };
         let previous = self.drawn.as_ref().map(|d| d.shown);
         let grows = matches!(mode, Mode::Open | Mode::Peek) || swollen || (shown && previous != Some(true));
         let spring = self.theme.motion.then_some(if grows { Motion::BLOB.open } else { Motion::BLOB.close });
@@ -1031,12 +1031,11 @@ impl Inner {
         ((x - px) as f32).hypot((y - py) as f32) >= reach
     }
 
-    /// Whether window pixels (`x`, `y`) are on the Blob itself, not on its shadow or where it was before it shrank.
+    /// Whether window pixels (`x`, `y`) are on the Blob itself, or beside a closed one on the Bar, not on its shadow
+    /// or where it was before it shrank.
     fn is_over(&self, x: i32, y: i32) -> bool {
-        self.island.as_ref().is_some_and(|island| {
-            let b = island.boxed;
-            x >= b.x && x < b.right() && y >= b.y && y < b.bottom()
-        })
+        let on = |r: &Rect| x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
+        self.island.as_ref().is_some_and(|island| island.reach.iter().any(on))
     }
 
     fn hit_at(&self, x: i32, y: i32) -> Option<usize> {
@@ -1049,16 +1048,20 @@ impl Inner {
         self.laid.row_at(x, y)
     }
 
-    /// Window pixels (`x`, `y`) in the content's DIPs; None beside the Blob.
+    /// Window pixels (`x`, `y`) in the content's DIPs; None beside the Blob. What is above or below a closed one
+    /// counts as its nearest part, so a song is hit there too.
     fn in_content(&self, x: i32, y: i32) -> Option<(f32, f32)> {
+        if !self.is_over(x, y) {
+            return None;
+        }
         let island = self.island.as_ref()?;
         let s = island.placement.scale;
         let rect = island.boxed;
-        if x < rect.x || x >= rect.right() || y < rect.y || y >= rect.bottom() {
-            return None;
-        }
         let x = (x - rect.x) as f32 / s - self.offset.0;
-        let y = (y - rect.y) as f32 / s - self.offset.1 + self.viewport.top;
+        let mut y = (y - rect.y) as f32 / s - self.offset.1 + self.viewport.top;
+        if !self.open {
+            y = y.clamp(0.0, (self.laid.height - 1.0).max(0.0));
+        }
         Some((x, y))
     }
 
